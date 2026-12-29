@@ -1,0 +1,142 @@
+#if os(macOS)
+import SwiftUI
+
+/// The system Edit menu looks for copy: and paste: in the responder chain.
+/// Text editors and sheets have first refusal. Each window retains its own
+/// workspace so a paste always addresses the currently active pane.
+struct FileClipboardHost: NSViewRepresentable {
+    let workspace: WorkspaceState
+    let presentation: CommandPresentation
+    @FocusedValue(\.browserCommandFocus) private var focus
+
+    init(workspace: WorkspaceState, presentation: CommandPresentation) {
+        self.workspace = workspace
+        self.presentation = presentation
+    }
+
+    func makeNSView(context: Context) -> Host { Host() }
+    func updateNSView(_ view: Host, context: Context) { view.content = self }
+
+    final class Host: NSView {
+        var content: FileClipboardHost?
+        private let actions = ClipboardResponder()
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if let window, window.nextResponder === actions {
+                window.nextResponder = actions.nextResponder
+            }
+            super.viewWillMove(toWindow: newWindow)
+            actions.host = self
+            actions.nextResponder = newWindow?.nextResponder
+            newWindow?.nextResponder = actions
+        }
+
+        var browser: BrowserState? {
+            guard let content, !content.presentation.showsCenter, let window, window.isKeyWindow,
+                  window.attachedSheet == nil, !(window.firstResponder is NSText) else { return nil }
+            let context = CommandContext(layout: content.workspace.selectedTab.layout,
+                                         presentation: content.presentation, focus: content.focus ?? .browser)
+            guard context.acceptsCommands, context.hasDirectory, !PaneTransfer.unavailable(context.browser)
+            else { return nil }
+            return context.browser
+        }
+    }
+}
+
+private final class ClipboardResponder: NSResponder, NSUserInterfaceValidations {
+    weak var host: FileClipboardHost.Host?
+    private var busy = false
+
+    private var selection: TransferSelection? {
+        guard let browser = host?.browser, let folder = browser.directory?.resource else { return nil }
+        let selection = TransferSelection.capture(in: browser, origin: folder)
+        guard browser.selectionIsCurrent,
+              (selection.batch?.selected ?? selection.items).count == browser.selectedIDs.count,
+              selection.problem(.copy, destination: nil) == nil else { return nil }
+        return selection
+    }
+
+    private var canPaste: Bool {
+        !busy && host?.browser?.directory?.resource?.capabilities.write == true &&
+            NSPasteboard.general.availableType(from: [FileClipboard.reference, .fileURL]) != nil
+    }
+
+    func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        item.action == #selector(copy(_:)) ? selection != nil : canPaste
+    }
+
+    @objc func copy(_ sender: Any?) {
+        guard let selection else { return }
+        do {
+            try FileClipboard.write(selection.items, from: selection.origin.id.source, to: .general,
+                                    validating: selection.batch?.selected)
+        } catch { show(error) }
+    }
+
+    @objc func paste(_ sender: Any?) { pasteFiles(.copy) }
+    @objc func moveHere(_ sender: Any?) { pasteFiles(.move) }
+
+    private func pasteFiles(_ kind: TransferKind) {
+        guard canPaste, let browser = host?.browser, let localFiles = browser.localFiles,
+              let target = browser.directory?.resource else { return }
+        let source = localFiles.context.source
+        let board = NSPasteboard.general
+        let change = board.changeCount
+        do {
+            let files = try FileClipboard.read(board)
+            busy = true
+            Task {
+                defer { busy = false }
+                do {
+                    let action = try await files.action(kind, to: target, in: source, page: localFiles.page)
+                    guard host?.browser === browser, browser.directory?.resource?.id == target.id,
+                          browser.currentLocation == target.transferLocation,
+                          localFiles.context.source == source, board.changeCount == change else {
+                        throw ActionFailure.rejected("剪贴板或当前目标已更改，请重新粘贴。")
+                    }
+                    _ = try await localFiles.actions.submit(action)
+                } catch { show(error) }
+            }
+        } catch { show(error) }
+    }
+
+    private func show(_ error: Error) {
+        guard let window = host?.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "无法完成文件操作"
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "好")
+        alert.beginSheetModal(for: window)
+    }
+}
+
+extension WindowAction {
+    @MainActor func sendClipboardAction() {
+        let selector: Selector
+        switch self {
+        case .clipboardCopy: selector = #selector(ClipboardResponder.copy(_:))
+        case .paste: selector = #selector(ClipboardResponder.paste(_:))
+        case .moveHere: selector = #selector(ClipboardResponder.moveHere(_:))
+        default: return
+        }
+        guard let responder = NSApp.target(forAction: selector) as? ClipboardResponder else { return }
+        NSApp.sendAction(selector, to: responder, from: nil)
+    }
+}
+
+struct FileClipboardCommands: Commands {
+    @FocusedValue(PaneLayout.self) private var layout
+    @FocusedValue(\.browserCommandFocus) private var focus
+
+    var body: some Commands {
+        CommandGroup(after: .pasteboard) {
+            Button("将项目移到这里") {
+                NSApp.sendAction(#selector(ClipboardResponder.moveHere(_:)), to: nil, from: nil)
+            }
+            .keyboardShortcut("v", modifiers: [.option, .command])
+            .disabled((focus ?? .browser) != .browser ||
+                      layout?.activePane.browser.directory?.resource?.capabilities.write != true)
+        }
+    }
+}
+#endif

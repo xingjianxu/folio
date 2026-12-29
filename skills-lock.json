@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "git-commit": {
+      "commit": "33bbce418cc3a9cd5dafb2c986ab5f06cc8cb3cd",
+      "computedHash": "a0c3d4a21fa8ae94300722d819ede230476a852b3df5895ce9749651f2f30d25",
+      "skillPath": "skills/git-commit/SKILL.md",
+      "source": "xingjianxu/skills",
+      "sourceType": "github"
+    },
+    "github-issue-delivery": {
+      "commit": "33bbce418cc3a9cd5dafb2c986ab5f06cc8cb3cd",
+      "computedHash": "5525530e4ea0b82e453ba102b5fd76308bf014e098d85b7334755e169c8928ea",
+      "skillPath": "skills/github-issue-delivery/SKILL.md",
+      "source": "xingjianxu/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

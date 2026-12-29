@@ -1,0 +1,55 @@
+import Foundation
+
+extension SettingsProfile {
+    var contextMenus: ContextMenuSettings {
+        guard case .contextMenus(let settings) = self[.contextMenus] else { return .init() }
+        return settings
+    }
+}
+
+/// A scope is a permutation of its built-in slots. Submenu IDs only identify
+/// presentation groups. They cannot reference actions or contain other groups.
+struct ContextMenuSettings: Equatable {
+    private(set) var overrides: [MenuScope: ContextMenuLayout] = [:]
+
+    subscript(scope: MenuScope) -> ContextMenuLayout {
+        get { overrides[scope] ?? ContextMenuLayout(scope) }
+        set { overrides[scope] = newValue == ContextMenuLayout(scope) ? nil : newValue }
+    }
+
+    var isValid: Bool { overrides.allSatisfy { $1.isValid(for: $0) } }
+
+    var fields: [String: Any] {
+        var values = [String: Any]()
+        for (scope, layout) in overrides {
+            values[scope.rawValue] = ["services": layout.services, "items": layout.rows.map {
+                ["action": $0.action.rawValue, "group": $0.group.rawValue, "display": $0.display.rawValue]
+            }]
+        }
+        return values
+    }
+
+    init() {}
+
+    init?(fields: [String: Any]) {
+        for (name, value) in fields {
+            guard let scope = MenuScope(rawValue: name), let object = value as? [String: Any],
+                  object.count == 2, let services = object["services"] as? NSNumber,
+                  CFGetTypeID(services) == CFBooleanGetTypeID(),
+                  let rows = object["items"] as? [[String: String]], rows.count == scope.actions.count
+            else { return nil }
+            var layout = ContextMenuLayout(scope)
+            layout.services = services.boolValue
+            layout.rows = []
+            for row in rows {
+                guard row.count == 3, let id = row["action"], let action = ContextAction(rawValue: id),
+                      let group = row["group"].flatMap(ContextMenuLayout.Group.init(rawValue:)),
+                      let display = row["display"].flatMap(ContextMenuLayout.Display.init(rawValue:))
+                else { return nil }
+                layout.rows.append(.init(action: action, group: group, display: display))
+            }
+            guard layout.isValid(for: scope) else { return nil }
+            self[scope] = layout
+        }
+    }
+}

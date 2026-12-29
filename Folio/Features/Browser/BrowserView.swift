@@ -1,0 +1,274 @@
+import SwiftUI
+
+struct BrowserView: View {
+    let browser: BrowserState
+    @Environment(\.folioTheme) private var theme
+    @Environment(PaneState.self) private var pane: PaneState?
+    @Environment(TagSession.self) private var tags: TagSession?
+
+    var body: some View {
+        @Bindable var browser = browser
+        content
+            .environment(\.folioRowMetrics, theme.listRows.zoom(by: browser.rowZoom))
+            .onChange(of: theme.listRows.rowHeight) { browser.rowZoom = 0 }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if browser.directory != nil, browser.flatOptions == nil,
+                   browser.requestID != nil || browser.pendingSelection != nil {
+                    ProgressView().controlSize(.small).padding(4)
+                }
+            }
+            .sheet(item: $browser.archivePlan) { plan in
+                ArchiveSheet(plan: plan)
+            }
+            .alert("压缩包", isPresented: Binding(get: { browser.archiveError != nil }, set: {
+                if !$0 { browser.archiveError = nil }
+            })) { Button("好") { browser.archiveError = nil } } message: {
+                Text(browser.archiveError ?? "")
+            }
+            .onChange(of: browser.adaptationRequest(.shared), initial: true) {
+                browser.adaptView(settings: .shared, templates: .shared)
+            }
+            .onChange(of: browser.currentLocation) { browser.archive = nil }
+            .onChange(of: browser.viewSource, initial: true) {
+                if browser.namedViewID == nil, browser.listLayout == nil, let source = browser.viewSource {
+                    browser.listLayout = SavedViewStore.shared.standardView(for: source)?.listLayout
+                }
+            }
+            .sheet(item: $browser.openFailures) { failures in
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("\(failures.items.count) 项未能打开", systemImage: "exclamationmark.triangle")
+                        .font(.headline)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(failures.items) { item in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.name).fontWeight(.medium)
+                                    Text(item.reason).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 220)
+                    .scrollBounceBehavior(.basedOnSize)
+                    Button("关闭") { browser.openFailures = nil }
+                        .keyboardShortcut(.defaultAction)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .frame(width: 380)
+                .padding(20)
+            }
+            .sheet(item: $browser.nameEdit) { edit in
+                BrowserNameSheet(browser: browser, edit: edit)
+            }
+            .sheet(item: $browser.deletion) { confirmation in
+                DeleteSheet(browser: browser, confirmation: confirmation)
+            }
+            .task(id: browser.pendingOutput) {
+                await browser.refreshMissingOutput()
+            }
+            .onChange(of: ObjectIdentifier(browser), initial: true) {
+                tags?.attach(browser)
+            }
+            .modifier(BrowserPrefetchTask(browser: browser))
+            .task(id: browser.subscriptionID) {
+                await browser.observeDirectory()
+            }
+            .task(id: browser.requestID) {
+                await browser.loadPending()
+            }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let archive = browser.archive {
+            ArchiveBrowser(browser: browser, session: archive).id(ObjectIdentifier(archive))
+        } else if browser.directory == nil {
+            if browser.requestID != nil {
+                ProgressView("正在读取目录…")
+            } else {
+                ContentUnavailableView {
+                    Label(browser.canReturnToStart ? "位置不可用" : "无法读取目录", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(browser.errorMessage ?? "未能加载文件列表。")
+                } actions: {
+                    if browser.canReturnToStart {
+                        Button("返回起始目录", action: browser.returnToStart)
+                            .accessibilityIdentifier("returnToStart")
+                    }
+                    retryButton
+                }
+            }
+        } else {
+            VStack(spacing: 0) {
+                if let views = BrowserViews(browser: browser), views.showsBar {
+                    BrowserViewBar(views: views)
+                    Divider()
+                }
+                if let collection = browser.directory?.collection {
+                    CollectionBrowserBar(browser: browser, snapshot: collection)
+                        .id(collection.collection.id)
+                    Divider()
+                }
+                if let options = browser.flatOptions {
+                    FlatBrowserBar(browser: browser, options: options)
+                    Divider()
+                }
+                if browser.failedLocation != nil || browser.directory?.warning != nil {
+                    HStack {
+                        Label(browser.errorMessage ?? browser.directory?.warning ?? "无法读取目录",
+                              systemImage: "exclamationmark.triangle")
+                        Spacer()
+                        retryButton
+                    }
+                    .padding(8)
+                }
+
+                if let notice = browser.boardNotice {
+                    HStack {
+                        Text(notice)
+                        Spacer()
+                        Button("关闭") { browser.boardNotice = nil }
+                    }
+                    .padding(8)
+                }
+                let items = enrichItemsWithTagsIfNeeded(browser.visibleItems)
+                if let tags, tags.activeFilter != nil {
+                    TagNavigationBar(tags: tags, matchCount: items.count)
+                    Divider()
+                }
+                if browser.presentedKind == .graph {
+                    BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取关联…") { rows in
+                        BrowserGraphView(browser: browser, items: rows)
+                    }
+                    .id(browser.currentLocation)
+                } else if browser.presentedKind == .map {
+                    BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取位置…") { rows in
+                        BrowserMapView(browser: browser, items: rows)
+                    }
+                    .id(browser.currentLocation)
+                } else if browser.presentedKind == .canvas {
+                    BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取画布…") { rows in
+                        BrowserCanvasView(browser: browser, items: rows)
+                    }
+                    .id(browser.currentLocation)
+                } else if items.isEmpty && browser.filterQuery.isEmpty && browser.directory?.warning == nil {
+                    Group {
+                        if let tags, tags.activeFilter != nil {
+                            ContentUnavailableView {
+                                Label("当前目录没有匹配此标签的项目", systemImage: "tag")
+                            } actions: {
+                                Button("清除标签筛选", action: tags.clearFilter)
+                                    .accessibilityIdentifier("clearEmptyTagFilter")
+                            }
+                        } else if browser.flatOptions != nil {
+                            if browser.requestID != nil {
+                                ProgressView("正在平铺浏览…")
+                            } else if browser.errorMessage == nil {
+                                emptyFolder("没有符合平铺条件的项目")
+                            } else {
+                                Spacer()
+                            }
+                        } else if browser.hiddenCount > 0 {
+                            ContentUnavailableView {
+                                Label("所有项目均已隐藏", systemImage: "eye.slash")
+                            } actions: {
+                                Button("显示隐藏项目", action: browser.toggleHiddenItems)
+                            }
+                        } else {
+                            if browser.collectionID != nil {
+                                ContentUnavailableView("此集合为空", systemImage: "square.stack")
+                            } else {
+                                emptyFolder("此文件夹为空")
+                            }
+                        }
+                    }
+                    #if os(macOS)
+                    // Keep the empty state’s input surfaces within the split pane,
+                    // even when ContentUnavailableView prefers a wider layout.
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .background { BrowserPointerInput(browser: browser) }
+                    .overlay { FileContextMenu(browser: browser) }
+                    #endif
+                } else if browser.presentedKind == .treemap {
+                    BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取空间占用…") { rows in
+                        BrowserTreemapView(browser: browser, items: rows)
+                    }
+                    .id(browser.currentLocation)
+                } else if browser.presentedKind == .board, let collectionID = browser.collectionID, !items.isEmpty {
+                    if let context = browser.localFiles?.context {
+                        let board = BrowserBoardView(browser: browser, items: items, collectionID: collectionID, context: context)
+                        board.id(board.selection)
+                    } else {
+                        ContentUnavailableView("当前目录没有项目状态信息", systemImage: "network.slash")
+                    }
+                } else {
+                    // A paged list looks up each row in its live block. Supplying
+                    // the flattened resident pages here would rebuild it on every arrival.
+                    let pagedList = browser.presentedKind == .list && browser.listing.version != nil
+                    let list = BrowserFileList(browser: browser, items: pagedList ? [] : items)
+                    if BrowserAttributeView.isNeeded(in: browser), !items.isEmpty {
+                        BrowserAttributeView(browser: browser, items: items)
+                            .id(browser.currentLocation)
+                    } else if browser.viewKind == .columns, browser.viewSource != nil {
+                        BrowserColumns(browser: browser, items: items, active: list)
+                            .id(ObjectIdentifier(browser))
+                    } else {
+                        // A spring-loaded preview replaces the displayed browser
+                        // while the pane's native drag source is still in use.
+                        #if os(macOS)
+                        // Keep the layout change observer alive when switching between
+                        // a native list and a grid. The grid owns its tab-specific state.
+                        list.id(pane.map(ObjectIdentifier.init) ?? ObjectIdentifier(browser))
+                        #else
+                        list.id(ObjectIdentifier(pane?.browser ?? browser))
+                        #endif
+                    }
+                }
+            }
+        }
+    }
+
+    private func emptyFolder(_ title: String) -> some View {
+        ContentUnavailableView {
+            Label { Text(title) } icon: {
+                Image(directoryAt: browser.currentLocation).fileIconSize(64)
+            }
+        }
+    }
+
+    private func enrichItemsWithTagsIfNeeded(_ items: [BrowserItem]) -> [BrowserItem] {
+        guard let tags, browser.groupSpec.levels.contains(where: {
+            if case .tag = $0.key { return true }
+            return false
+        }) else { return items }
+        return items.map { item in
+            guard item.tagIDs == nil else { return item }
+            var copy = item
+            let names = tags.tags(for: item).map(\.name)
+            copy.tagIDs = names.isEmpty ? nil : names
+            return copy
+        }
+    }
+
+    private var retryButton: some View {
+        Button("重试", action: browser.retryLoad)
+            .accessibilityIdentifier("retryDirectoryLoad")
+    }
+}
+
+/// Keep plan changes local to the cancellable task. The browser observes the resulting pages.
+struct BrowserPrefetchTask: ViewModifier {
+    let browser: BrowserState
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: browser.prefetchID) { await browser.prefetch() }
+            // The view can leave between a plan change and its next task.
+            .onChange(of: browser.prefetchQueue) { previous, _ in previous.cancel() }
+            .onDisappear { browser.prefetchQueue.cancel() }
+    }
+}
+
+#Preview {
+    BrowserView(browser: BrowserState())
+}

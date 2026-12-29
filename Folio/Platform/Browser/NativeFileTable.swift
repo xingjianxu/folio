@@ -1,0 +1,577 @@
+#if os(macOS)
+import SwiftUI
+import Carbon.HIToolbox
+import UniformTypeIdentifiers
+
+/// AppKit owns row selection, hit testing and drag tracking. The same SwiftUI
+/// row content is used for the other platforms and for native reusable cells.
+struct NativeFileTable: NSViewRepresentable {
+    static let horizontalInset = FolioVisualStyle.Spacing.large + FolioVisualStyle.Spacing.medium
+
+    static func leadingInset(outlineEnabled: Bool) -> CGFloat {
+        // Fit the disclosure control in the row's left margin so the file
+        // icon starts under the Name header.
+        horizontalInset - (outlineEnabled ? FileDisclosure.width + FolioVisualStyle.Spacing.small : 0)
+    }
+
+    let browser: BrowserState
+    let viewport: BrowserViewport
+    let listing: DirectoryListing
+    let items: [BrowserItem]
+    let groups: [GroupedBrowserRow]?
+    // Keep the displayed projection together with its count. A branch can
+    // finish loading before AppKit has applied the next table update.
+    let outline: BrowserOutlineState.Rows?
+    let label: String
+    let metrics: FolioRowMetrics
+    let content: (Int) -> AnyView
+
+    @Environment(SidebarGitBadges.self) var git
+    @Environment(TagSession.self) var tags: TagSession?
+    @Environment(CollectionNavigator.self) var navigator: CollectionNavigator?
+    @Environment(\.rowFormatting) var formatting
+    @Environment(\.folioTheme) var theme
+
+    var instanceID: String { tags?.instanceID ?? "local" }
+
+    var count: Int { groups?.count ?? outline?.count ?? listing.total ?? items.count }
+
+    static func sameGroupRows(_ old: [GroupedBrowserRow]?, _ new: [GroupedBrowserRow]?) -> Bool {
+        switch (old, new) {
+        case (nil, nil): true
+        case let (old?, new?): old.count == new.count && old.elementsEqual(new) { $0.id == $1.id }
+        default: false
+        }
+    }
+
+    func item(at row: Int) -> BrowserItem? {
+        guard row >= 0, row < count else { return nil }
+        if let groups {
+            guard case .item(let item, _, _) = groups[row] else { return nil }
+            return item
+        }
+        if let outline { return outline.byPosition[row]?.item }
+        return listing.version == nil ? items[row] : listing[row]
+    }
+
+    enum PointerHit {
+        case background
+        case item(BrowserItem)
+
+        var item: BrowserItem? {
+            if case let .item(item) = self { return item }
+            return nil
+        }
+    }
+
+    func pointerHit(at row: Int) -> PointerHit? {
+        // A header or an unloaded row has no file action. Only space
+        // outside the rows can use the background commands.
+        guard row >= 0 else { return .background }
+        return item(at: row).map(PointerHit.item)
+    }
+
+    func index(of key: BrowserFileList.Row) -> Int? {
+        switch key {
+        case .position(let row): return row
+        case .resource(let id):
+            if let groups { return groups.firstIndex { $0.id == .item(id) } }
+            if let outline { return outline.positions[id] }
+            if listing.version != nil { return listing.index(of: id) }
+            return items.firstIndex { $0.id == id }
+        }
+    }
+
+    /// Only animate a single newly visible branch. Page arrivals, directory
+    /// refreshes and tab switches must not look like disclosure clicks.
+    func insertedBranch(over smaller: Self) -> Range<Int>? {
+        guard browser === smaller.browser, listing === smaller.listing, let outline,
+              count > smaller.count, browser.outlineProgress == nil else { return nil }
+        for (id, range) in outline.descendants where range.count == count - smaller.count {
+            if smaller.outline?.descendants[id] == nil, smaller.item(at: range.lowerBound - 1)?.id == id {
+                return range
+            }
+        }
+        return nil
+    }
+
+    var selection: IndexSet {
+        if browser.selectionMode.separatesFocus {
+            let row = outline != nil || listing.version == nil
+                ? browser.focusedID.flatMap { index(of: .resource($0)) } : browser.focusedRow
+            return row.map { IndexSet(integer: $0) } ?? []
+        }
+        if outline != nil || listing.version != nil { return IndexSet(browser.selectedPositions) }
+        let ids = browser.selectedIDs
+        guard !ids.isEmpty else { return [] }
+        return IndexSet((0..<count).filter { row in item(at: row).map { ids.contains($0.id) } == true })
+    }
+
+    func select(_ rows: IndexSet) {
+        guard !viewport.selectingAll, browser.listing === listing else { return }
+        if browser.selectionMode.separatesFocus {
+            browser.focusRow(rows.first.flatMap { item(at: $0)?.id })
+            return
+        }
+        if browser.resultSelection != nil, viewport.togglingSelection {
+            let changed = browser.selectedPositions.symmetricDifference(Set(rows))
+            guard changed.count == 1, let row = changed.first else { return }
+            browser.updateResult(changed, selected: rows.contains(row), focus: item(at: row)?.id)
+            return
+        }
+        let ids = rows.compactMap { item(at: $0)?.id ?? browser.selectedRows[$0]?.id }
+        if ids.count == rows.count { browser.select(Set(ids)) }
+    }
+
+    @discardableResult
+    func open(at row: Int, firstClick: BrowserItem, preservingSelection: Bool = false,
+              using opener: BrowserOpen = .shared) -> Task<Void, Never>? {
+        // The second hit only confirms the original target. Rows can be reused mid-click.
+        guard let hit = item(at: row), hit.id == firstClick.id,
+              let original = firstClick.resource, let current = hit.resource,
+              original.id == current.id, original.address == current.address else { return nil }
+        return opener.activate(firstClick, in: browser, from: listing.location,
+                               preservingSelection: preservingSelection)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        let table = BrowserOutline()
+        scroll.documentView = table
+        table.configure()
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let table = scroll.documentView as? BrowserOutline else { return }
+        table.update(self)
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: ()) {
+        guard let table = scroll.documentView as? BrowserOutline else { return }
+        table.source?.viewport.detach(owner: table)
+        table.delegate = nil
+        table.dataSource = nil
+        table.source = nil
+    }
+}
+
+private final class FileCell: NSTableCellView {
+    let host: NSHostingView<AnyView>
+
+    init(_ content: AnyView) {
+        host = NSHostingView(rootView: content)
+        super.init(frame: .zero)
+        host.sizingOptions = []
+        host.frame = bounds
+        host.autoresizingMask = [.width, .height]
+        addSubview(host)
+    }
+
+    required init?(coder: NSCoder) { nil }
+}
+
+final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    fileprivate(set) var source: NativeFileTable?
+    private var applying = false
+    // Native identifiers must survive insertion above an existing row.
+    // Keep the implicit position mapping for large virtual results.
+    private var rowIDs: [Int] = []
+    private var nextID = 0
+    private static let animatedRowLimit = 4096
+    private static let cell = NSUserInterfaceItemIdentifier("file")
+    private static let reorder = NSPasteboard.PasteboardType("cn.bixlab.Folio.reorder")
+    private var dragRows = IndexSet()
+
+    func configure() {
+        let column = NSTableColumn(identifier: Self.cell)
+        column.resizingMask = .autoresizingMask
+        column.minWidth = 1
+        addTableColumn(column)
+        outlineTableColumn = column
+        indentationPerLevel = 0
+        indentationMarkerFollowsCell = false
+        headerView = nil
+        style = .plain
+        columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        autoresizingMask = [.width]
+        allowsEmptySelection = true
+        allowsTypeSelect = false
+        verticalMotionCanBeginDrag = true
+        setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
+        setDraggingSourceOperationMask([], forLocal: false)
+        registerForDraggedTypes([Self.reorder])
+        configureSecondaryButton()
+        target = self
+        action = #selector(clickRow)
+        doubleAction = #selector(openClickedRow)
+        delegate = self
+        dataSource = self
+        #if DEBUG
+        ScrollFrameProbe.active?.work.probes += 1
+        #endif
+    }
+
+    func update(_ next: NativeFileTable) {
+        applying = true
+        defer { applying = false }
+        if source?.viewport !== next.viewport { source?.viewport.detach(owner: self) }
+        let previous = source
+        let oldCount = previous?.count ?? 0
+        let switching = previous != nil && previous?.browser !== next.browser
+        if switching || previous?.listing.location != next.listing.location {
+            cancelClick()
+            contextClick = nil
+        }
+        let projecting = previous?.listing === next.listing && (previous?.outline != nil || next.outline != nil)
+        let delta = abs(oldCount - next.count)
+        let reuse = previous?.groups == nil && next.groups == nil
+            && ((switching && delta <= 512) || (projecting && delta <= Self.animatedRowLimit))
+        let reload = (!reuse && (previous?.listing !== next.listing || oldCount != next.count))
+            || !NativeFileTable.sameGroupRows(previous?.groups, next.groups)
+            || previous?.metrics != next.metrics
+            || (!rowIDs.isEmpty && next.count > Self.animatedRowLimit)
+        source = next
+        setAccessibilityLabel(next.label)
+        allowsMultipleSelection = !next.browser.selectionMode.separatesFocus
+        usesAlternatingRowBackgroundColors = next.theme.alternatingRows
+        if reload {
+            rowHeight = next.metrics.rowHeight
+            intercellSpacing = .zero
+            rowIDs = []
+            reloadData()
+        } else {
+            if let previous, oldCount != next.count {
+                resize(from: previous, to: next)
+            }
+            enumerateAvailableRowViews { row, index in
+                guard index >= 0, index < next.count,
+                      let cell = row.view(atColumn: 0) as? FileCell else { return }
+                cell.host.rootView = self.root(at: index)
+            }
+        }
+        let selection = next.selection
+        if selectedRowIndexes != selection {
+            selectRowIndexes(selection, byExtendingSelection: false)
+        }
+        if window != nil {
+            next.viewport.attach(self, browser: next.browser, owner: self)
+            if switching, next.browser.scrollAnchor == nil || !next.browser.filterQuery.isEmpty {
+                next.viewport.scroll(to: .position(0), anchor: .top)
+            }
+        }
+    }
+
+    private func resize(from old: NativeFileTable, to next: NativeFileTable) {
+        let inserting = next.count > old.count
+        let larger = inserting ? next : old
+        let smaller = inserting ? old : next
+        let bottom = Int(ceil(visibleRect.maxY / rowHeight))
+        guard !next.theme.reduceMotion, larger.count <= Self.animatedRowLimit,
+              let branch = larger.insertedBranch(over: smaller), branch.lowerBound < bottom else {
+            resize(smaller.count..<larger.count, inserting: inserting, animated: false)
+            return
+        }
+
+        // AppKit skips large insertions and can move the following row thousands
+        // of points on collapse. Resize offscreen slots first, then slide only
+        // the rows that fit below the parent into the visible table.
+        let visible = branch.lowerBound..<min(branch.upperBound, bottom)
+        let excess = branch.count - visible.count
+        if excess > 0 {
+            let tail = inserting ? old.count : old.count - excess
+            resize(tail..<(tail + excess), inserting: inserting, animated: false)
+        }
+        if rowIDs.isEmpty {
+            rowIDs = Array(0..<numberOfRows)
+            nextID = numberOfRows
+        }
+        resize(visible, inserting: inserting, animated: true)
+    }
+
+    private func resize(_ range: Range<Int>, inserting: Bool, animated: Bool) {
+        if !rowIDs.isEmpty {
+            if inserting {
+                rowIDs.insert(contentsOf: nextID..<(nextID + range.count), at: range.lowerBound)
+                nextID += range.count
+            } else {
+                rowIDs.removeSubrange(range)
+            }
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animated ? FileDisclosure.duration : 0
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let indexes = IndexSet(integersIn: range)
+            if inserting {
+                insertItems(at: indexes, inParent: nil, withAnimation: animated ? .slideDown : [])
+            } else {
+                removeItems(at: indexes, inParent: nil, withAnimation: animated ? .slideUp : [])
+            }
+        }
+    }
+
+    private func position(of item: Any) -> Int? {
+        guard !rowIDs.isEmpty else { return item as? Int }
+        let index = row(forItem: item)
+        return index >= 0 ? index : nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        cancelClick()
+        guard let source else { return }
+        if window == nil {
+            source.viewport.detach(owner: self)
+            contextClick = nil
+        } else {
+            source.viewport.attach(self, browser: source.browser, owner: self)
+        }
+    }
+
+    // Display the model's depth-first projection as one native table. Stable
+    // positions avoid loading a file or allocating a node for each row.
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        item == nil ? source?.count ?? 0 : 0
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        NSNumber(value: rowIDs.isEmpty ? index : rowIDs[index])
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { false }
+
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect { .zero }
+
+    private func root(at index: Int) -> AnyView {
+        guard let source, index >= 0, index < source.count else { return AnyView(EmptyView()) }
+        return AnyView(source.content(index)
+            .padding(.leading, NativeFileTable.leadingInset(outlineEnabled: source.browser.outlineEnabled))
+            .padding(.trailing, NativeFileTable.horizontalInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .environment(source.git)
+            .environment(source.tags)
+            .environment(source.navigator)
+            .environment(\.rowFormatting, source.formatting)
+            .environment(\.folioTheme, source.theme)
+            .environment(\.folioRowMetrics, source.metrics))
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let index = position(of: item) else { return nil }
+        let content = root(at: index)
+        if let cell = makeView(withIdentifier: Self.cell, owner: self) as? FileCell {
+            cell.host.rootView = content
+            return cell
+        }
+        let cell = FileCell(content)
+        cell.identifier = Self.cell
+        return cell
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        if let groups = source?.groups, let row = position(of: item), groups.indices.contains(row),
+           case .header = groups[row] { return max(26, rowHeight) }
+        return rowHeight
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        guard let index = position(of: item) else { return false }
+        return source?.item(at: index) != nil
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !applying else { return }
+        source?.select(selectedRowIndexes)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let key = Int(event.keyCode)
+        guard key == kVK_RightArrow || key == kVK_LeftArrow,
+              let source, source.browser.listing === source.listing, source.browser.outlineEnabled,
+              window?.firstResponder === self, !BrowserFilterInput.isComposing(in: self),
+              event.modifierFlags.intersection([.command, .control, .shift]).isEmpty,
+              let item = source.browser.focusedItem else {
+            super.keyDown(with: event)
+            return
+        }
+        let browser = source.browser
+        let recursive = event.modifierFlags.contains(.option)
+        if key == kVK_RightArrow {
+            if browser.canExpand(item), !browser.isExpanded(item) || recursive {
+                browser.setExpanded(true, item: item, recursive: recursive)
+            }
+        } else if browser.isExpanded(item) || browser.isExpanding(item) || (recursive && browser.canExpand(item)) {
+            browser.setExpanded(false, item: item, recursive: recursive)
+        } else if !recursive, let parent = browser.outlineParent(of: item.id) {
+            browser.focusRow(parent.id)
+            source.viewport.scroll(to: .resource(parent.id), anchor: nil)
+        }
+    }
+
+    // AppKit also sends the table action at the end of a rubber-band
+    // selection. Only collapse a selection that already included the click.
+    private var selectedClickRow: Int?
+    private var firstClick: BrowserItem?
+
+    func cancelClick() {
+        selectedClickRow = nil
+        firstClick = nil
+    }
+
+    func prepareClick(at row: Int) {
+        selectedClickRow = row >= 0 && isRowSelected(row) ? row : nil
+        firstClick = source?.item(at: row)
+    }
+
+    @objc private func clickRow() {
+        defer { selectedClickRow = nil }
+        guard let source, source.browser.selectionMode == .standard,
+              let event = NSApp.currentEvent, event.type == .leftMouseUp,
+              event.modifierFlags.intersection([.command, .shift, .control]).isEmpty,
+              clickedRow == selectedClickRow, numberOfSelectedRows > 1, isRowSelected(clickedRow) else { return }
+        selectRowIndexes(IndexSet(integer: clickedRow), byExtendingSelection: false)
+    }
+
+    @objc private func openClickedRow() {
+        let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+        finishDoubleClick(at: clickedRow, preservingSelection: !modifiers.intersection([.command, .shift]).isEmpty)
+    }
+
+    @discardableResult
+    func finishDoubleClick(at row: Int, preservingSelection: Bool = false,
+                           using opener: BrowserOpen = .shared) -> Task<Void, Never>? {
+        // Consume before validating or navigating, including a miss or a changed row.
+        guard let firstClick else { return nil }
+        self.firstClick = nil
+        return source?.open(at: row, firstClick: firstClick, preservingSelection: preservingSelection, using: opener)
+    }
+
+    private(set) var fileDrag: FileDrag?
+    private var dragSequence: Int?
+    private var writers: [BrowserItem.ID: NSPasteboardItem] = [:]
+    private var contextClick: (NSEvent, ContextMenuTarget)?
+
+    // AppKit calls this once for each row after deciding a drag should begin.
+    // Validate the complete selection once, including checked, offscreen files.
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        guard let source, source.browser.listing === source.listing,
+              let row = position(of: item), let file = source.item(at: row) else { return nil }
+        let browser = source.browser
+        if !browser.isLive {
+            let entry = NSPasteboardItem()
+            // Manual ordering uses root offsets, never projected row numbers.
+            if browser.canReorderManually, source.groups == nil, source.outline == nil {
+                entry.setString(file.id, forType: Self.reorder)
+            }
+            let ref = TagSession.itemRef(for: file, instanceID: source.instanceID)
+            let payload = TagDragPayload(instanceID: source.instanceID, items: [ref])
+            if let data = try? JSONEncoder().encode(payload) {
+                entry.setData(data, forType: .init(UTType.folioTagDrag.identifier))
+            }
+            return entry
+        }
+        // A cancelled drag may still be animating back when AppKit asks
+        // for the next batch. Never reuse the preceding session's writers.
+        if dragSequence != nil { clearDrag() }
+        if fileDrag == nil {
+            guard browser.resultSelection == nil, CommandContext(browser: browser).acceptsCommands else { return nil }
+            let selected = browser.selectedIDs.contains(file.id)
+            let files = selected ? browser.selectedItems : [file]
+            guard !selected || files.count == browser.selectedIDs.count,
+                  let batch = FileDrag(browser: browser, items: files, right: false) else { return nil }
+            fileDrag = batch
+            writers = Dictionary(uniqueKeysWithValues: zip(batch.shelfSelection.items.map(\.id), batch.entries))
+            setDraggingSourceOperationMask(batch.externalMask, forLocal: false)
+        }
+        return writers[file.id]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
+                     willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
+        cancelClick()
+        dragSequence = session.draggingSequenceNumber
+        dragRows = IndexSet(draggedItems.compactMap { position(of: $0) })
+        // Only the focus row belongs to AppKit's selection in checkbox and
+        // professional modes. Publish the complete validated batch together.
+        if let fileDrag, fileDrag.entries.count > dragRows.count {
+            let included = Set(dragRows.compactMap { source?.item(at: $0)?.id })
+            let additional = fileDrag.shelfSelection.items.compactMap { included.contains($0.id) ? nil : writers[$0.id] }
+            guard session.draggingPasteboard.writeObjects(additional) else {
+                // A partial batch must not leave the focused item draggable.
+                session.draggingPasteboard.clearContents()
+                clearDrag()
+                return
+            }
+        }
+        // AppKit can start a drag before committing a click on an unselected
+        // row. Keep that row selected even if the drag ends over itself.
+        if source?.browser.selectionMode == .standard, dragRows.count == 1,
+           selectedRowIndexes.isDisjoint(with: dragRows) {
+            selectRowIndexes(dragRows, byExtendingSelection: false)
+        }
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
+                     endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        SpringNavigation.shared.end(session.draggingSequenceNumber)
+        if dragSequence == session.draggingSequenceNumber { clearDrag() }
+    }
+
+    private func clearDrag() {
+        dragSequence = nil
+        fileDrag = nil
+        writers.removeAll()
+        dragRows = []
+        setDraggingSourceOperationMask([], forLocal: false)
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo,
+                     proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        guard info.draggingSource as? BrowserOutline === self, source?.browser.canReorderManually == true,
+              source?.outline == nil, !dragRows.isEmpty else { return [] }
+        if let item, let row = position(of: item) { setDropItem(nil, dropChildIndex: row) }
+        return .move
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo,
+                     item: Any?, childIndex index: Int) -> Bool {
+        guard info.draggingSource as? BrowserOutline === self, let source, source.browser.canReorderManually,
+              source.outline == nil, source.listing === source.browser.listing,
+              !dragRows.isEmpty, index >= 0 else { return false }
+        source.browser.moveItems(fromOffsets: dragRows, toOffset: index)
+        return true
+    }
+
+    func prepareSecondaryDrag(_ event: NSEvent, target: ContextMenuTarget) -> Bool {
+        guard event.type == .rightMouseDown, event.modifierFlags.contains(.command),
+              target.context.browser.isLive, target.isCurrent else { return false }
+        contextClick = (event, target)
+        return true
+    }
+
+    // Command-right-click can start a drag or open the menu on release.
+    private func configureSecondaryButton() {
+        let click = NSClickGestureRecognizer(target: self, action: #selector(showMenu))
+        let pan = NSPanGestureRecognizer(target: self, action: #selector(secondaryDrag(_:)))
+        click.buttonMask = 2
+        pan.buttonMask = 2
+        addGestureRecognizer(click)
+        addGestureRecognizer(pan)
+    }
+
+    @objc private func showMenu() {
+        guard let (event, target) = contextClick else { return }
+        contextClick = nil
+        source?.viewport.dragSource?.showMenu(event, target: target)
+    }
+
+    @objc private func secondaryDrag(_ sender: NSPanGestureRecognizer) {
+        guard sender.state == .began, let (event, target) = contextClick else { return }
+        contextClick = nil
+        guard target.isCurrent else { return }
+        source?.viewport.dragSource?.beginSecondaryDrag(event, items: target.items)
+    }
+}
+#endif

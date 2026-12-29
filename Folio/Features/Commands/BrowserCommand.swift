@@ -1,0 +1,368 @@
+import SwiftUI
+
+enum SortCommandPreset: String, CaseIterable, Hashable {
+    case nameNatural
+    case namePinyin
+    case nameLexicographical
+    case `extension`
+    case kind
+    case sizeDesc
+    case modifiedDesc
+    case createdDesc
+    case manual
+    case random
+
+    var sortKey: SortKey {
+        switch self {
+        case .nameNatural: .name(mode: .natural, extensionMode: .include)
+        case .namePinyin: .name(mode: .pinyin, extensionMode: .include)
+        case .nameLexicographical: .name(mode: .lexicographical, extensionMode: .include)
+        case .extension: .extension(caseSensitive: false)
+        case .kind: .kind
+        case .sizeDesc: .size
+        case .modifiedDesc: .modified
+        case .createdDesc: .created
+        case .manual: .manual
+        case .random: .random(seed: SortCollation.generateRandomSeed())
+        }
+    }
+
+    var defaultDirection: SortDirection {
+        switch self {
+        case .sizeDesc, .modifiedDesc, .createdDesc: .desc
+        default: .asc
+        }
+    }
+
+    var label: (String, String) {
+        switch self {
+        case .nameNatural: ("按名称排序（自然序）", "textformat")
+        case .namePinyin: ("按名称排序（中文拼音）", "character.phonetic")
+        case .nameLexicographical: ("按名称排序（字典序）", "textformat.abc")
+        case .extension: ("按扩展名排序", "doc.badge.ellipsis")
+        case .kind: ("按类型排序", "square.grid.2x2")
+        case .sizeDesc: ("按大小排序（从大到小）", "internaldrive")
+        case .modifiedDesc: ("按修改时间排序（最新优先）", "clock")
+        case .createdDesc: ("按创建时间排序（最新优先）", "calendar")
+        case .manual: ("切换到手动顺序", "line.3.horizontal")
+        case .random: ("随机快照重排", "shuffle")
+        }
+    }
+}
+
+enum GroupCommandPreset: String, CaseIterable, Hashable {
+    case kind
+    case `extension`
+    case size
+    case modifiedMonth
+    case modifiedDay
+    case modifiedYear
+    case createdMonth
+    case tagFirst
+    case tagCombined
+    case parent
+
+    var groupKey: GroupKey {
+        switch self {
+        case .kind: .kind
+        case .extension: .extension(caseSensitive: false)
+        case .size: .size
+        case .modifiedMonth: .modified(bucket: .month)
+        case .modifiedDay: .modified(bucket: .day)
+        case .modifiedYear: .modified(bucket: .year)
+        case .createdMonth: .created(bucket: .month)
+        case .tagFirst: .tag(mode: .first)
+        case .tagCombined: .tag(mode: .combined)
+        case .parent: .parent
+        }
+    }
+
+    var defaultDirection: SortDirection {
+        switch self {
+        case .modifiedMonth, .modifiedDay, .modifiedYear, .createdMonth: .desc
+        default: .asc
+        }
+    }
+
+    var label: (String, String) {
+        switch self {
+        case .kind: ("按类型分组", "rectangle.3.group")
+        case .extension: ("按扩展名分组", "doc.badge.ellipsis")
+        case .size: ("按大小区间分组", "internaldrive")
+        case .modifiedMonth: ("按修改月份分组", "calendar")
+        case .modifiedDay: ("按修改日期分组", "calendar.day.timeline.left")
+        case .modifiedYear: ("按修改年份分组", "calendar.badge.clock")
+        case .createdMonth: ("按创建月份分组", "calendar.badge.plus")
+        case .tagFirst: ("按标签分组（首个标签）", "tag")
+        case .tagCombined: ("按标签分组（组合标签）", "tag.fill")
+        case .parent: ("按所在目录分组", "folder")
+        }
+    }
+}
+
+enum BrowserCommandFocus {
+    case browser, text, terminal, shelf
+}
+
+extension FocusedValues {
+    @Entry var browserCommandFocus: BrowserCommandFocus?
+}
+
+/// A window owns its sheets independently of which pane currently has focus.
+@MainActor @Observable
+final class CommandPresentation {
+    var shelf: ShelfSession?
+    var showsCenter = false
+    var showsRecent = false
+    var showsJobs = false
+    var showsTrash = false
+    var search: SearchPresentation?
+    var transfer: PaneTransfer?
+    var history: OperationHistory?
+    private(set) var latestUndo: UndoChoice?
+
+    func refreshUndo(on localFiles: LocalDirectorySource?) async {
+        latestUndo = nil
+        guard let localFiles, history == nil,
+              let record = try? await localFiles.actions.history(latestOnly: true).first, !record.offersRedo else { return }
+        let choice = try? await UndoChoice.check(record, using: localFiles.actions)
+        if !Task.isCancelled { latestUndo = choice }
+    }
+}
+
+@MainActor
+struct CommandContext {
+    let browser: BrowserState
+    let target: BrowserState?
+    let layout: PaneLayout?
+    private let lockedTargetID: UUID?
+    let presentation: CommandPresentation?
+    var focus: BrowserCommandFocus
+    let spaces: SpaceSwitcher?
+    let tags: TagSession?
+    let collections: CollectionNavigator?
+    var window: ShortcutWindow?
+
+    init(layout: PaneLayout, presentation: CommandPresentation, focus: BrowserCommandFocus = .browser,
+         spaces: SpaceSwitcher? = nil, tags: TagSession? = nil, collections: CollectionNavigator? = nil) {
+        self.collections = collections
+        self.spaces = spaces
+        self.tags = layout.activePane.browser.isLive ? nil : tags
+        self.layout = layout
+        lockedTargetID = layout.lockedTargetID
+        self.presentation = presentation
+        self.focus = focus
+        browser = layout.activePane.browser
+        target = layout.targetPane?.browser
+    }
+
+    init(browser: BrowserState, tags: TagSession? = nil, collections: CollectionNavigator? = nil) {
+        self.collections = collections
+        self.browser = browser
+        target = nil
+        layout = nil
+        lockedTargetID = nil
+        presentation = nil
+        spaces = nil
+        self.tags = browser.isLive ? nil : tags
+        focus = .browser
+    }
+
+    var acceptsCommands: Bool {
+        guard browser.archive == nil, browser.archivePlan == nil, focus == .browser, presentation?.transfer == nil, presentation?.history == nil,
+              browser.pendingSelection == nil,
+              browser.nameEdit == nil, browser.deletion == nil,
+              !browser.isOpening, browser.openFailures == nil else { return false }
+        if let spaces, spaces.session.workspace.selectedTab.layout !== layout { return false }
+        guard let layout else { return true }
+        return layout.activePane.browser === browser && layout.targetPane?.browser === target
+            && layout.lockedTargetID == lockedTargetID
+    }
+
+    var hasDirectory: Bool {
+        guard browser.directory != nil, browser.requestID == nil, browser.errorMessage == nil,
+              browser.failedLocation == nil else { return false }
+        guard let localFiles = browser.localFiles else { return true }
+        return localFiles.context.source == browser.currentLocation?.fileLocation?.source
+    }
+
+    var parent: BrowserLocation? {
+        browser.currentLocation.flatMap { BreadcrumbPath(location: $0).components.last?.parent }
+    }
+}
+
+enum BrowserCommand: Hashable {
+    case window(WindowAction, String? = nil)
+    case collect, shelfPopover, shelfPanel
+    case back, forward, parent, reverseSort
+    case activateSpace(UUID)
+    case navigateTag(TagID)
+    case navigateCollection(String)
+    case name(BrowserNameCommand), delete, open
+    case transfer(TransferKind)
+    case select(BrowserItem.ID), clearSelection, selection(SelectionTool)
+    static let selectAll = BrowserCommand.selection(.all)
+    case toggleSplit, switchPane, commandCenter, history, undoOperation
+    case fullSearch(String)
+    case showSortGroupPanel
+    case sortBy(SortCommandPreset)
+    case groupBy(GroupCommandPreset)
+    case clearGrouping, collapseAllGroups, expandAllGroups
+    case cycleDirectoryPlacement, toggleSortNullPlacement, resetSortSpec
+    case toggleHiddenItems, toggleQuickFind
+    case cycleFilterSyntax, toggleFilterCaseSensitive, toggleFilterMultipleTerms, toggleFilterFolders
+
+    @MainActor
+    func isAvailable(in context: CommandContext) -> Bool {
+        isAvailable(in: context, items: nil)
+    }
+
+    /// Context menus can ask about a row without changing the keyboard selection.
+    @MainActor
+    func isAvailable(in context: CommandContext, items: [BrowserItem]?) -> Bool {
+        if requiresManualTags && context.browser.isLive { return false }
+        if case let .window(action, target) = self {
+            return context.window?.canRun(action, target: target, in: context) == true
+        }
+        guard context.acceptsCommands else { return false }
+        let browser = context.browser
+        switch self {
+        case .shelfPopover, .shelfPanel:
+            return context.presentation?.shelf != nil && browser.isLive
+        case .history, .undoOperation:
+            guard let presentation = context.presentation, let localFiles = browser.localFiles else { return false }
+            return self == .history || presentation.latestUndo?.record.job.summary.instanceID
+                == localFiles.context.source.instanceID && presentation.latestUndo != nil
+        case let .activateSpace(id):
+            return context.spaces?.store.spaces.contains { $0.id == id } == true
+        case let .navigateTag(id):
+            return context.tags?.tag(id: id) != nil
+        case let .navigateCollection(id):
+            return browser.localFiles?.context != nil
+                && context.collections?.records.contains(where: { $0.id == id }) == true
+        case .open:
+            let selection = items ?? (browser.selectionMode.separatesFocus ? browser.focusedItem.map { [$0] } ?? [] : browser.selectedItems)
+            return BrowserOpen.isAvailable(in: browser, items: selection, allowingDefaultOpenDuringRefresh: true)
+        case .commandCenter: return context.presentation != nil
+        case .fullSearch:
+            return context.presentation != nil && context.presentation?.search == nil
+                && (browser.currentLocation?.fileLocation != nil || browser.localFiles?.context.initialLocation != nil)
+        case .toggleSplit: return context.layout != nil
+        case .switchPane: return (context.layout?.panes.count ?? 0) > 1
+        case .back: return browser.canGoBack && browser.requestID == nil
+        case .forward: return browser.canGoForward && browser.requestID == nil
+        default: break
+        }
+
+        guard context.hasDirectory else { return false }
+        switch self {
+        case .collect:
+            return context.presentation?.shelf != nil && ShelfSession.canCollect(from: browser, items: items)
+        case .parent: return context.parent != nil
+        case .reverseSort: return true
+        case let .name(command): return command.isAvailable(in: browser, items: items)
+        case .delete: return DeleteConfirmation.isAvailable(in: browser, items: items)
+        case let .transfer(kind):
+            return context.presentation != nil &&
+                PaneTransfer.problem(kind, source: browser, target: context.target,
+                                     layout: context.layout, items: items) == nil
+        case let .selection(tool): return tool.isAvailable(in: browser)
+        case .clearSelection: return browser.selectedCount > 0
+        case let .select(id): return browser.visibleItems.contains { $0.id == id }
+        case .showSortGroupPanel: return true
+        case .sortBy, .groupBy, .cycleDirectoryPlacement, .toggleSortNullPlacement, .resetSortSpec:
+            return browser.canSortAndGroupLocally
+        case .clearGrouping, .collapseAllGroups, .expandAllGroups:
+            return browser.canSortAndGroupLocally && browser.groupSpec.isGrouped
+        case .toggleHiddenItems: return true
+        case .toggleQuickFind: return browser.flatOptions == nil
+        case .cycleFilterSyntax, .toggleFilterCaseSensitive, .toggleFilterMultipleTerms, .toggleFilterFolders:
+            return browser.isLive && browser.flatOptions == nil && browser.collectionID == nil
+        default: return false
+        }
+    }
+
+    @MainActor
+    func perform(in context: CommandContext) {
+        guard isAvailable(in: context) else { return }
+        let browser = context.browser
+        switch self {
+        case let .window(action, target):
+            context.window?.run(action, target: target, in: context)
+        case .collect:
+            if let shelf = context.presentation?.shelf {
+                shelf.collect(browser.selectedItems, into: shelf.current.id)
+            }
+        case .shelfPopover: context.presentation?.shelf?.showsPopover.toggle()
+        case .shelfPanel: context.layout?.openTool(.shelf)
+        case .back: browser.goBack()
+        case .forward: browser.goForward()
+        case .parent:
+            if let parent = context.parent { browser.navigate(to: parent) }
+        case .reverseSort: browser.reverseSortOrder()
+        case let .name(command): command.begin(in: browser)
+        case .delete: DeleteConfirmation.begin(in: browser)
+        case .open:
+            #if os(macOS)
+            BrowserOpen.shared.begin(in: browser, focusedOnly: browser.selectionMode.separatesFocus)
+            #endif
+        case let .transfer(kind):
+            context.presentation?.transfer = PaneTransfer(kind, source: browser, target: context.target, layout: context.layout)
+        case .clearSelection: browser.select([])
+        case let .selection(tool): browser.useSelectionTool(tool)
+        case let .select(id): browser.select([id], focus: id)
+        case .toggleSplit: context.layout?.toggleSplit()
+        case .switchPane: context.layout?.switchPane()
+        case .commandCenter: context.presentation?.showsCenter = true
+        case let .fullSearch(term):
+            context.presentation?.search = SearchPresentation(browser: browser, term: term)
+        case let .activateSpace(id): context.spaces?.activate(id)
+        case let .navigateTag(id): context.tags?.navigate(to: id, includeDescendants: true)
+        case let .navigateCollection(id): browser.openCollection(id: id)
+        case .history, .undoOperation:
+            guard let presentation = context.presentation, let localFiles = browser.localFiles else { return }
+            let selected = browser.selectedIDs.count == 1 ? browser.selectedItems.first?.resource : nil
+            presentation.history = OperationHistory(localFiles: localFiles, selected: selected,
+                                                    directory: browser.currentLocation?.fileLocation,
+                                                    undo: self == .undoOperation ? presentation.latestUndo : nil)
+        case .showSortGroupPanel:
+            browser.showsSortGroupPanel = true
+        case let .sortBy(preset):
+            if preset == .random {
+                browser.reshuffleRandomSort()
+            } else {
+                browser.setPrimarySort(preset.sortKey, direction: preset.defaultDirection)
+            }
+        case let .groupBy(preset):
+            browser.setSingleGroup(preset.groupKey, direction: preset.defaultDirection)
+        case .clearGrouping:
+            browser.clearGrouping()
+        case .collapseAllGroups:
+            browser.collapseAllGroups()
+        case .expandAllGroups:
+            browser.expandAllGroups()
+        case .cycleDirectoryPlacement:
+            browser.setDirectoryPlacement(browser.sortSpec.directoryPlacement.next)
+        case .toggleSortNullPlacement:
+            browser.setSortNullPlacement(browser.sortSpec.nullPlacement == .last ? .first : .last)
+        case .resetSortSpec:
+            browser.resetSortSpec()
+        case .toggleHiddenItems:
+            browser.toggleHiddenItems()
+        case .toggleQuickFind:
+            browser.toggleQuickFind()
+        case .cycleFilterSyntax:
+            switch browser.filterOptions.syntax {
+            case .fuzzy: browser.filterOptions.syntax = .wildcard
+            case .wildcard: browser.filterOptions.syntax = .regex
+            default: browser.filterOptions.syntax = .fuzzy
+            }
+        case .toggleFilterCaseSensitive:
+            browser.filterOptions.caseSensitive.toggle()
+        case .toggleFilterMultipleTerms:
+            browser.filterOptions.multipleTerms.toggle()
+        case .toggleFilterFolders:
+            browser.filterOptions.filterFolders.toggle()
+        }
+    }
+}

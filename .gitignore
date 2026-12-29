@@ -1,0 +1,25 @@
+.DS_Store
+xcuserdata/
+*.xcuserstate
+DerivedData/
+.build/
+/build/
+/.worktree/
+__pycache__/
+
+# Local review notes and prototypes
+/work/
+
+# Xcode test results and archives
+*.xcresult/
+*.xcarchive/
+
+# Local environment and signing material
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.keychain-db

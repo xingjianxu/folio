@@ -1,0 +1,227 @@
+import AppKit
+import XCTest
+
+@MainActor
+final class ShortcutPresetUITests: XCTestCase {
+    func testNewBindingAndUnbindingCloseAcrossWindows() {
+        continueAfterFailure = false
+        let app = launchFolio(location: "album")
+        let windows = app.windows.containing(.button, identifier: "toggleSplitPane")
+        let first = windows.containing(.staticText, identifier: "Notes.md").firstMatch
+        let second = windows.containing(.staticText, identifier: "Project.pdf").firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 6))
+        second.buttons["sidebar.root"].click()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        app.menuBars.menuBarItems["Folio"].click()
+        app.menuBars.menuItems["允许多个主窗口"].click()
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertEqual(windows.count, 2)
+        let settings = openEditor(in: app)
+        let search = settings.textFields["shortcut-search"]
+        search.click()
+        search.typeText("cmd+w")
+        settings.buttons["edit-⌘W-browser"].click()
+        app.buttons["移除键位"].firstMatch.click()
+        XCTAssertTrue(app.textFields["shortcut-keys"].waitForNonExistence(timeout: 4))
+        search.click()
+        search.typeText("window.closeTab")
+        let unbound = settings.buttons["bind-window.closeTab"]
+        XCTAssertTrue(unbound.waitForExistence(timeout: 4))
+        unbound.click()
+        let input = app.textFields["shortcut-keys"]
+        input.click()
+        input.typeText("ctrl+cmd+j")
+        app.buttons["apply-shortcut"].click()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 4))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 4))
+        for index in 0..<2 {
+            if index == 1 {
+                app.menuBars.menuBarItems["Window"].click()
+                app.menuBars.menuItems["示例文件"].click()
+                first.outlineRows.staticTexts["Notes.md"].click()
+            } else {
+                second.outlineRows.staticTexts["Project.pdf"].click()
+            }
+            let tabs = windows.firstMatch.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
+            ))
+            app.typeKey("t", modifierFlags: .command)
+            XCTAssertEqual(tabs.count, 2)
+            app.typeKey("w", modifierFlags: .command)
+            XCTAssertEqual(windows.count, 2)
+            XCTAssertEqual(tabs.count, 2)
+            app.typeKey("j", modifierFlags: [.control, .command])
+            XCTAssertEqual(tabs.count, 1)
+        }
+        app.typeKey("w", modifierFlags: [.shift, .command])
+        XCTAssertTrue(first.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(second.exists)
+    }
+
+    func testFinderViewKeysAndQuickLook() {
+        continueAfterFailure = false
+        let app = launchFolio()
+        let window = app.windows.firstMatch
+        let file = window.outlineRows.staticTexts["Notes.md"]
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        file.click()
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(window.descendants(matching: .any)["gridItem.Notes.md"].firstMatch.waitForExistence(timeout: 5))
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        app.typeKey("y", modifierFlags: .command)
+        XCTAssertTrue(app.staticTexts["previewTitle"].waitForExistence(timeout: 5))
+    }
+
+    func testCloseLocationTabAndWindowAreSeparate() {
+        continueAfterFailure = false
+        let app = launchFolio()
+        let window = app.windows.firstMatch
+        let tabs = window.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
+        ))
+        XCTAssertTrue(window.buttons["newLocationTab"].waitForExistence(timeout: 6))
+        let original = tabs.firstMatch.identifier
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertEqual(tabs.count, 1)
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertEqual(tabs.count, 2)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertEqual(tabs.count, 1)
+        XCTAssertEqual(tabs.firstMatch.identifier, original)
+        app.typeKey("t", modifierFlags: .command)
+        tabs.element(boundBy: 1).rightClick()
+        app.menuItems["固定标签"].firstMatch.click()
+        app.typeKey("w", modifierFlags: .command)
+        let cancel = app.buttons["取消"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 4))
+        cancel.click()
+        XCTAssertEqual(tabs.count, 2)
+        app.typeKey("w", modifierFlags: .command)
+        app.buttons["关闭"].firstMatch.click()
+        XCTAssertEqual(tabs.count, 1)
+        XCTAssertEqual(tabs.firstMatch.identifier, original)
+        app.typeKey("t", modifierFlags: .command)
+        app.typeKey("w", modifierFlags: [.shift, .command])
+        XCTAssertTrue(window.waitForNonExistence(timeout: 5))
+    }
+
+    func testReverseLookupReplacementSwitchAndDispatch() throws {
+        continueAfterFailure = false
+        let app = launchFolio()
+        let notes = app.windows.firstMatch.outlineRows.staticTexts["Notes.md"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        let settings = openEditor(in: app)
+        XCTAssertFalse(app.popUpButtons["input.keyPreset"].exists)
+        settings.buttons["add-shortcut"].click()
+        let keys = app.textFields["shortcut-keys"]
+        let apply = app.buttons["apply-shortcut"]
+        keys.click()
+        keys.typeText("cmd+space")
+        XCTAssertFalse(apply.isEnabled)
+        captureWindow(settings, named: "T252 系统占用提示")
+        keys.typeKey("a", modifierFlags: .command)
+        keys.typeText("ctrl+cmd+r")
+        let old = app.sheets.buttons["edit-⌃⌘R-browser"]
+        XCTAssertTrue(old.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(apply.isEnabled)
+        let conflict = app.staticTexts.matching(NSPredicate(format: "value CONTAINS '冲突'")).firstMatch
+        XCTAssertTrue(conflict.exists, app.debugDescription)
+        captureWindow(settings, named: "T252 反查反转名称排序")
+        apply.click()
+        settings.buttons["add-shortcut"].click()
+        keys.click()
+        keys.typeText("ctrl+cmd+r")
+        XCTAssertTrue(old.waitForExistence(timeout: 4))
+        XCTAssertFalse(apply.isEnabled)
+        XCTAssertFalse(conflict.exists)
+        old.click()
+        XCTAssertEqual(app.popUpButtons["shortcut-command"].value as? String, "搜索文件或命令")
+        app.buttons["录制按键"].click()
+        app.typeKey("j", modifierFlags: [.option, .command])
+        app.typeKey("r", modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(keys.value as? String, "⌥⌘J R")
+        captureWindow(settings, named: "T252 录制新的连续键")
+        apply.click()
+        XCTAssertTrue(keys.waitForNonExistence(timeout: 5))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 4))
+        notes.click()
+        app.typeKey("j", modifierFlags: [.option, .command])
+        app.typeKey("r", modifierFlags: [])
+        XCTAssertTrue(app.textFields["commandQuery"].waitForExistence(timeout: 4), app.debugDescription)
+        captureWindow(app.windows.firstMatch, named: "T252 原窗口响应新绑定")
+    }
+
+    func testExportResetImportAndCancel() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let settings = openEditor(in: app)
+        settings.buttons["add-shortcut"].click()
+        let keys = app.textFields["shortcut-keys"]
+        keys.click()
+        keys.typeText("ctrl+cmd+j")
+        app.buttons["apply-shortcut"].click()
+        let reset = app.buttons["恢复默认键位…"]
+        XCTAssertTrue(reset.isEnabled)
+        app.buttons["导出…"].click()
+        go(to: fixture.root, confirm: "导出", in: app)
+        let url = fixture.root.appending(path: "Folio macOS.json")
+        let written = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            FileManager.default.fileExists(atPath: url.path)
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [written], timeout: 6), .completed, app.debugDescription)
+        XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).contains("⌃⌘J"))
+        reset.click()
+        app.buttons["恢复默认值"].firstMatch.click()
+        XCTAssertFalse(reset.isEnabled)
+        for confirm in [false, true] {
+            app.buttons["导入…"].click()
+            go(to: url, confirm: "选择备份", in: app)
+            let accept = app.buttons["确认导入"]
+            XCTAssertTrue(accept.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertFalse(reset.isEnabled)
+            captureWindow(settings, named: "T252 导入前确认")
+            if confirm { accept.click() } else { app.buttons["取消"].click() }
+            XCTAssertTrue(accept.waitForNonExistence(timeout: 4))
+            XCTAssertEqual(reset.isEnabled, confirm)
+        }
+        let search = settings.textFields["shortcut-search"]
+        search.click()
+        search.typeText("ctrl+cmd+j")
+        XCTAssertTrue(app.buttons["edit-⌃⌘J-browser"].waitForExistence(timeout: 4))
+        captureWindow(settings, named: "T252 恢复导出的键位")
+    }
+
+    private func openEditor(in app: XCUIApplication) -> XCUIElement {
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 7))
+        app.typeKey(",", modifierFlags: .command)
+        let settings = app.settingsWindow
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.selectSettingsPage("快捷键")
+        XCTAssertTrue(settings.buttons["add-shortcut"].waitForExistence(timeout: 5), app.debugDescription)
+        return settings
+    }
+
+    private func go(to url: URL, confirm: String, in app: XCUIApplication) {
+        let button = app.buttons[confirm]
+        XCTAssertTrue(button.waitForExistence(timeout: 6), app.debugDescription)
+        app.typeKey("g", modifierFlags: [.command, .shift])
+        let path = app.textFields["PathTextField"].firstMatch
+        XCTAssertTrue(path.waitForExistence(timeout: 5), app.debugDescription)
+        let board = NSPasteboard.general
+        board.clearContents()
+        defer { board.clearContents() }
+        board.setString(url.path, forType: .string)
+        path.typeKey("v", modifierFlags: .command)
+        path.typeKey(.return, modifierFlags: [])
+        button.click()
+    }
+}

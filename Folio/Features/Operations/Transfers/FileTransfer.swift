@@ -1,0 +1,224 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+enum FileTransfer {
+    static let changed = ActionFailure.rejected("文件或目标位置已更改，已停止操作。")
+
+    static func digest(_ url: URL, length: UInt64? = nil) throws -> Data {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { throw LocalFiles.error() }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0 && info.st_mode & S_IFMT == S_IFREG else { throw changed }
+        var remaining = length ?? UInt64(info.st_size)
+        var hash = SHA256()
+        while remaining > 0 {
+            try Task.checkCancellation()
+            guard let data = try file.read(upToCount: Int(min(remaining, 1 << 20))), !data.isEmpty else { throw changed }
+            hash.update(data: data)
+            remaining -= UInt64(data.count)
+        }
+        return Data(hash.finalize())
+    }
+
+    static func staging(at output: URL) -> URL {
+        output.deletingLastPathComponent().appending(path: ".folio-\(UUID().uuidString).tmp")
+    }
+
+    /// Keep the identity of a private staging entry. After an interrupted
+    /// replacement this name may belong to the displaced file instead.
+    struct StagingEntry {
+        private let url: URL
+        private let stamp: DeleteStamp
+
+        init(_ url: URL) throws {
+            self.url = url
+            stamp = try DeleteStamp(LocalFiles.metadata(url))
+        }
+
+        func cleanUp() {
+            guard let current = try? DeleteStamp(LocalFiles.metadata(url)),
+                  current.identity == stamp.identity else { return }
+            if stamp.isDirectory { try? FileManager.default.removeItem(at: url) }
+            else { unlink(url.path) }
+        }
+    }
+
+    private static func matches(_ file: URL, _ expected: stat) -> Bool {
+        guard let observed = try? LocalFiles.metadata(file) else { return false }
+        // A rename changes ctime, but leaves the object, mtime and size intact.
+        return DeleteStamp(observed).identity == DeleteStamp(expected).identity &&
+            observed.st_size == expected.st_size && observed.st_mode == expected.st_mode &&
+            observed.st_mtimespec.tv_sec == expected.st_mtimespec.tv_sec &&
+            observed.st_mtimespec.tv_nsec == expected.st_mtimespec.tv_nsec
+    }
+
+    static func publish(_ work: URL, to target: URL, replacing expected: String? = nil) throws {
+        try Task.checkCancellation()
+        if let expected {
+            let incoming = try LocalFiles.metadata(work)
+            let previous = try LocalFiles.metadata(target)
+            guard incoming.st_mode & S_IFMT == S_IFREG, previous.st_mode & S_IFMT == S_IFREG,
+                  LocalFiles.version(previous) == expected else { throw changed }
+            try exchange(work, with: target, incoming: incoming, previous: previous)
+        } else {
+            guard renamex_np(work.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
+                if errno == EEXIST { throw ActionFailure.rejected("目标位置已有同名项目。") }
+                throw LocalFiles.error()
+            }
+        }
+    }
+
+    static func exchange(_ work: URL, with target: URL, incoming: stat, previous: stat) throws {
+        let swap = UInt32(RENAME_SWAP)
+        guard renamex_np(work.path, target.path, swap) == 0 else { throw LocalFiles.error() }
+        // A concurrent rename can win between the preflight and swap.
+        // Preserve unexpected entries and reverse the swap if possible.
+        guard matches(target, incoming), matches(work, previous) else {
+            if matches(target, incoming) { _ = renamex_np(work.path, target.path, swap) }
+            throw changed
+        }
+        guard unlink(work.path) == 0 else { throw LocalFiles.error() }
+    }
+
+    static func write(_ data: Data, to target: URL, replacing expected: String? = nil) throws {
+        let temporary = staging(at: target)
+        let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw LocalFiles.error() }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        let staged = try StagingEntry(temporary)
+        defer { staged.cleanUp() }
+        try file.write(contentsOf: data)
+        if expected != nil {
+            guard try fchmod(fd, LocalFiles.metadata(target).st_mode & 0o777) == 0 else { throw LocalFiles.error() }
+        }
+        try file.synchronize()
+        try publish(temporary, to: target, replacing: expected)
+    }
+
+    /// Resolve intermediate creation components relative to open directory
+    /// descriptors. A newly introduced symlink cannot redirect a batch write.
+    static func create(_ path: String, under root: URL, folder: Bool) throws {
+        guard FileScheduler.validPath(path) else { throw ActionFailure.rejected("相对路径无效。") }
+        let components = path.components(separatedBy: "/")
+        let flags = O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW
+        var parent = open(root.path, flags)
+        guard parent >= 0 else { throw LocalFiles.error() }
+        defer { close(parent) }
+        for component in components.dropLast() {
+            if mkdirat(parent, component, 0o755) < 0 && errno != EEXIST { throw LocalFiles.error() }
+            let next = openat(parent, component, flags)
+            guard next >= 0 else { throw LocalFiles.error() }
+            close(parent)
+            parent = next
+        }
+        guard let name = components.last else { throw changed }
+        if folder {
+            guard mkdirat(parent, name, 0o755) == 0 else { throw LocalFiles.error() }
+        } else {
+            let fd = openat(parent, name, O_CREAT | O_WRONLY | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o644)
+            guard fd >= 0 else { throw LocalFiles.error() }
+            close(fd)
+        }
+    }
+
+    static func verifyPrefix(_ offset: CopyOffset, input: URL, target: URL) throws {
+        let source = offset.temporaryID.source
+        let parent = target.deletingLastPathComponent()
+        guard offset.temporary.deletingLastPathComponent().standardizedFileURL.path == parent.standardizedFileURL.path,
+              offset.temporary.lastPathComponent.hasPrefix(".folio-"),
+              try LocalFiles.resource(at: parent, source: source).id == offset.parentID,
+              try LocalFiles.resource(at: offset.temporary, source: source).id == offset.temporaryID,
+              try LocalFiles.version(at: input) == offset.sourceVersion,
+              try digest(input, length: offset.count) == offset.digest,
+              try digest(offset.temporary, length: offset.count) == offset.digest
+        else { throw changed }
+    }
+
+    /// Publish from the same volume only after byte verification, preserving
+    /// the descriptor across pauses. A recovered copy never deletes its source.
+    @concurrent
+    static func copy(_ input: URL, to target: URL, job: ScheduledFileJob, index: Int,
+                     scheduler: FileScheduler) async throws -> Bool {
+        let item = job.record.job.items[index]
+        let source = item.source.id.source
+        let originalVersion = try LocalFiles.version(at: input)
+        let fd = open(input.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { throw LocalFiles.error() }
+        let reader = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? reader.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              LocalFiles.version(info) == originalVersion,
+              job.versions[index] == originalVersion else { throw changed }
+        let parent = target.deletingLastPathComponent()
+        let parentID = try LocalFiles.resource(at: parent, source: source).id
+        let offset = job.offsets[index]
+        if let offset { try verifyPrefix(offset, input: input, target: target) }
+        let temporary = offset?.temporary ?? staging(at: target)
+        let flags = O_RDWR | O_CLOEXEC | O_NOFOLLOW
+        let out = open(temporary.path, offset == nil ? flags | O_CREAT | O_EXCL : flags, 0o600)
+        guard out >= 0 else { throw LocalFiles.error() }
+        let writer = FileHandle(fileDescriptor: out, closeOnDealloc: true)
+        defer { try? writer.close() }
+        let temporaryID = try LocalFiles.resource(at: temporary, source: source).id
+        var keep = false
+        defer {
+            if !keep, (try? LocalFiles.resource(at: temporary, source: source).id) == temporaryID {
+                unlink(temporary.path)
+            }
+        }
+        var total = UInt64(0)
+        var hash = SHA256()
+        if let offset {
+            guard offset.temporaryID == temporaryID else { throw changed }
+            while total < offset.count {
+                guard let prefix = try reader.read(upToCount: Int(min(1 << 20, offset.count - total))),
+                      !prefix.isEmpty else { throw changed }
+                hash.update(data: prefix)
+                total += UInt64(prefix.count)
+            }
+            try writer.truncate(atOffset: total)
+            try writer.seek(toOffset: total)
+        }
+        var last = ProcessInfo.processInfo.systemUptime
+        var checkpoint = total
+        do {
+            while total < UInt64(info.st_size) {
+                let count = try await scheduler.allowance(job.id, maximum: min(1 << 20, Int(info.st_size) - Int(total)))
+                guard let bytes = try reader.read(upToCount: count), !bytes.isEmpty else { throw changed }
+                hash.update(data: bytes)
+                try writer.write(contentsOf: bytes)
+                total += UInt64(bytes.count)
+                let now = ProcessInfo.processInfo.systemUptime
+                if total < UInt64(info.st_size), total - checkpoint >= 8 << 20 || now - last >= 0.15 {
+                    try writer.synchronize()
+                    let offset = CopyOffset(temporary: temporary, temporaryID: temporaryID, parentID: parentID,
+                                            sourceVersion: originalVersion, count: total, digest: Data(hash.finalize()))
+                    try await scheduler.progress(job.id, index: index, offset: offset)
+                    checkpoint = total
+                    last = now
+                }
+            }
+            try writer.synchronize()
+            let digest = Data(hash.finalize())
+            guard try Self.digest(temporary) == digest, try Self.digest(input) == digest,
+                  try LocalFiles.version(at: input) == originalVersion else { throw changed }
+            let permissions = info.st_mode & 0o777
+            var written = stat()
+            let preserved = fchmod(out, permissions) == 0 && fstat(out, &written) == 0 && written.st_mode & 0o777 == permissions
+            _ = try await scheduler.allowance(job.id, maximum: 0)
+            guard try LocalFiles.version(at: input) == originalVersion,
+                  try LocalFiles.resource(at: parent, source: source).id == parentID,
+                  try LocalFiles.resource(at: temporary, source: source).id == temporaryID else { throw changed }
+            try publish(temporary, to: target, replacing: job.choices[index] == .replace ? job.existing[index] : nil)
+            return preserved
+        } catch {
+            if checkpoint > 0, await scheduler.stopping { keep = true }
+            throw error
+        }
+    }
+}

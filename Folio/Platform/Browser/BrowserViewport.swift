@@ -1,0 +1,132 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+
+/// Accessibility may materialize offscreen List rows. Ask the native table
+/// for the clip rect instead of mistaking those rows for the viewport.
+@MainActor
+final class BrowserViewport: NSObject {
+    let icons = ListIconSchedule()
+    weak var dragSource: FileContextMenu.Host?
+
+    func scroll(to row: BrowserFileList.Row, anchor: UnitPoint?) {
+        guard let table = table as? BrowserOutline, let index = table.source?.index(of: row),
+              index >= 0, index < table.numberOfRows else { return }
+        guard let anchor, let clip = table.enclosingScrollView?.contentView else {
+            table.scrollRowToVisible(index)
+            return
+        }
+        let rect = table.rect(ofRow: index)
+        let y = rect.minY - (clip.bounds.height - rect.height) * anchor.y
+        var bounds = clip.bounds
+        bounds.origin.y = y
+        clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+        table.enclosingScrollView?.reflectScrolledClipView(clip)
+    }
+
+    private var rowCount = 0
+    private(set) weak var table: NSTableView?
+    private weak var browser: BrowserState?
+    private weak var owner: NSView?
+    private weak var clip: NSClipView?
+    private var scheduled = false
+    private(set) var selectingAll = false
+    var togglingSelection: Bool { NSApp.currentEvent?.modifierFlags.contains(.command) == true }
+    var extendingSelection: Bool { NSApp.currentEvent?.modifierFlags.contains(.shift) == true }
+
+    func detach(owner: NSView) {
+        guard self.owner === owner else { return }
+        icons.reset()
+        NotificationCenter.default.removeObserver(self)
+        self.owner = nil
+        browser = nil
+        table = nil
+        clip = nil
+        selectingAll = false
+    }
+
+    func attach(_ table: NSTableView, browser: BrowserState, owner: NSView? = nil) {
+        self.owner = owner
+        let clip = table.enclosingScrollView?.contentView
+        guard self.table !== table || self.browser !== browser || self.clip !== clip else {
+            if rowCount != table.numberOfRows { update() }
+            return
+        }
+        icons.reset()
+        NotificationCenter.default.removeObserver(self)
+        selectingAll = false
+        self.clip = clip
+        self.table = table
+        self.browser = browser
+        NotificationCenter.default.addObserver(self, selector: #selector(willSendAction),
+                                               name: NSMenu.willSendActionNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(didSendAction),
+                                               name: NSMenu.didSendActionNotification, object: nil)
+        if let clip {
+            clip.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(update),
+                                                   name: NSView.boundsDidChangeNotification, object: clip)
+        }
+        #if DEBUG
+        ScrollFrameProbe.startIfRequested(table)
+        #endif
+        update()
+    }
+
+    // AppKit's Edit > Select All can win the shortcut over the browser menu.
+    // The native table considers unloaded placeholders unselectable. Suppress
+    // that partial write, restore the table and run the same versioned command.
+    @objc private func willSendAction(_ notification: Notification) {
+        guard let table, let window = table.window, window.isKeyWindow,
+              window.firstResponder === table, browser?.directory?.window != nil || browser?.outlineActive == true,
+              let item = notification.userInfo?["MenuItem"] as? NSMenuItem,
+              item.action == #selector(NSResponder.selectAll(_:)) else { return }
+        selectingAll = true
+    }
+
+    @objc private func didSendAction() {
+        guard selectingAll else { return }
+        defer { selectingAll = false }
+        guard let table, let browser else { return }
+        table.selectRowIndexes(IndexSet(browser.selectedPositions), byExtendingSelection: false)
+        BrowserCommand.selectAll.perform(in: CommandContext(browser: browser))
+    }
+
+    @objc private func update() {
+        guard !scheduled else { return }
+        scheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            scheduled = false
+            guard let table, table.window != nil, let browser else { return }
+            let range = table.rows(in: table.visibleRect)
+            rowCount = table.numberOfRows
+            guard range.length > 0 else { return icons.reset() }
+            let rows = range.location..<NSMaxRange(range)
+            let now = ProcessInfo.processInfo.systemUptime
+            icons.update(rows, now: now)
+            // Preserve the first fully visible row, even when its parent
+            // belongs to a different local directory page.
+            @MainActor func rememberAnchor(_ item: (Int) -> BrowserItem?) {
+                guard browser.requestID == nil, browser.filterQuery.isEmpty else { return }
+                let clipped = table.rect(ofRow: range.location).minY < table.visibleRect.minY
+                let index = clipped && range.length > 1 ? range.location + 1 : range.location
+                if let id = item(index)?.id, browser.scrollAnchor != id { browser.scrollAnchor = id }
+            }
+            if browser.outlineActive {
+                guard table.numberOfRows == browser.outlineCount else { return }
+                browser.showRows(rows, now: now)
+                rememberAnchor { browser.item(at: $0) }
+            } else if let window = browser.directory?.window {
+                guard table.numberOfRows == window.total else { return }
+                browser.showRows(rows, now: now)
+            } else if browser.requestID == nil, browser.filterQuery.isEmpty,
+                      !(browser.groupSpec.isGrouped && browser.canSortAndGroupLocally) {
+                let items = browser.visibleItems
+                guard table.numberOfRows == items.count, items.indices.contains(range.location) else { return }
+                rememberAnchor { items[$0] }
+            }
+        }
+    }
+}
+#endif

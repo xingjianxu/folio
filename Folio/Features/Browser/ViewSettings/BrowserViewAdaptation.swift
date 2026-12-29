@@ -1,0 +1,92 @@
+import Foundation
+
+/// Per-tab state. Never save a resolved automatic value as a directory rule.
+/// Comparing with the previous presentation also detects explicit resets to
+/// the default value (for example, clearing a template's filter).
+struct BrowserViewAdaptation {
+    let location: BrowserLocation
+    let content: DirectoryContent?
+    var applied = FileViewConfiguration()
+    var manual = FileViewOverrides()
+
+    mutating func captureEdits(_ view: FileViewConfiguration) {
+        if view.kind != applied.kind { manual.kind = view.kind }
+        if view.columns != applied.columns { manual.columns = view.columns }
+        if view.sort != applied.sort { manual.sort = view.sort }
+        if view.group != applied.group { manual.group = view.group }
+        if view.filter != applied.filter { manual.filter = view.filter }
+    }
+
+    func preservingEdits(in view: FileViewConfiguration) -> FileViewConfiguration {
+        FileViewConfiguration(kind: manual.kind ?? view.kind, columns: manual.columns ?? view.columns,
+                              sort: manual.sort ?? view.sort, filter: manual.filter ?? view.filter,
+                              group: manual.group ?? view.group)
+    }
+}
+
+extension BrowserState {
+    var adaptableDirectory: BrowserDirectory? {
+        guard case .location(let location) = viewSource, location.collectionID == nil,
+              directory?.collection == nil else { return nil }
+        return directory
+    }
+
+    struct AdaptationRequest: Equatable {
+        let browser: ObjectIdentifier
+        let location: BrowserLocation
+        let enabled: Bool
+        let choices: [DirectoryContent: ViewAdaptationSettings.Choice]
+    }
+
+    /// Defer changes during navigation, failed reads and named-view editing.
+    /// The browser observes this request even in a second window or a restored tab.
+    @MainActor
+    func adaptationRequest(_ settings: ViewAdaptationSettings) -> AdaptationRequest? {
+        guard let location = adaptableDirectory?.location, namedViewID == nil, requestID == nil,
+              failedLocation == nil, canSaveView else { return nil }
+        // Wait for unfiltered rows before the first classification. Applying
+        // a template filter later must not change the original classification.
+        if isLive, !filterQuery.isEmpty, adaptation?.location != location { return nil }
+        let enabled = settings.preferences.isEnabled(for: location)
+        guard enabled || adaptation != nil else { return nil }
+        return AdaptationRequest(browser: ObjectIdentifier(self), location: location, enabled: enabled,
+                                 choices: settings.preferences.choices)
+    }
+
+    @MainActor
+    func adaptView(settings: ViewAdaptationSettings, templates: ViewTemplateStore) {
+        guard let request = adaptationRequest(settings), let directory = adaptableDirectory else { return }
+        let current = viewConfiguration
+        var session: BrowserViewAdaptation
+        if var existing = adaptation, existing.location == request.location {
+            existing.captureEdits(current)
+            session = existing
+        } else {
+            let content = request.enabled ? DirectoryContent.identify(in: directory.items) : nil
+            session = BrowserViewAdaptation(location: request.location, content: content)
+            if let previous = adaptation {
+                session.manual = previous.manual
+            } else {
+                session.captureEdits(current)
+            }
+        }
+        let resolved = settings.resolve(directory: request.location, content: session.content,
+                                        templates: templates, global: FileViewConfiguration())
+        var next = session.preservingEdits(in: resolved)
+        next.iconSize = current.iconSize
+        next.calendarField = current.calendarField
+        next.timeline = current.timeline
+        next.listLayout = current.listLayout
+        session.applied = next
+        adaptation = request.enabled ? session : nil
+        guard current != next else { return }
+        if current.filter != next.filter || current.sort != next.sort {
+            applyViewConfiguration(next, for: .location(request.location))
+        } else {
+            // Column-only changes need no new result version or selection.
+            viewKind = next.kind
+            viewColumns = next.columns
+            groupSpec = next.group
+        }
+    }
+}

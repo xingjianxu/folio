@@ -1,0 +1,107 @@
+import XCTest
+
+@MainActor
+final class SidebarFavoritesUITests: XCTestCase {
+    private func drag(_ source: XCUIElement, to target: XCUIElement) {
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        source.coordinate(withNormalizedOffset: center).click(
+            forDuration: 0.3, thenDragTo: target.coordinate(withNormalizedOffset: center),
+            withVelocity: .slow, thenHoldForDuration: 0.4
+        )
+    }
+
+    func testDropRelaunchNavigateAndRetryDeniedDirectory() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.directory.appending(path: "Artwork")
+        let file = folder.appending(path: "Draft.txt")
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data("original".utf8).write(to: file)
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let source = window.outlineRows.staticTexts["Artwork"]
+        let header = window.buttons["sidebar.section.favorites"]
+        XCTAssertTrue(source.waitForExistence(timeout: 8))
+        let rows = window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'favorite.row.'"))
+        drag(source, to: header)
+        let favorite = rows["Artwork"]
+        XCTAssertTrue(favorite.waitForExistence(timeout: 5), window.debugDescription)
+        let originalID = favorite.identifier
+        drag(source, to: header)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: fixture.directory.path), ["Artwork"])
+        captureWindow(window, named: "T084 重复拖入仅保留一个引用")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(source.waitForExistence(timeout: 8))
+        XCTAssertTrue(favorite.waitForExistence(timeout: 3))
+        XCTAssertEqual(favorite.identifier, originalID)
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        favorite.click()
+        let dismiss = app.buttons["好"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 5), app.debugDescription)
+        captureWindow(window, named: "T084 无权访问时提示失效")
+        dismiss.click()
+        XCTAssertTrue(source.exists)
+        XCTAssertEqual(favorite.value as? String, "已失效")
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        favorite.click()
+        let draft = window.outlineRows.staticTexts["Draft.txt"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 5), window.debugDescription)
+        XCTAssertEqual(favorite.value as? String, "已选中")
+        captureWindow(window, named: "T084 重启并恢复权限后一键打开目录")
+        favorite.rightClick()
+        app.menuItems["从收藏夹移除"].click()
+        XCTAssertTrue(favorite.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(draft.exists)
+        XCTAssertEqual(try Data(contentsOf: file), Data("original".utf8))
+    }
+
+    func testAddGroupSeparatorAndDragToReorder() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try Data().write(to: fixture.directory.appending(path: "Ready.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.outlineRows.staticTexts["Ready.txt"].waitForExistence(timeout: 8))
+        let add = window.menuButtons["favorite.add"]
+        let rows = window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'favorite.row.'"))
+        add.click()
+        app.menuItems["收藏当前目录"].click()
+        let folder = rows["Fixture"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 3))
+        add.click()
+        app.menuItems["添加分隔线"].click()
+        let line = rows["分隔线"]
+        XCTAssertTrue(line.waitForExistence(timeout: 3))
+        XCTAssertGreaterThan(line.frame.midY, folder.frame.midY)
+        drag(line, to: folder)
+        XCTAssertTrue(rows.element(boundBy: 0).wait(for: \.identifier, toEqual: line.identifier, timeout: 3))
+        XCTAssertLessThan(line.frame.midY, folder.frame.midY)
+        add.click()
+        app.menuItems["新建分组…"].click()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.click()
+        field.typeText("Design")
+        app.buttons["创建"].click()
+        let group = rows["Design"]
+        XCTAssertTrue(group.waitForExistence(timeout: 3), window.debugDescription)
+        drag(folder, to: group)
+        XCTAssertTrue(rows.element(boundBy: 1).wait(for: \.identifier, toEqual: group.identifier, timeout: 3))
+        XCTAssertGreaterThan(folder.frame.midY, group.frame.midY)
+        group.click()
+        XCTAssertTrue(folder.waitForNonExistence(timeout: 3))
+        group.click()
+        XCTAssertTrue(folder.waitForExistence(timeout: 3))
+        captureWindow(window, named: "T084 分隔线重排与分组")
+    }
+}

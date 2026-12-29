@@ -1,0 +1,177 @@
+import Foundation
+
+struct AttributeSnapshot: Sendable {
+    var revision: UInt64
+    var definitions: [AttributeDefinitionRecord]
+    var projectAvailable: Bool
+    var identities = [String: String]()
+    var values = [String: [AttributeScope: [String: AttributeFieldState]]]()
+    var formulas = [String: [String: InspectorFormulaOutput]]()
+}
+
+@MainActor
+final class LocalAttributeRepository: AttributeRepository {
+    private let information: FileInformation
+    let instanceID: String
+    private var snapshot = AttributeSnapshot(revision: 0, definitions: [], projectAvailable: false)
+    var projectAvailable: Bool { snapshot.projectAvailable }
+
+    init(context: FolioContext) {
+        information = context.information
+        instanceID = context.instanceID
+    }
+
+    func load(_ resources: [FolioResource], projectScope: AttributeScope?) async throws -> UInt64 {
+        let next = try await information.attributes(resources, project: projectScope)
+        try Task.checkCancellation()
+        snapshot = next
+        return next.revision
+    }
+
+    func observe(after cursor: UInt64) async throws {
+        for await _ in await information.changes(after: cursor) {
+            try Task.checkCancellation()
+            return
+        }
+        try Task.checkCancellation()
+    }
+
+    func formulaOutput(attributeID: String, itemKeys: [String]) -> InspectorFormulaOutput? {
+        let results = itemKeys.compactMap { snapshot.formulas[$0]?[attributeID] }
+        guard results.count == itemKeys.count, let first = results.first else { return nil }
+        if results.allSatisfy({ $0 == first }) { return first }
+        return .mixed(hasErrors: results.contains(where: \.isError))
+    }
+
+    func saveFormula(scope: AttributeScope, definition: AttributeDefinitionRecord?, label: String, expression: String) async throws {
+        try await information.saveFormula(scope: scope, replacing: definition, label: label, expression: expression)
+    }
+
+    func folioID(forItemKey key: String) -> String? { snapshot.identities[key] }
+
+    func installDefinition(_ definition: AttributeDefinitionRecord) throws {
+        guard instanceID == definition.instanceID else { throw InspectorFailure.invalidReply }
+        if !snapshot.definitions.contains(where: { $0.id == definition.id }) { snapshot.definitions.append(definition) }
+    }
+
+    func listDefinitions(scope: AttributeScope?) -> [AttributeDefinitionRecord] {
+        snapshot.definitions.filter { scope == nil || $0.scope == scope }
+    }
+
+    func definition(scope: AttributeScope, fieldKey: String) -> AttributeDefinitionRecord? {
+        snapshot.definitions.first { $0.scope == scope && $0.fieldKey == fieldKey }
+    }
+
+    func readValues(itemKeys: [String], scope: AttributeScope) -> [String: [String: AttributeFieldState]] {
+        Dictionary(uniqueKeysWithValues: Set(itemKeys).map { ($0, snapshot.values[$0]?[scope] ?? [:]) })
+    }
+
+    func patchValuesBatch(_ patches: [AttributeBatchItemPatch]) async throws -> AttributeBatchPatchResult {
+        let ids = snapshot.identities
+        let result = try await information.patch(patches, identities: ids)
+        func merge(_ key: String, _ field: AttributeFieldState) {
+            let current = snapshot.values[key]?[field.scope]?[field.fieldKey]
+            guard ids[key] == snapshot.identities[key], field.version > current?.version ?? 0 else { return }
+            snapshot.values[key, default: [:]][field.scope, default: [:]][field.fieldKey] = field
+        }
+        switch result {
+        case .applied(let updates):
+            for (key, fields) in updates { for field in fields { merge(key, field) } }
+        case .conflict(let conflicts):
+            for conflict in conflicts {
+                if let field = conflict.current { merge(conflict.itemKey, field) }
+            }
+        }
+        return result
+    }
+
+    func simulateExternalUpdate(itemKey: String, scope: AttributeScope, fieldKey: String, value: AttributeValue?) throws {
+        throw InspectorFailure.unavailable
+    }
+}
+
+enum InspectorFailure: Error, LocalizedError {
+    case invalidReply, unavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidReply: "无效的属性数据"
+        case .unavailable: "文件或属性不可用"
+        }
+    }
+}
+
+extension FileInformation {
+    func attributes(_ resources: [FolioResource], project: AttributeScope?) throws -> AttributeSnapshot {
+        let ids = try change { state in
+            var identities = [String: String]()
+            for listed in resources {
+                let reference = FolioActionSource.with { $0.id = listed.id; $0.address = listed.address }
+                let current = try resource(reference)
+                identities[current.id.objectID] = state.identify(current)
+            }
+            return identities
+        }
+        let available = project.map { scope in ids.values.allSatisfy { catalog.isVisible(scope, for: $0) } } ?? false
+        let definitions = catalog.definitions.filter { $0.scope == .global || (available && project == $0.scope) }
+        var result = AttributeSnapshot(revision: revision, definitions: definitions, projectAvailable: available)
+        result.identities = ids
+        for (key, id) in ids {
+            guard let file = catalog.files[id] else { continue }
+            for field in file.fields where field.scope == .global || (available && project == field.scope) {
+                result.values[key, default: [:]][field.scope, default: [:]][field.fieldKey] = field
+            }
+            for formula in definitions where formula.valueType == .formula {
+                result.formulas[key, default: [:]][formula.id] = catalog.evaluate(formula, file: id)
+            }
+        }
+        return result
+    }
+
+    func patch(_ patches: [AttributeBatchItemPatch], identities: [String: String]) throws -> AttributeBatchPatchResult {
+        try open()
+        guard !patches.isEmpty else { throw AttributeRepositoryError.emptyUpdate }
+        var changes: [(itemKey: String, fields: [AttributeFieldState])] = []
+        var conflicts: [AttributeFieldConflict] = []
+        var visited = Set<String>()
+        for patch in patches {
+            guard let id = identities[patch.itemKey], let file = catalog.files[id],
+                  catalog.current(id)?.id.objectID == patch.itemKey, visited.insert(id).inserted,
+                  !patch.updates.isEmpty else { throw InformationError.stale }
+            var fields: [AttributeFieldState] = []
+            for update in patch.updates {
+                let key = update.fieldKey
+                guard let def = catalog.definitions.first(where: { $0.scope == update.scope && $0.fieldKey == key }),
+                      catalog.isVisible(update.scope, for: id) else { throw InformationError.unavailable }
+                guard !def.readOnly, def.valueType != .formula else {
+                    throw AttributeRepositoryError.readOnly(fieldKey: key, label: def.label)
+                }
+                guard !fields.contains(where: { $0.scope == update.scope && $0.fieldKey == key }) else {
+                    throw AttributeRepositoryError.duplicateFieldUpdate(fieldKey: key)
+                }
+                let value = try update.value.map { try AttributeValueValidator.validate($0, definition: def) }
+                if case .relation(let target) = value, catalog.target(target).name.isEmpty { throw InformationError.stale }
+                let old = file.field(key, update.scope)
+                if (old?.version ?? 0) != update.expectedVersion {
+                    conflicts.append(.init(itemKey: patch.itemKey, scope: update.scope, fieldKey: key,
+                                             expectedVersion: update.expectedVersion, current: old))
+                }
+                guard update.expectedVersion < UInt64.max else { throw InformationError.invalid }
+                fields.append(.init(scope: update.scope, fieldKey: key, version: update.expectedVersion + 1,
+                                    value: value, updatedAt: .now))
+            }
+            changes.append((patch.itemKey, fields))
+        }
+        if !conflicts.isEmpty { return .conflict(conflicts) }
+        try change { state in
+            for (key, fields) in changes {
+                guard let id = identities[key] else { throw InformationError.stale }
+                for field in fields {
+                    state.files[id]?.fields.removeAll { $0.scope == field.scope && $0.fieldKey == field.fieldKey }
+                    state.files[id]?.fields.append(field)
+                }
+            }
+        }
+        return .applied(changes)
+    }
+}

@@ -1,0 +1,185 @@
+{
+  "default-configuration": "Release",
+  "configurations": [
+    "Debug",
+    "Release"
+  ],
+  "localizations": {
+    "development": "en",
+    "supported": [
+      "Base"
+    ]
+  },
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/ShockUtility/swift-libgit2.git",
+      "version": {
+        "version": "0.2.0"
+      }
+    },
+    {
+      "kind": "remote",
+      "repository": "https://github.com/migueldeicaza/SwiftTerm.git",
+      "version": {
+        "version": "1.10.1"
+      }
+    },
+    {
+      "kind": "remote",
+      "repository": "https://github.com/facebook/zstd.git",
+      "version": {
+        "version": "1.5.7"
+      }
+    }
+  ],
+  "files": [
+    {
+      "kind": "group",
+      "name": "Products",
+      "children": [
+        {
+          "path": "<PRODUCTS>/Folio.app",
+          "id": "C9E9353B30DF840F0032FFA7",
+          "type": "wrapper.application",
+          "index": false
+        },
+        {
+          "path": "<PRODUCTS>/FolioTests.xctest",
+          "id": "C90B2E3830DF84110053D9F6",
+          "type": "wrapper.cfbundle",
+          "index": false
+        },
+        {
+          "path": "<PRODUCTS>/FolioUITests.xctest",
+          "id": "C91B1F3F30DF841400FE8066",
+          "type": "wrapper.cfbundle",
+          "index": false
+        }
+      ]
+    },
+    {
+      "kind": "folder",
+      "path": "Folio",
+      "target-membership": [
+        "Folio"
+      ]
+    },
+    {
+      "kind": "folder",
+      "path": "FolioTests",
+      "target-membership": [
+        "FolioTests"
+      ]
+    },
+    {
+      "kind": "folder",
+      "path": "FolioUITests",
+      "target-membership": [
+        "FolioUITests"
+      ]
+    }
+  ],
+  "targets": [
+    {
+      "name": "Folio",
+      "id": "C9E9353A30DF840F0032FFA7",
+      "product": "Products/Folio.app",
+      "product-type": "application",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources"
+      ],
+      "package-product-members": [
+        {
+          "package": "swift-libgit2",
+          "product-name": "Clibgit2",
+          "build-phase": {
+            "build-phase": "frameworks"
+          }
+        },
+        {
+          "package": "SwiftTerm",
+          "product-name": "SwiftTerm",
+          "build-phase": {
+            "build-phase": "frameworks"
+          }
+        },
+        {
+          "package": "zstd",
+          "product-name": "libzstd",
+          "build-phase": {
+            "build-phase": "frameworks"
+          }
+        }
+      ],
+      "build-settings": {
+        "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
+        "CURRENT_PROJECT_VERSION": "1",
+        "ENABLE_APP_SANDBOX": "NO",
+        "ENABLE_HARDENED_RUNTIME": "YES",
+        "ENABLE_PREVIEWS": "NO",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "PRODUCT_BUNDLE_IDENTIFIER": "$(FOLIO_BUNDLE_IDENTIFIER)",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "MARKETING_VERSION": "0.4.0",
+        "OTHER_LDFLAGS": "$(inherited) -larchive -lz",
+        "SWIFT_OBJC_BRIDGING_HEADER": "$(SRCROOT)/Folio/Platform/Folio-Bridging-Header.h"
+      }
+    },
+    {
+      "name": "FolioTests",
+      "id": "C90B2E3730DF84110053D9F6",
+      "product": "Products/FolioTests.xctest",
+      "product-type": "bundle.unit-test",
+      "dependencies": [
+        "Folio"
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources"
+      ],
+      "build-settings": {
+        "BUNDLE_LOADER": "$(TEST_HOST)",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "PRODUCT_BUNDLE_IDENTIFIER": "cn.bixlab.FolioTests",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/Folio.app/Contents/MacOS/Folio"
+      }
+    },
+    {
+      "name": "FolioUITests",
+      "id": "C91B1F3E30DF841400FE8066",
+      "product": "Products/FolioUITests.xctest",
+      "product-type": "bundle.ui-testing",
+      "dependencies": [
+        "Folio"
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources"
+      ],
+      "build-settings": {
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "PRODUCT_BUNDLE_IDENTIFIER": "cn.bixlab.FolioUITests",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "TEST_TARGET_NAME": "Folio"
+      }
+    }
+  ],
+  "build-settings": {
+    "ALWAYS_SEARCH_USER_PATHS": "NO",
+    "FOLIO_BUNDLE_IDENTIFIER": "cn.bixlab.Folio",
+    "ENABLE_TESTABILITY[config=Debug]": "YES",
+    "MACOSX_DEPLOYMENT_TARGET": "14.0",
+    "ONLY_ACTIVE_ARCH[config=Debug]": "YES",
+    "SDKROOT": "macosx",
+    "SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]": "$(inherited) DEBUG",
+    "SWIFT_COMPILATION_MODE[config=Release]": "wholemodule",
+    "SWIFT_OPTIMIZATION_LEVEL[config=Debug]": "-Onone",
+    "SWIFT_VERSION": "6.0"
+  }
+}

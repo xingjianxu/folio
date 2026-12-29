@@ -1,0 +1,130 @@
+import SwiftUI
+import Testing
+@testable import Folio
+
+@MainActor
+struct ShortcutPresetTests {
+    @Test func defaultsHaveDistinctBindingsAndRetainMenuEquivalents() throws {
+        let store = SettingsStore(url: nil)
+        let rows = store.active.shortcuts
+        #expect(ShortcutBinding.valid(rows))
+        #expect(Set(ShortcutCatalog.commands).count == ShortcutCatalog.entries.count)
+        #expect(ShortcutCatalog.byID.count == ShortcutCatalog.commands.count)
+        for entry in ShortcutCatalog.entries {
+            let row = ShortcutBinding(entry.command, [.init("j")])
+            #expect(ShortcutBinding(fields: row.fields) == row)
+        }
+        for (key, command) in [("⌘W", BrowserCommand.window(.closeTab)), ("⇧⌘W", .window(.closeWindow)),
+                               ("⌘2", .window(.view(.list))), ("⌘Y", .window(.preview)),
+                               ("↩", .name(.rename)), ("⌘↓", .open)] {
+            #expect(rows.first { $0.keyTitle == key }?.command == command)
+        }
+        #expect(BrowserCommand.window(.collection).targeting("wrong") == nil)
+        #expect(BrowserCommand.window(.space).targeting("Studio") == nil)
+        #expect(BrowserCommand.open.targeting(UUID().uuidString) == nil)
+        #expect(try ShortcutArchive(json: ShortcutArchive.export(store.active)).rows == rows)
+    }
+
+    @Test func editsSurviveSwitchRelaunchAndSinglePresetReset() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "settings.json")
+        let store = SettingsStore(url: url)
+        let original = store.active.id
+        var rows = store.active.shortcuts.filter { $0.keyTitle != "⌘W" }
+        rows.append(.init(.window(.collection, "host:local:\(UUID()):id"), [.init("j")]))
+        try store.update([.shortcuts: .shortcuts(.init(rows: rows))])
+        try store.createProfile(name: "work")
+        let reopened = SettingsStore(url: url)
+        #expect(reopened.active.shortcuts == ShortcutPreset.defaults)
+        try reopened.selectProfile(original)
+        #expect(reopened.active.shortcuts == rows)
+        #expect(try ShortcutArchive(json: ShortcutArchive.export(reopened.active)).rows == rows)
+        try reopened.resetPage(.shortcuts)
+        #expect(reopened.active.shortcuts == ShortcutPreset.defaults)
+        let change = try #require(reopened.changes.first)
+        try reopened.restore(change.id, keys: [.shortcuts])
+        #expect(reopened.active.shortcuts == rows)
+    }
+
+    @Test func obsoleteShortcutFilesCannotRewriteNativePreferences() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "settings.json")
+        let prior = Data(#"{"version":1,"values":{"input.keyPreset":"vim"}}"#.utf8)
+        try prior.write(to: url)
+        let store = SettingsStore(url: url)
+        #expect(store.readError != nil)
+        #expect(try Data(contentsOf: url) == prior)
+        #expect(!FileManager.default.fileExists(atPath: url.appendingPathExtension("before-shortcuts").path))
+        let archive = Data(#"{"version":1,"format":"folio-shortcuts","presets":{"custom":[]}}"#.utf8)
+        #expect(throws: SettingsError.unsupportedVersion) { try ShortcutArchive(json: archive) }
+        #expect(store.active.shortcuts == ShortcutPreset.defaults)
+    }
+
+    @Test func focusScopesCanShareKeysAndAmbiguousPrefixFailsAtomically() throws {
+        let store = SettingsStore(url: nil)
+        let keys = try #require(ShortcutNotation.parse("opt+cmd+j r"))
+        let file = ShortcutBinding(.reverseSort, keys, scope: .file)
+        let directory = ShortcutBinding(.selectAll, keys, scope: .directory)
+        var tables = ShortcutOverrides(rows: [file, directory])
+        try store.update([.shortcuts: .shortcuts(tables)])
+        let resolver = ShortcutResolver(profile: store.active)
+        #expect(resolver.bindings == [file, directory])
+        let before = store.document
+        let collision = ShortcutBinding(.delete, [.init("w")])
+        #expect(ShortcutOverrides(fields: ["removed": [], "added": [collision.fields]]) == nil)
+        #expect(!ShortcutOverrides(rows: ShortcutPreset.defaults + [collision]).isValid)
+        for invalid in [ShortcutBinding(.back, [keys[0]]), .init(.open, keys),
+                        .init(.fullSearch("query"), keys), .systemCenter, .init(.delete, []),
+                        .init(.commandCenter, [.init(.space)]), .init(.open, [.init("q")])] {
+            tables = ShortcutOverrides(rows: [file, directory, invalid])
+            #expect(throws: SettingsError.invalid("values.input.shortcuts")) {
+                try store.update([.shortcuts: .shortcuts(tables)])
+            }
+            #expect(store.document == before)
+        }
+    }
+
+    @Test func incompatibleArchivesUnknownActionsAndSystemScopesAreRejected() throws {
+        let store = SettingsStore(url: nil)
+        let data = try ShortcutArchive.export(store.active)
+        let json = String(decoding: data, as: UTF8.self)
+        for (field, bad) in [
+            ("commandCenter", "exec"), ("browser", "system"), ("⌘K", "⌘Space"), ("⌘K", "⌘O K"),
+            ("⌘K", "A B C D E"), ("⌘K", "⌘⌘K"), ("bindings", "unknown"),
+            (#""action""#, #""path":"file","action""#), ("folio-shortcuts", "other")
+        ] {
+            let invalid = json.replacingOccurrences(of: field, with: bad)
+            #expect(invalid != json)
+            #expect(throws: (any Error).self) { try ShortcutArchive(json: Data(invalid.utf8)) }
+        }
+        #expect(store.active.overrides.isEmpty)
+    }
+
+    @Test func eventNormalizationAndVimChordUseRealResolver() throws {
+        let store = SettingsStore(url: nil)
+        try store.update([.shortcuts: .shortcuts(.init(rows: [.init(.toggleHiddenItems, ShortcutNotation.parse("Z H")!)]))])
+        let resolver = ShortcutResolver(profile: store.active)
+        let browser = BrowserState()
+        let context = CommandContext(browser: browser)
+        let hidden = browser.showsHiddenItems
+        for key in try #require(ShortcutNotation.parse("Z H")) {
+            #expect(resolver.handle(key, in: context))
+        }
+        #expect(browser.showsHiddenItems != hidden)
+        #if os(macOS)
+        for (code, expected) in [(51, "⌫"), (120, "F2"), (96, "F5"), (123, "←"), (117, "⌦")] {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code)))
+            #expect(event.shortcut == ShortcutNotation.parse(expected)?.first)
+        }
+        let globeH = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .function,
+            timestamp: 0, windowNumber: 0, context: nil, characters: "h",
+            charactersIgnoringModifiers: "h", isARepeat: false, keyCode: 4))
+        #expect(globeH.shortcut == nil)
+        #endif
+    }
+}

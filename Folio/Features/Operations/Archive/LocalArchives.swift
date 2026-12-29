@@ -1,0 +1,295 @@
+import CryptoKit
+import Foundation
+
+/// An address is valid only while its enclosing files still have their
+/// observed versions. Materialized nested and multipart inputs are private.
+actor LocalArchives {
+    struct Member {
+        let file: FolioResource
+        let path: String
+        var locked: Bool
+    }
+
+    final class Catalog {
+        let id: String
+        var format = ""
+        let input: URL
+        let temporary: URL?
+        let origins: [URL: String]
+        let depth: Int
+        let used: UInt64
+        let version: UInt64
+        var members: [String: Member] = [:]
+        var children: [String: [String]] = [:]
+        var packedSizes: [String: UInt64] = [:]
+
+        init(id: String, url: URL, original: [URL: String], depth: Int, used: UInt64, temporary: URL? = nil) {
+            self.id = id
+            input = url
+            origins = original
+            self.depth = depth
+            self.used = used
+            self.temporary = temporary
+            version = UInt64.random(in: 1...UInt64.max)
+        }
+
+        func verify() throws {
+            for (file, version) in origins where (try? LocalFiles.version(at: file)) != version {
+                throw ActionFailure.rejected("压缩包已变化，请重新打开。")
+            }
+        }
+
+        deinit {
+            if let temporary { unlink(temporary.path) }
+        }
+    }
+
+    private let source: FolioSourceKey
+    private var catalogs: [String: Catalog] = [:]
+    private var recent: [String] = []
+
+    init(source: FolioSourceKey) { self.source = source }
+
+    private func register(_ catalog: Catalog, name: String, writable: Bool) throws {
+        let reader = try ArchiveReader(catalog.input)
+        var entries = [String: ArchiveReader.Entry]()
+        var layout = ArchiveLayout()
+        var editable = writable
+        while let item = try reader.next() {
+            try layout.insert(item.path, folder: item.directory)
+            if item.locked || (!item.directory && !item.readable) { editable = false }
+            entries[item.path] = item
+        }
+        catalog.format = reader.format
+        guard !catalog.format.isEmpty else { throw ArchiveReader.invalid }
+        editable = editable && catalog.format == "ZIP"
+        if catalog.format == "ZIP" { catalog.packedSizes = Self.packedSizes(catalog.input) }
+        let folders = layout.folders
+        let paths = folders.union(entries.keys)
+        for path in paths {
+            let folder = folders.contains(path)
+            let full = folder ? path + "/" : path
+            var file = FolioResource()
+            file.id.source = source
+            let stable = Data("\(catalog.id):\(catalog.version):\(full)".utf8)
+            file.id.objectID = "archive:" + Data(SHA256.hash(data: stable)).base64EncodedString()
+            file.address.archiveMember.archiveID = catalog.id
+            file.address.archiveMember.member = Data(full.utf8)
+            file.displayName = path.isEmpty ? name : (path as NSString).lastPathComponent
+            file.capabilities.list = folder
+            file.capabilities.read = entries[path]?.readable == true || folder
+            file.capabilities.write = editable
+            if !folder { file.sizeBytes = entries[path]?.size ?? 0 }
+            catalog.members[path] = Member(file: file, path: path, locked: entries[path]?.locked == true)
+            if !path.isEmpty { catalog.children[(path as NSString).deletingLastPathComponent, default: []].append(path) }
+        }
+        for item in entries.values where item.locked {
+            var parent = (item.path as NSString).deletingLastPathComponent
+            while true {
+                catalog.members[parent]?.locked = true
+                if parent.isEmpty { break }
+                parent = (parent as NSString).deletingLastPathComponent
+            }
+        }
+        try catalog.verify()
+        catalogs[catalog.id] = catalog
+        recent.removeAll { $0 == catalog.id }
+        recent.append(catalog.id)
+        while recent.count > 12 { catalogs[recent.removeFirst()] = nil }
+    }
+
+    private func catalog(_ id: String) throws -> Catalog {
+        if let cached = catalogs[id] { try cached.verify(); return cached }
+        // A nested archive uses the enclosing member's ID as its root.
+        for outer in catalogs.values {
+            guard let member = outer.members.values.first(where: { $0.file.id.objectID == id }) else { continue }
+            try outer.verify()
+            guard outer.depth < 3, !member.locked, member.file.hasSizeBytes,
+                  member.file.sizeBytes <= (128 << 20) - outer.used else { throw DirectoryFailure(.unsupported) }
+            let bytes = try ArchiveReader(outer.input).read(member.path, limit: (128 << 20) - outer.used)
+            let temp = URL.temporaryDirectory.appending(path: "folio-nested-\(UUID().uuidString)")
+            let catalog = Catalog(id: id, url: temp, original: outer.origins, depth: outer.depth + 1,
+                                  used: outer.used + UInt64(bytes.count), temporary: temp)
+            try FileTransfer.write(bytes, to: temp)
+            try register(catalog, name: member.file.displayName, writable: false)
+            return catalog
+        }
+        throw ActionFailure.rejected("压缩包已变化，请重新打开。")
+    }
+
+    private func member(_ reference: FolioActionSource) throws -> (Catalog, Member) {
+        let address = reference.address.archiveMember
+        let catalog = try catalog(address.archiveID)
+        let path = String(decoding: address.member, as: UTF8.self).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let member = catalog.members[path], member.file.archiveSource == reference else {
+            throw ActionFailure.rejected("压缩包成员已变化，请重新打开。")
+        }
+        return (catalog, member)
+    }
+
+    func inspect(_ resource: FolioResource, preview: Bool, password: String) throws -> FolioArchiveInspection {
+        guard resource.id.source == source else { throw ArchiveReader.invalid }
+        let catalog: Catalog
+        let item: Member
+        if case .local = resource.address.value {
+            let id = resource.id.objectID
+            let url = try LocalFiles.resolve(resource.archiveSource)
+            if let current = catalogs[id], (try? current.verify()) != nil {
+                catalog = current
+            } else {
+                let split = resource.displayName.lowercased().hasSuffix(".zip.001")
+                if split {
+                    catalog = try Self.join(url, id: id)
+                } else {
+                    catalog = Catalog(id: id, url: url, original: [url: try LocalFiles.version(at: url)], depth: 0, used: 0)
+                }
+                try register(catalog, name: resource.displayName, writable: !split && resource.capabilities.write)
+            }
+            guard let root = catalog.members[""] else { throw ArchiveReader.invalid }
+            item = root
+        } else {
+            (catalog, item) = try member(resource.archiveSource)
+        }
+        var inspection = FolioArchiveInspection()
+        inspection.member = item.file
+        inspection.format = catalog.format
+        inspection.encoding = "UTF-8"
+        inspection.requiresPassword = item.locked
+        if let packed = catalog.packedSizes[item.path], item.file.sizeBytes > 0 {
+            inspection.compressionRatio = Double(packed) / Double(item.file.sizeBytes)
+        }
+        if preview {
+            inspection.content = try ArchiveReader(catalog.input, password: password).read(item.path, limit: 3 << 20)
+            try catalog.verify()
+        }
+        return inspection
+    }
+
+    func page(_ query: DirectoryPageQuery) throws -> FolioDirectoryPage {
+        guard query.location.source == source else { throw DirectoryFailure(.accessDenied) }
+        let address = query.location.address.archiveMember
+        let catalog = try catalog(address.archiveID)
+        let path = String(decoding: address.member, as: UTF8.self).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let folder = catalog.members[path], folder.file.capabilities.list,
+              !query.window.hasExpectedVersion || query.window.expectedVersion == catalog.version else {
+            throw DirectoryFailure(.staleResult)
+        }
+        let children = (catalog.children[path] ?? []).compactMap { catalog.members[$0]?.file }
+            .filter { query.query.text.isEmpty || $0.displayName.localizedStandardContains(query.query.text) }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == (query.order == .ascending ? .orderedAscending : .orderedDescending) }
+        var page = FolioDirectoryPage()
+        page.directory = folder.file
+        page.version = catalog.version
+        page.total = Int64(children.count)
+        page.offset = min(page.total, query.window.offset)
+        page.entries = children.dropFirst(Int(page.offset)).prefix(Int(query.window.limit)).map { file in
+            .with { $0.resource = file; $0.matched = true }
+        }
+        return page
+    }
+
+    func extract(_ input: FolioActionSource, to destination: URL, password: String) throws {
+        let (catalog, item) = try member(input)
+        let temp = FileTransfer.staging(at: destination)
+        let files = FileManager.default
+        let directory = item.file.capabilities.list
+        let prefix = item.path.isEmpty ? "" : item.path + "/"
+        if directory {
+            try files.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        }
+        var staging = directory ? try FileTransfer.StagingEntry(temp) : nil
+        defer { staging?.cleanUp() }
+        let reader = try ArchiveReader(catalog.input, password: password)
+        var found = false
+        while let entry = try reader.next() {
+            if directory {
+                guard entry.path.hasPrefix(prefix) else { continue }
+            } else if entry.path != item.path { continue }
+            let leaf = directory ? String(entry.path.dropFirst(prefix.count)) : ""
+            let target = directory ? temp.appending(path: leaf) : temp
+            let parent = entry.directory ? target : target.deletingLastPathComponent()
+            if directory {
+                try files.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            }
+            if !entry.directory {
+                let descriptor = open(target.path, O_CREAT | O_WRONLY | O_NOFOLLOW | O_EXCL | O_CLOEXEC, 0o600)
+                guard descriptor >= 0 else { throw LocalFiles.error() }
+                let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+                defer { try? output.close() }
+                if !directory { staging = try FileTransfer.StagingEntry(temp) }
+                try reader.stream(entry) { try output.write(contentsOf: $0) }
+                try output.synchronize()
+            }
+            found = true
+        }
+        guard directory || found else { throw ArchiveReader.invalid }
+        try catalog.verify()
+        try FileTransfer.publish(temp, to: destination)
+    }
+
+    func editingTarget(_ input: FolioActionSource) throws -> URL {
+        let (catalog, entry) = try member(input)
+        guard entry.file.capabilities.write, catalog.depth == 0 else { throw ArchiveReader.invalid }
+        return catalog.input
+    }
+
+    func perform(_ action: FileActionPlan, index: Int, target: URL?, password: String) throws -> URL {
+        if action.kind == .createArchive {
+            guard let target else { throw ArchiveReader.invalid }
+            let sources = action.archiveOptions.perDirectory ? [action.sources[index]] : action.sources
+            let temp = FileTransfer.staging(at: target)
+            let writer = try ArchiveWriter(temp, options: action.archiveOptions, password: password)
+            let stage = try FileTransfer.StagingEntry(temp)
+            defer { stage.cleanUp() }
+            for input in sources {
+                let url = try LocalFiles.resolve(input)
+                guard !target.resolvingSymlinksInPath().path.hasPrefix(url.resolvingSymlinksInPath().path + "/") else {
+                    throw ArchiveReader.invalid
+                }
+                try writer.append(url, path: url.lastPathComponent)
+            }
+            try writer.closeAndVerify(temp, password: password)
+            if action.archiveOptions.volumeBytes > 0 {
+                try Self.split(temp, into: target, volumeBytes: action.archiveOptions.volumeBytes)
+            } else { try FileTransfer.publish(temp, to: target) }
+            return target
+        }
+
+        let (catalog, first) = try member(action.sources[0])
+        guard first.file.capabilities.write, catalog.depth == 0, let version = catalog.origins[catalog.input] else {
+            throw ArchiveReader.invalid
+        }
+        var selected = Set<String>()
+        for reference in action.sources where !reference.address.archiveMember.member.isEmpty {
+            let (origin, item) = try member(reference)
+            guard origin === catalog else { throw ArchiveReader.invalid }
+            selected.insert(item.path)
+        }
+        let temp = FileTransfer.staging(at: catalog.input)
+        let writer = try ArchiveWriter(temp, options: .init(), password: "")
+        let stage = try FileTransfer.StagingEntry(temp)
+        defer { stage.cleanUp() }
+        let reader = try ArchiveReader(catalog.input)
+        while let entry = try reader.next() {
+            var path = entry.path
+            if selected.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+                if action.kind == .removeFromArchive { continue }
+                if action.kind == .renameArchiveMember {
+                    let parent = (first.path as NSString).deletingLastPathComponent
+                    path = (parent.isEmpty ? "" : parent + "/") + action.name + path.dropFirst(first.path.count)
+                }
+            }
+            try writer.append(entry, from: reader, path: path)
+        }
+        if action.kind == .addToArchive {
+            let input = try LocalFiles.resolve(action.sources[1])
+            let name = (first.path.isEmpty ? "" : first.path + "/") + input.lastPathComponent
+            guard !catalog.input.path.hasPrefix(input.path + "/"), input.path != catalog.input.path else { throw ArchiveReader.invalid }
+            try writer.append(input, path: name)
+        }
+        try writer.closeAndVerify(temp, password: "")
+        try FileTransfer.publish(temp, to: catalog.input, replacing: version)
+        catalogs[catalog.id] = nil
+        return catalog.input
+    }
+}

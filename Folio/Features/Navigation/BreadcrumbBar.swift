@@ -1,0 +1,232 @@
+import SwiftUI
+
+struct BreadcrumbBar: View {
+    let browser: BrowserState
+    @Binding var edit: PathEdit?
+    @Environment(PaneLayout.self) private var layout: PaneLayout?
+    @Environment(SpaceSwitcher.self) private var spaces: SpaceSwitcher?
+    @Environment(TagSession.self) private var tags: TagSession?
+    @State private var showsSiblings = false
+
+    var body: some View {
+        Group {
+            if let collection = browser.directory?.collection?.collection {
+                Label(collection.name, systemImage: "square.stack")
+                    .labelStyle(.titleAndIcon)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("collectionLocation")
+            } else if let location = browser.currentLocation {
+                if let edit, edit.browser === browser, edit.current == location {
+                    PathEditor(edit: edit) { self.edit = nil }
+                } else {
+                    breadcrumbs(BreadcrumbPath(location: location))
+                }
+            } else {
+                Text(browser.tabTitle ?? "Folio").lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+        .labelStyle(.iconOnly)
+        .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32)
+        .background {
+            if #unavailable(macOS 26.0, iOS 26.0) {
+                Capsule().fill(.background).strokeBorder(.separator)
+            }
+        }
+        .overlay {
+            if edit != nil {
+                Capsule().strokeBorder(Color.accentColor, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onChange(of: browser.currentLocation) { showsSiblings = false }
+    }
+
+    private func breadcrumbs(_ path: BreadcrumbPath) -> some View {
+        let home = browser.localFiles?.context.pathEnvironment?.home
+        let homeIndex = home.flatMap { name in
+            path.components.firstIndex { $0.location.fileLocation?.address.local.path == Data(name.utf8) }
+        }
+        let places = path.components.dropFirst(homeIndex ?? 0)
+        return GeometryReader { geometry in
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(places) { place in
+                        if place.id != places.first?.id {
+                            separator(before: place, path: path)
+                        }
+                        component(place, path: path, home: homeIndex != nil && place.id == places.first?.id,
+                                  width: geometry.size.width)
+                    }
+                    Button {
+                        guard let current = browser.currentLocation else { return }
+                        edit = PathEdit(browser: browser, current: current, spaces: spaces, tags: tags)
+                    } label: {
+                        Color.clear.frame(minWidth: 40, maxWidth: .infinity, minHeight: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .help(SettingsStore.shared.active.hint("编辑路径", for: .window(.path)))
+                    .accessibilityLabel("编辑路径")
+                    .accessibilityIdentifier("editPath")
+                    .accessibilityValue(path.text)
+                }
+                .padding(.leading, 9)
+                .frame(minWidth: geometry.size.width, minHeight: 32)
+            }
+            .scrollIndicators(.hidden)
+            .defaultScrollAnchor(.trailing)
+            .id(browser.currentLocation)
+            .clipShape(Capsule())
+            #if os(macOS)
+            .overlayPreferenceValue(BreadcrumbBounds.self) { anchors in
+                GeometryReader { bar in
+                    BreadcrumbMenu(frames: anchors.mapValues { bar[$0] }) { location in
+                        guard let place = places.first(where: { $0.location == location }) else { return nil }
+                        return menu(for: place, path: path)
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private func separator(before place: BreadcrumbPath.Place, path: BreadcrumbPath) -> some View {
+        let arrow = Image(systemName: "chevron.forward")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.tertiary)
+            .frame(width: 15, height: 26)
+            .contentShape(Rectangle())
+        if place.location != browser.currentLocation {
+            arrow.accessibilityHidden(true)
+        } else if browser.isLive {
+            Button { showsSiblings = true } label: { arrow }
+                .accessibilityLabel("同级目录")
+                .accessibilityIdentifier("pathSiblings")
+                .help("同级目录")
+                .popover(isPresented: $showsSiblings, arrowEdge: .top) {
+                    SiblingPicker(place: place, browser: browser)
+                }
+        } else if !path.siblings.isEmpty {
+            Menu {
+                ForEach(path.siblings) { sibling in
+                    Button(sibling.name) { browser.navigate(to: sibling.location) }
+                }
+            } label: { arrow }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("同级目录")
+            .accessibilityIdentifier("pathSiblings")
+        } else {
+            arrow.accessibilityHidden(true)
+        }
+    }
+
+    private func component(_ place: BreadcrumbPath.Place, path: BreadcrumbPath, home: Bool, width: CGFloat) -> some View {
+        let current = place.location == browser.currentLocation
+        return Button { browser.navigate(to: place.location) } label: {
+            Group {
+                if home {
+                    Image(systemName: "house.fill")
+                } else {
+                    Text(place.name).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .font(.system(size: 13, weight: current ? .semibold : .medium))
+            .foregroundStyle(current ? .primary : .secondary)
+            .frame(maxWidth: max(40, (width - 76) / 2), minHeight: 28)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(place.name)
+        .help(BreadcrumbPath(location: place.location).text)
+        #if os(macOS)
+        .background {
+            if browser.isLive {
+                NavigationDrop(browser: browser, target: .path(place.location))
+                    .accessibilityHidden(true)
+            }
+        }
+        .anchorPreference(key: BreadcrumbBounds.self, value: .bounds) { [place.location: $0] }
+        #endif
+        .accessibilityIdentifier("breadcrumb.\(place.location.id)")
+    }
+
+    #if os(macOS)
+    private func menu(for place: BreadcrumbPath.Place, path: BreadcrumbPath) -> ContextMenuButtons {
+        ContextMenuButtons(scope: .path) { action in
+            let ancestor = place.location != browser.currentLocation
+            switch action {
+            case .copyName:
+                return [.init(action.title) { PathClipboard.copy(place.name) }]
+            case .copyToHere where ancestor:
+                return [.init(action.title) {
+                    PathClipboard.copy(BreadcrumbPath(location: place.location).text)
+                }]
+            case .copyPath:
+                return [.init(action.title) { PathClipboard.copy(path.text) }]
+            case .navigate where ancestor:
+                return [.init(action.title) { browser.navigate(to: place.location) }]
+            default: return []
+            }
+        }
+    }
+    #endif
+}
+
+private struct SiblingPicker: View {
+    let place: BreadcrumbPath.Place
+    let browser: BrowserState
+    @Environment(\.dismiss) private var dismiss
+    @State private var siblings: [BreadcrumbPath.Place]?
+    @State private var failure: String?
+
+    var body: some View {
+        Group {
+            if let failure {
+                Text(failure)
+            } else if let siblings {
+                if siblings.isEmpty {
+                    Text("没有同级目录")
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading) {
+                            ForEach(siblings) { sibling in
+                                Button {
+                                    dismiss()
+                                    browser.navigate(to: sibling.location)
+                                } label: {
+                                    Label { Text(sibling.name) } icon: {
+                                        Image(directoryAt: sibling.location).fileIconSize()
+                                    }
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .labelStyle(.titleAndIcon)
+                                .padding(.vertical, 3)
+                            }
+                        }
+                    }
+                    .frame(height: min(CGFloat(siblings.count) * 30, 220))
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .padding()
+        .frame(width: 240)
+        .task {
+            do {
+                siblings = try await PathCompletion(siblingsOf: place).matches(using: browser.localFiles)
+            } catch {
+                if !Task.isCancelled { failure = error.localizedDescription }
+            }
+        }
+    }
+}

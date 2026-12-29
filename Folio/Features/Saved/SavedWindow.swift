@@ -1,0 +1,234 @@
+import Foundation
+
+/// Capture only accepted file identities. Never persist an action, pending
+/// confirmation, conflict decision, stale progress or cached directory rows.
+struct SavedJob: Codable, Hashable {
+    let instanceID: String
+    let jobID: String
+    let requestID: String
+    let kind: Int
+
+    init(_ summary: FolioJobSummary) {
+        instanceID = summary.instanceID
+        jobID = summary.jobID
+        requestID = summary.requestID
+        kind = summary.kind.rawValue
+    }
+
+    var reference: FolioJobSummary {
+        var summary = FolioJobSummary()
+        summary.instanceID = instanceID
+        summary.jobID = jobID
+        summary.requestID = requestID
+        summary.kind = FolioActionKind(rawValue: kind) ?? .unspecified
+        return summary
+    }
+}
+
+struct SavedTabs<Content: Codable>: Codable {
+    struct Entry: Codable {
+        let pinned: Bool
+        let group: TabGroup?
+        let content: Content
+    }
+
+    let entries: [Entry]
+    let selected: Int
+
+    fileprivate init(single content: Content) {
+        entries = [Entry(pinned: false, group: nil, content: content)]
+        selected = 0
+    }
+
+    init<T>(_ list: TabList<T>, content: (T) -> Content) {
+        entries = list.tabs.map { Entry(pinned: $0.isPinned, group: $0.group, content: content($0)) }
+        selected = list.tabs.firstIndex { $0 === list.selectedTab } ?? 0
+    }
+
+    // Rebuild with fresh drag IDs. Order, selection and group identities
+    // survive a restart, even for groups spread across multiple windows.
+    func restore<T>(into list: TabList<T>, apply: (T, Content) -> Void) {
+        for (index, entry) in entries.enumerated() {
+            let tab = index == 0 ? list.selectedTab : list.addTab()
+            tab.isPinned = entry.pinned
+            tab.group = entry.group
+            apply(tab, entry.content)
+        }
+        if list.tabs.indices.contains(selected) { list.selectTab(list.tabs[selected].id) }
+    }
+}
+
+private struct SavedTask: Codable {
+    private struct Group: Codable {
+        let name: String
+        let tint: PaneLinkGroup.Tint
+        let source: UUID
+    }
+
+    private struct Membership: Codable {
+        let group: UUID
+        let root: BrowserLocation
+        let paused: Bool
+
+        init?(_ link: PaneLink) {
+            guard let group = link.group, let root = link.root else { return nil }
+            self.group = group.id
+            self.root = root
+            paused = link.paused
+        }
+    }
+
+    private struct Leaf: Codable {
+        let id: UUID
+        let tabs: SavedTabs<SavedBrowser?>?
+        var tool: ToolPane.Content?
+        var follow: ToolPane.Follow?
+        var isFloating: Bool?
+        var floatingFrame: CGRect?
+        var membership: Membership?
+        var selectionOverride: BrowserSelectionMode?
+
+        var hasDestination: Bool {
+            guard let tabs, tabs.entries.indices.contains(tabs.selected),
+                  let saved = tabs.entries[tabs.selected].content else { return false }
+            if let location = saved.location.fileLocation {
+                return saved.reference?.location == location
+            }
+            return FolioConfiguration.usesSamples
+        }
+    }
+
+    private let tree: PaneTree<Leaf>
+    private let groups: [UUID: Group]?
+    private let active: UUID
+    private let target: UUID?
+    private let lockedTargetID: UUID?
+    private let inspector: Bool
+
+    init(_ task: TaskTab) {
+        let layout = task.layout
+        groups = Dictionary(uniqueKeysWithValues: layout.linkGroups.map {
+            ($0.id, Group(name: $0.name, tint: $0.tint, source: $0.source))
+        })
+        tree = layout.root.map { leaf in
+            switch leaf {
+            case let .browser(pane):
+                Leaf(id: pane.id, tabs: SavedTabs(pane) { $0.permanentBrowser.savedBrowser },
+                     membership: Membership(pane.link), selectionOverride: pane.selectionOverride)
+            case let .tool(tool):
+                Leaf(id: tool.id, tabs: nil, tool: tool.content, follow: tool.follow,
+                     isFloating: tool.isFloating, floatingFrame: tool.floatingFrame)
+            }
+        }
+        active = layout.activePane.id
+        target = layout.previousPane?.id
+        lockedTargetID = layout.lockedTargetID
+        inspector = task.isInspectorPresented
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        inspector = try fields.decodeIfPresent(Bool.self, forKey: .inspector) ?? false
+        lockedTargetID = try fields.decodeIfPresent(UUID.self, forKey: .lockedTargetID)
+        groups = try fields.decodeIfPresent([UUID: Group].self, forKey: .groups)
+        let saved = try fields.decode(PaneTree<Leaf>.self, forKey: .tree)
+        let leaves = saved.leaves
+        let ids = leaves.map(\.id)
+        guard Set(ids).count == ids.count else {
+            throw DecodingError.dataCorruptedError(forKey: .tree, in: fields, debugDescription: "重复的面板标识")
+        }
+        guard !leaves.contains(where: { $0.tabs != nil && $0.tool != nil }) else {
+            throw DecodingError.dataCorruptedError(forKey: .tree, in: fields, debugDescription: "面板内容无效")
+        }
+        let selected = try fields.decodeIfPresent(UUID.self, forKey: .active)
+        let browsers = leaves.filter { $0.tabs != nil }
+        let fallback = browsers.first { $0.id == selected } ?? browsers.first
+        if let fallback, leaves.allSatisfy({ $0.tabs != nil || $0.tool != nil }) {
+            tree = saved
+            active = fallback.id
+            target = try fields.decodeIfPresent(UUID.self, forKey: .target)
+        } else {
+            // A missing browser must never turn a tool or a replacement
+            // directory into the old transfer destination.
+            let pane = fallback ?? Leaf(id: UUID(), tabs: SavedTabs(single: nil))
+            tree = .leaf(pane)
+            active = pane.id
+            target = nil
+        }
+    }
+
+    func restore(into task: TaskTab, defaultSelection: BrowserSelectionMode) {
+        task.isInspectorPresented = inspector
+        // Each task owns fresh group instances, shared by its members only.
+        var links: [UUID: PaneLinkGroup] = [:]
+        for (id, group) in groups ?? [:] {
+            links[id] = PaneLinkGroup(id: id, name: group.name, tint: group.tint, source: group.source)
+        }
+        let panes = tree.map { leaf -> PaneLeaf in
+            if let tool = leaf.tool {
+                let defaultFollow: ToolPane.Follow
+                if case .preview = tool { defaultFollow = .independent } else { defaultFollow = .automatic }
+                let panel = ToolPane(id: leaf.id, content: tool, follow: leaf.follow ?? defaultFollow)
+                panel.isFloating = leaf.isFloating ?? false
+                if let frame = leaf.floatingFrame, !frame.isEmpty { panel.floatingFrame = frame }
+                return .tool(panel)
+            }
+            // If the selected tab is gone, keep the lock on the missing
+            // identity. A fallback tab must require an explicit new choice.
+            let missingTarget = leaf.id == lockedTargetID && !leaf.hasDestination
+            let pane = PaneState(id: missingTarget ? UUID() : leaf.id)
+            pane.spaceSelectionMode = defaultSelection
+            pane.selectionOverride = leaf.selectionOverride
+            leaf.tabs?.restore(into: pane) { tab, saved in
+                if let saved { tab.browser.restore(saved) }
+            }
+            if let member = leaf.membership, let group = links[member.group] {
+                pane.link.restore(group, root: member.root, paused: member.paused, from: pane)
+            }
+            return .browser(pane)
+        }
+        task.layout.restore(panes, active: active, target: target, lockedTargetID: lockedTargetID)
+    }
+}
+
+/// The job references belong to the window, independently of its spaces.
+struct SavedWindow: Codable {
+    private(set) var activeSpaceID: UUID
+    private var scenes: [UUID: SavedTabs<SavedTask>]
+    private(set) var jobs: Set<SavedJob>
+
+    init(_ workspace: WorkspaceState, spaceID: UUID, jobs: Set<SavedJob> = []) {
+        activeSpaceID = spaceID
+        scenes = [spaceID: SavedTabs(workspace, content: SavedTask.init)]
+        self.jobs = jobs
+    }
+
+    func isValid(in spaceIDs: Set<UUID>) -> Bool {
+        scenes[activeSpaceID] != nil && spaceIDs.isSuperset(of: scenes.keys)
+    }
+
+    mutating func capture(_ workspace: WorkspaceState, jobs: Set<SavedJob>) {
+        scenes[activeSpaceID] = SavedTabs(workspace, content: SavedTask.init)
+        self.jobs = jobs
+    }
+
+    mutating func activate(_ id: UUID) {
+        if scenes[id] == nil {
+            scenes[id] = SavedTabs(WorkspaceState(), content: SavedTask.init)
+        }
+        activeSpaceID = id
+    }
+
+    mutating func remove(_ id: UUID, fallback: UUID) {
+        if activeSpaceID == id { activate(fallback) }
+        scenes.removeValue(forKey: id)
+    }
+
+    func restore(defaultSelection: BrowserSelectionMode = .standard) -> WorkspaceState {
+        let workspace = WorkspaceState(defaultSelection: defaultSelection)
+        scenes[activeSpaceID]?.restore(into: workspace) { task, saved in
+            saved.restore(into: task, defaultSelection: defaultSelection)
+        }
+        return workspace
+    }
+}

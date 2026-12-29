@@ -1,0 +1,323 @@
+import SwiftUI
+
+struct ArchiveCommands: View {
+    let browser: BrowserState
+    let layout: PaneLayout
+    @Environment(ShelfSession.self) private var shelf: ShelfSession?
+
+    var body: some View {
+        let selection = browser.selectedItems
+        let file = selection.count == 1 ? selection.first?.resource : nil
+        Menu("压缩包") {
+            Button("作为压缩包打开") {
+                if let file { browser.openArchive(file) }
+            }
+            .disabled(file?.address.local.kind != .file || browser.resultSelection != nil)
+            Button("快速压缩为 ZIP") {
+                browser.performArchive(.zip, layout: layout, shelf: shelf)
+            }
+            .disabled(selection.isEmpty || browser.resultSelection != nil)
+            Button("自定义压缩…") { browser.prepareArchive(.create(selection), layout: layout) }
+                .disabled(selection.isEmpty || browser.resultSelection != nil)
+            if let shelf {
+                Button("压缩暂存区…") {
+                    browser.prepareArchive(.shelf(shelf.current), layout: layout, shelf: shelf)
+                }
+                .disabled(shelf.current.entries.isEmpty)
+            }
+        }
+    }
+}
+
+struct ArchiveBrowser: View {
+    let browser: BrowserState
+    @Bindable var session: ArchiveSession
+    @Environment(PaneLayout.self) private var layout: PaneLayout?
+    @Environment(ShelfSession.self) private var shelf: ShelfSession?
+    @State private var details: FolioArchiveInspection?
+
+    var body: some View {
+        let filterRequest = session.filterRequest
+        VStack(spacing: 0) {
+            header
+            Divider()
+            if let error = session.error {
+                Label(error, systemImage: "exclamationmark.triangle").padding(10)
+                Button("重新打开") { run { try await session.open(session.file) } }
+                Spacer()
+            } else {
+                ScrollViewReader { proxy in
+                    memberList.onChange(of: session.path.count) {
+                        if let selected = session.selected.first {
+                            proxy.scrollTo(selected.id.objectID)
+                        } else if let first = session.entries.first {
+                            proxy.scrollTo(first.id.objectID, anchor: .top)
+                        }
+                    }
+                }
+            }
+            Divider()
+            controls
+        }
+        .buttonStyle(.borderless)
+        .focusedValue(\.browserCommandFocus, .browser)
+        .task {
+            guard session.root == nil else { return }
+            do { try await session.open(session.file) }
+            catch {
+                if !Task.isCancelled, browser.archive === session { session.error = error.localizedDescription }
+            }
+        }
+        .task(id: filterRequest) {
+            guard let filterRequest else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(150))
+                try await session.refresh(filterRequest)
+            } catch {
+                if !Task.isCancelled, browser.archive === session { session.error = error.localizedDescription }
+            }
+        }
+        .task(id: session.selected.first?.id) {
+            details = nil
+            if let entry = session.selected.first {
+                let info = try? await session.localFiles.actions.inspectArchive(entry)
+                if !Task.isCancelled { details = info }
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Button("关闭压缩包", systemImage: "xmark.circle") { browser.archive = nil }
+                    .accessibilityIdentifier("closeArchive")
+                Button("上一级", systemImage: "arrow.up") { run { try await session.back() } }
+                    .disabled(session.path.count < 2 || session.isNavigating)
+                    .accessibilityIdentifier("archiveParent")
+                breadcrumbs
+                Spacer(minLength: 0)
+                if let root = session.root {
+                    Text(root.member.capabilities.write ? "可编辑" : "只读").font(.caption)
+                        .foregroundStyle(.secondary).fixedSize().accessibilityIdentifier("archiveAccess")
+                }
+            }
+            .labelStyle(.iconOnly)
+            TextField("过滤当前目录", text: $session.filter)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("archiveFilter")
+        }
+        .padding(8)
+    }
+
+    @ViewBuilder private var breadcrumbs: some View {
+        if session.path.isEmpty {
+            Text(session.file.displayName).lineLimit(1).truncationMode(.middle)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 5) {
+                        ForEach(session.path.indices, id: \.self) { index in
+                            let name = session.path[index].directory.displayName
+                            if index > 0 {
+                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            if index == session.path.count - 1 {
+                                Text(name).fontWeight(.medium).id(index)
+                            } else {
+                                Button(name) { run { try await session.back(to: index) } }
+                                    .disabled(session.isNavigating)
+                                    .accessibilityIdentifier("archiveBreadcrumb.\(index)")
+                            }
+                        }
+                    }
+                    .lineLimit(1)
+                }
+                .scrollIndicators(.hidden)
+                .fixedSize(horizontal: false, vertical: true)
+                .onChange(of: session.path.count) {
+                    proxy.scrollTo(session.path.count - 1, anchor: .trailing)
+                }
+            }
+        }
+    }
+
+    private var memberList: some View {
+        List(session.entries, id: \.id.objectID, selection: $session.selection) { item in
+            HStack {
+                if item.capabilities.list {
+                    Image(directoryAt: nil).fileIconSize()
+                } else if !item.capabilities.read {
+                    Image(systemName: "lock.doc").foregroundStyle(.tint)
+                } else {
+                    Image(fileNamed: item.displayName).fileIconSize()
+                }
+                Text(item.displayName).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Text(Int64(clamping: item.sizeBytes).formatted(.byteCount(style: .file)))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                #if os(macOS)
+                ArchiveDrag(browser: browser, item: item)
+                    .frame(width: 22, height: 20)
+                    .accessibilityIdentifier("archiveDrag." + item.displayName)
+                #endif
+            }
+            .contentShape(Rectangle())
+            .tag(item.id.objectID)
+        }
+        .listStyle(.plain)
+        .accessibilityLabel("压缩包成员")
+        .contextMenu(forSelectionType: String.self) { ids in
+            let items = session.entries.filter { ids.contains($0.id.objectID) }
+            if items.count == 1, let item = items.first {
+                if item.capabilities.list {
+                    Button("进入文件夹") { open(item) }
+                } else {
+                    if item.capabilities.read {
+                        Button("作为压缩包打开") { run { try await session.enter(item) } }
+                    }
+                    Button("预览") { browser.prepareArchive(.preview(item)) }
+                }
+            }
+            if !items.isEmpty {
+                Button("提取所选…") { browser.prepareArchive(.extract(items, root: nil), layout: layout) }
+                if session.canEdit { editCommands(items) }
+            }
+        } primaryAction: { ids in
+            if ids.count == 1, let item = session.entries.first(where: { ids.contains($0.id.objectID) }) { open(item) }
+        }
+        .onKeyPress(keys: [.return, .space]) { _ in
+            guard session.selected.count == 1, let item = session.selected.first else { return .ignored }
+            open(item)
+            return .handled
+        }
+        .overlay {
+            if session.busy {
+                ProgressView().controlSize(.small).allowsHitTesting(false)
+            } else if session.entries.isEmpty {
+                Text(session.filter.isEmpty ? "目录为空" : "没有符合条件的成员").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let info = details ?? session.root {
+                let ratio = info.hasCompressionRatio
+                    ? info.compressionRatio.formatted(.percent.precision(.fractionLength(1))) : "—"
+                let size = Int64(clamping: info.member.sizeBytes).formatted(.byteCount(style: .file))
+                Text("\(info.format.uppercased()) · \(info.encoding) · 原始 \(size) · 压缩率 \(ratio)")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            HStack(spacing: 10) {
+                Button("提取所选…") {
+                    browser.prepareArchive(.extract(session.selected, root: nil), layout: layout)
+                }
+                .disabled(session.selected.isEmpty || session.busy)
+                .accessibilityIdentifier("extractSelection")
+                Button("解压全部…") {
+                    run { browser.prepareArchive(try await session.extractAll(), layout: layout) }
+                }
+                .disabled(session.root == nil || session.busy)
+                .accessibilityIdentifier("extractArchive")
+                Spacer(minLength: 0)
+                if session.canEdit, let directory = session.directory {
+                    Menu("编辑", systemImage: "ellipsis.circle") {
+                        #if os(macOS)
+                        Button("添加文件或文件夹…") { ArchiveDrag.chooseFile(in: browser, directory: directory) }
+                        #endif
+                        if let shelf, let entry = shelf.current.entries.first {
+                            Button("添加暂存项目「\(entry.name)」…") {
+                                let files = TransferSources(sources: [.reference(entry.source, shelfItemName: entry.name)])
+                                browser.prepareArchive(.add(directory, files))
+                            }
+                            .disabled(shelf.current.entries.count != 1)
+                        }
+                        editCommands(session.selected)
+                    }
+                    .labelStyle(.iconOnly)
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .accessibilityIdentifier("archiveEdit")
+                }
+            }
+            .font(.callout)
+        }
+        .padding(8)
+    }
+
+    @ViewBuilder private func editCommands(_ members: [FolioResource]) -> some View {
+        if let only = members.first, members.count == 1 {
+            Button("重命名成员…") { browser.prepareArchive(.rename(only)) }
+        }
+        if !members.isEmpty {
+            Button("从压缩包移除…", role: .destructive) { browser.prepareArchive(.remove(members)) }
+        }
+    }
+
+    private func open(_ item: FolioResource) {
+        if item.capabilities.list || (item.capabilities.read && item.archiveSuffix != nil) {
+            run { try await session.enter(item) }
+        } else {
+            browser.prepareArchive(.preview(item))
+        }
+    }
+
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        Task {
+            guard browser.archive === session else { return }
+            do { try await action() }
+            catch {
+                if !Task.isCancelled, browser.archive === session { browser.archiveError = error.localizedDescription }
+            }
+        }
+    }
+}
+
+extension BrowserState {
+    @MainActor func performArchive(_ action: WindowAction, layout: PaneLayout, shelf: ShelfSession?) {
+        let browser = self
+        let selection = selectedItems
+        switch action {
+        case .openArchive:
+            if let file = selection.first?.resource { openArchive(file) }
+        case .zip:
+            do {
+                let plan = try ArchivePlan(.create(selection), browser: browser, layout: layout)
+                let folder = plan.fixed ?? plan.origin
+                Task {
+                    do {
+                        let job = try await plan.submit(plan.operation.defaults, destination: folder)
+                        browser.trackArchive(plan, job: job, destination: folder)
+                    } catch { browser.archiveError = error.localizedDescription }
+                }
+            } catch { browser.archiveError = error.localizedDescription }
+        case .compress: prepareArchive(.create(selection), layout: layout)
+        case .compressShelf:
+            if let shelf { prepareArchive(.shelf(shelf.current), layout: layout, shelf: shelf) }
+        case .closeArchive: archive = nil
+        default:
+            guard let session = archive else { return }
+            switch action {
+            case .archiveParent, .extractAll:
+                Task {
+                    do {
+                        if action == .archiveParent { try await session.back() }
+                        else {
+                            let operation = try await session.extractAll()
+                            guard archive === session, layout.activePane.browser === self else { return }
+                            prepareArchive(operation, layout: layout)
+                        }
+                    } catch { if archive === session { archiveError = error.localizedDescription } }
+                }
+            case .extract: prepareArchive(.extract(session.selected, root: nil), layout: layout)
+            case .renameMember: if let item = session.selected.first { prepareArchive(.rename(item)) }
+            case .removeMembers: prepareArchive(.remove(session.selected))
+            case .previewMember: if let item = session.selected.first { prepareArchive(.preview(item)) }
+            #if os(macOS)
+            case .addMembers:
+                if let directory = session.directory { ArchiveDrag.chooseFile(in: self, directory: directory) }
+            #endif
+            default: break
+            }
+        }
+    }
+}
