@@ -235,6 +235,37 @@ struct ContextMenuTests {
         }
     }
 
+    @Test func directoryShortcutsKeepEvictedSelectionsButRejectOldPointerHits() async throws {
+        try await LocalBrowserFixture.withBrowser(files: (0..<400).map { "Z-\($0).txt" }) { browser, _ in
+            let folder = try #require(browser.visibleItems.first { $0.kind == .directory })
+            let pane = PaneState(browser: browser)
+            let layout = PaneLayout()
+            layout.restore(.leaf(.browser(pane)), active: pane.id, target: nil)
+            let context = CommandContext(layout: layout, presentation: CommandPresentation())
+            browser.select([folder.id])
+            let target = try #require(ContextMenuTarget(browser: browser, item: folder, layout: layout,
+                                                        presentation: context.presentation))
+            browser.showRows(390..<400)
+            await browser.prefetch()
+            try #require(!browser.visibleItems.contains { $0.id == folder.id })
+            #expect(!layout.openDirectoryTab(item: folder, in: browser))
+            #expect(!target.allows(.openDirectory(.pane)))
+            let resolver = ShortcutResolver(profile: .init())
+            let tab = KeyboardShortcut("j", modifiers: [.command, .option])
+            let split = KeyboardShortcut("u", modifiers: [.command, .option])
+            try resolver.register(.init(.openDirectory(.tab), [tab], scope: .directory))
+            try resolver.register(.init(.openDirectory(.pane), [split], scope: .directory))
+            try #require(resolver.handle(tab, in: context))
+            await pane.browser.loadPending()
+            #expect(pane.browser.currentLocation == folder.destination)
+            pane.closeTab(pane.selectedTab.id)
+            try #require(resolver.handle(split, in: context))
+            await layout.activePane.browser.loadPending()
+            #expect(layout.activePane.browser.currentLocation == folder.destination)
+            #expect(layout.panes.count == 2 && browser.selectedIDs == [folder.id])
+        }
+    }
+
     @Test func cachedSelectionIsPreservedAfterAnUnselectedRowMenu() async throws {
         let files = (0..<400).map { "File \($0).txt" }
         try await LocalBrowserFixture.withBrowser(files: files) { browser, _ in

@@ -18,11 +18,23 @@ struct DirectoryOpen {
         return browser.selectedItems.first
     }
 
-    init?(item: BrowserItem?, in browser: BrowserState, layout: PaneLayout?) {
+    init?(in browser: BrowserState, layout: PaneLayout?, items: [BrowserItem]? = nil) {
         let context = CommandContext(browser: browser)
         guard context.acceptsCommands, context.hasDirectory, browser.selectionIsCurrent,
-              let layout, let pane = layout.pane(showing: browser),
-              let item, item.kind == .directory else { return nil }
+              let layout, let pane = layout.pane(showing: browser) else { return nil }
+        // A keyboard selection survives page eviction within the same result.
+        // Explicit pointer targets must still belong to a loaded row.
+        let item: BrowserItem
+        if let items {
+            guard items.count == 1, let hit = items.first, hit.kind == .directory,
+                  let current = browser.visibleItems.first(where: { $0.id == hit.id }),
+                  current.resource == hit.resource else { return nil }
+            item = current
+        } else {
+            guard let selected = Self.keyboardItem(in: browser) else { return nil }
+            item = selected
+        }
+        guard item.kind == .directory else { return nil }
         self.layout = layout
         self.pane = pane
         self.browser = browser
@@ -31,9 +43,7 @@ struct DirectoryOpen {
                   let target = item.destination, let resource = item.resource,
                   target.fileLocation?.source == browser.currentLocation?.fileLocation?.source,
                   resource.capabilities.list,
-                  let reference = try? SavedResource(resource),
-                  browser.visibleItems.contains(where: { $0.id == item.id && $0.resource.map(reference.matches) == true })
-            else { return nil }
+                  let reference = try? SavedResource(resource) else { return nil }
             destination = target
             expected = reference
         } else {
@@ -63,7 +73,7 @@ extension PaneLayout {
     @MainActor
     @discardableResult
     func openDirectoryTab(item: BrowserItem?, in browser: BrowserState) -> Bool {
-        guard let action = DirectoryOpen(item: item, in: browser, layout: self) else { return false }
+        guard let item, let action = DirectoryOpen(in: browser, layout: self, items: [item]) else { return false }
         action.perform(.tab)
         return true
     }

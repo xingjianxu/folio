@@ -258,9 +258,7 @@ enum BrowserCommand: Hashable {
         guard context.hasDirectory else { return false }
         switch self {
         case .openDirectory:
-            if let items, items.count != 1 { return false }
-            return DirectoryOpen(item: items?.first ?? DirectoryOpen.keyboardItem(in: browser),
-                                 in: browser, layout: context.layout) != nil
+            return DirectoryOpen(in: browser, layout: context.layout, items: items) != nil
         case .toggleItemPin:
             return ItemPinAction(in: browser, items: items) != nil
         case .collect:
@@ -298,8 +296,7 @@ enum BrowserCommand: Hashable {
         case let .window(action, target):
             context.window?.run(action, target: target, in: context)
         case let .openDirectory(destination):
-            DirectoryOpen(item: DirectoryOpen.keyboardItem(in: browser), in: browser, layout: context.layout)?
-                .perform(destination)
+            DirectoryOpen(in: browser, layout: context.layout)?.perform(destination)
         case .toggleItemPin:
             ItemPinAction(in: browser)?.perform(in: browser)
         case .collect:

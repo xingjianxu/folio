@@ -77,8 +77,8 @@ struct ContextMenuTarget {
 
     // An inactive pane has no transfer context, but can still branch from its own row.
     private var directoryOpen: DirectoryOpen? {
-        guard items.count == 1, isCurrent else { return nil }
-        return DirectoryOpen(item: items.first, in: context.browser, layout: owningLayout)
+        guard isCurrent else { return nil }
+        return DirectoryOpen(in: context.browser, layout: owningLayout, items: items)
     }
 
     func allows(_ command: BrowserCommand) -> Bool {
