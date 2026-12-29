@@ -106,10 +106,10 @@ indirect enum PaneTree<Leaf> {
 
 extension PaneTree: Codable where Leaf: Codable {}
 
-extension PaneTree where Leaf == PaneLeaf {
+extension PaneTree {
     /// Keep the complete tree as the return address for floating tools.
     /// A missing sibling occupies no space and has no visible divider.
-    func keeping(_ include: (PaneLeaf) -> Bool) -> Self? {
+    func keeping(_ include: (Leaf) -> Bool) -> Self? {
         switch self {
         case let .leaf(leaf): return include(leaf) ? self : nil
         case let .split(divider, first, second):
@@ -119,7 +119,9 @@ extension PaneTree where Leaf == PaneLeaf {
             return .split(divider, first: a, second: b)
         }
     }
+}
 
+extension PaneTree where Leaf == PaneLeaf {
     var docked: Self? { keeping { $0.floatingTool == nil } }
 
     var minimumSize: CGSize {

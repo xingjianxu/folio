@@ -12,7 +12,14 @@ final class TerminalSession: Identifiable {
 
     let id = UUID()
     let number: Int
-    var panel: UUID?
+    var follow = ToolPane.Follow.automatic
+
+    // SwiftTerm's process monitor holds a weak delegate. Keep it alive to reap
+    // the child even after its tab or window has gone away.
+    private static var processes: [UUID: TerminalSession] = [:]
+    static var hasRunningShells: Bool { !processes.isEmpty }
+    static func closeAll() { processes.values.forEach { $0.close() } }
+
     let directory: FolioLocation
     let context: FolioContext
     let navigation = TerminalNavigation()
@@ -35,6 +42,7 @@ final class TerminalSession: Identifiable {
             else { throw DirectoryFailure(.unsupported) }
             _ = screen
             try process.start(at: LocalFiles.url(directory.address))
+            Self.processes[id] = self
         } catch {
             state = .ended(error.localizedDescription)
         }
@@ -51,6 +59,7 @@ final class TerminalSession: Identifiable {
     }
 
     func didExit(_ code: Int32?) {
+        Self.processes[id] = nil
         prompt = nil
         state = .ended(state == .closing ? "已结束" : code.map { "已退出（\($0)）" } ?? "已结束")
     }

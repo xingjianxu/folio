@@ -3,7 +3,6 @@ import Observation
 
 @Observable
 final class PaneLayout {
-    @MainActor @ObservationIgnored lazy var terminals = FolioConfiguration.usesSamples ? TerminalSessions() : TerminalSessions.shared
     private(set) var root: PaneTree<PaneLeaf>
     private(set) var activePane: PaneState
     private(set) var previousPane: PaneState?
@@ -71,9 +70,7 @@ final class PaneLayout {
         let added = ToolPane(content: content)
         // Stack tools on the right so opening a second preview keeps
         // the original browser and both previews visible in a small window.
-        if content == .terminal {
-            insert(.tool(added), beside: .browser(activePane), along: .vertical)
-        } else if let last = root.leaves.last(where: { $0.browserPane == nil }) {
+        if let last = root.leaves.last(where: { $0.browserPane == nil }) {
             insert(.tool(added), beside: last, along: .vertical)
         } else {
             insert(.tool(added), beside: .browser(activePane), along: .horizontal)

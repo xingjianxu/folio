@@ -18,25 +18,15 @@ final class TerminalPanelUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.click()
 
-        func choose(_ title: String, from identifier: String) {
-            let button = window.descendants(matching: .any)[identifier]
-            XCTAssertTrue(button.waitForExistence(timeout: 4), window.debugDescription)
-            button.click()
-            let action = app.menuItems[title]
-            XCTAssertTrue(action.waitForExistence(timeout: 4), app.debugDescription)
-            XCTAssertTrue(action.isEnabled)
-            action.click()
-        }
-
         let screen = window.descendants(matching: .any)["terminalScreen"]
         func check(_ text: String) {
             let result = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", text)).firstMatch
             XCTAssertTrue(result.waitForExistence(timeout: 5), "终端输出 \(String(describing: screen.value))")
-            XCTAssertFalse(window.staticTexts["filterQuery"].exists)
-            XCTAssertTrue(row.exists)
+            XCTAssertFalse(window.staticTexts["filterQuery"].exists, "终端输入触发文件过滤")
+            XCTAssertTrue(row.exists, "列表丢失文件行，终端输出 \(text)")
         }
 
-        choose("新建终端面板", from: "paneDirection")
+        window.buttons["toggleTerminal"].click()
         XCTAssertTrue(screen.waitForExistence(timeout: 5), window.debugDescription)
         screen.click()
         app.typeText("echo first")
@@ -49,23 +39,24 @@ final class TerminalPanelUITests: XCTestCase {
         app.typeKey(.return, modifierFlags: [])
         check("中文")
         app.typeKey("k", modifierFlags: .command)
-        XCTAssertFalse(app.textFields["commandQuery"].exists)
+        XCTAssertFalse(app.textFields["commandQuery"].exists, "终端输入触发了命令中心")
         captureWindow(window, named: "T131 终端输入与粘贴，文件列表未过滤")
 
-        choose("新建会话", from: "terminalSessions")
+        window.buttons["newTerminal"].click()
         screen.click()
         app.typeText("echo second")
         app.typeKey(.return, modifierFlags: [])
         check("second")
-        XCTAssertFalse((screen.value as? String)?.contains("first") == true)
-        choose("切换到终端 1", from: "terminalSessions")
+        XCTAssertFalse((screen.value as? String)?.contains("first") == true, "新会话保留了原标签输入")
+        window.buttons["terminalTab-1"].click()
         check("first")
-        choose("结束此会话", from: "terminalSessions")
-        XCTAssertTrue(window.staticTexts["terminalEnded"].waitForExistence(timeout: 5))
+        window.buttons["closeTerminal-1"].click()
+        XCTAssertFalse(window.buttons["terminalTab-1"].exists, "关闭后标签仍在")
+        check("second")
         captureWindow(window, named: "T131 仅结束第一个会话")
-        window.buttons["closeToolPane"].click()
-        XCTAssertTrue(screen.waitForNonExistence(timeout: 4))
-        choose("恢复终端 2", from: "paneDirection")
+        window.buttons["collapseTerminal"].click()
+        XCTAssertTrue(screen.waitForNonExistence(timeout: 4), "面板仍然可见")
+        window.buttons["toggleTerminal"].click()
         check("second")
         screen.click()
         app.typeText("pwd")
@@ -87,7 +78,7 @@ final class TerminalPanelUITests: XCTestCase {
         captureWindow(window, named: "T131 展开第二个会话，原输出与工作目录仍在")
         row.click()
         app.typeText("Keep")
-        XCTAssertTrue(window.staticTexts["filterQuery"].waitForExistence(timeout: 4))
+        XCTAssertTrue(window.staticTexts["filterQuery"].waitForExistence(timeout: 4), "列表未接收键盘输入 \(window.debugDescription)")
     }
 }
 
@@ -120,8 +111,7 @@ extension TerminalPanelUITests {
         }
 
         XCTAssertTrue(rows[name].waitForExistence(timeout: 8))
-        window.descendants(matching: .any)["paneDirection"].click()
-        app.menuItems["新建终端面板"].click()
+        window.buttons["toggleTerminal"].click()
         XCTAssertTrue(screen.waitForExistence(timeout: 5))
         check("$")
         rows["Nested"].doubleClick()
@@ -171,10 +161,8 @@ extension TerminalPanelUITests {
         let app = fixture.launch(arguments: ["-FolioTestTerminal", "--test-quit-confirmation"])
         defer { if app.state != .notRunning { app.terminate() } }
         let window = app.windows.firstMatch
-        let pane = window.descendants(matching: .any)["paneDirection"]
-        XCTAssertTrue(pane.waitForExistence(timeout: 8))
-        pane.click()
-        let newTerminal = app.menuItems["新建终端面板"]
+        let newTerminal = window.buttons["toggleTerminal"]
+        XCTAssertTrue(newTerminal.waitForExistence(timeout: 8))
         XCTAssertTrue(newTerminal.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         newTerminal.click()
         let screen = window.descendants(matching: .any)["terminalScreen"]
@@ -184,17 +172,152 @@ extension TerminalPanelUITests {
         app.typeKey(.return, modifierFlags: [])
         app.typeKey("q", modifierFlags: .command)
         let confirm = app.buttons["停止并退出"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "未显示确认退出窗口")
         app.buttons["取消"].click()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
         screen.click()
         app.typeText("echo value=$folio_test")
         app.typeKey(.return, modifierFlags: [])
         let result = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "value=preserved")).firstMatch
-        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.waitForExistence(timeout: 5), "取消退出后输出 \(String(describing: screen.value))")
         app.typeKey("q", modifierFlags: .command)
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "未显示确认退出窗口")
         confirm.click()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 8))
+    }
+}
+
+extension TerminalPanelUITests {
+    func testWindowPanelResizesAcrossSplitsAndTogglesFromShell() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try fixture.start()
+        try Data().write(to: fixture.directory.appending(path: "Keep.txt"))
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let toggle = window.buttons["toggleTerminal"]
+        let screen = window.descendants(matching: .any)["terminalScreen"]
+        let first = window.buttons["terminalTab-1"]
+        let second = window.buttons["terminalTab-2"]
+        XCTAssertTrue(window.outlineRows.staticTexts["Keep.txt"].waitForExistence(timeout: 8))
+        XCTAssertEqual(window.buttons.matching(identifier: "toggleTerminal").count, 1)
+        app.typeKey("`", modifierFlags: .control)
+        XCTAssertTrue(first.waitForExistence(timeout: 5), window.debugDescription)
+        XCTAssertTrue(screen.waitForExistence(timeout: 5))
+        app.typeText("echo ready")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(window.textViews.matching(NSPredicate(format: "value CONTAINS 'ready'"))
+            .firstMatch.waitForExistence(timeout: 5))
+        app.typeKey("`", modifierFlags: [.control, .shift])
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertFalse((screen.value as? String)?.contains("ready") == true)
+        app.typeKey("`", modifierFlags: .control)
+        XCTAssertTrue(screen.waitForNonExistence(timeout: 5))
+        app.typeText("Keep")
+        let filter = window.staticTexts["filterQuery"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 4), "收起后焦点没有回到文件列表")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(filter.waitForNonExistence(timeout: 4))
+        let split = window.buttons["toggleSplitPane"]
+        XCTAssertTrue(split.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        split.click()
+        let divider = window.descendants(matching: .any)["paneDivider"]
+        XCTAssertTrue(divider.waitForExistence(timeout: 5))
+        toggle.click()
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.exists)
+        XCTAssertEqual(window.buttons.matching(identifier: "toggleTerminal").count, 1)
+        XCTAssertLessThan(screen.frame.minX, divider.frame.midX)
+        XCTAssertGreaterThan(screen.frame.maxX, divider.frame.midX)
+        XCTAssertGreaterThan(toggle.frame.midY, screen.frame.maxY)
+        let height = screen.frame.height
+        let total = screen.frame.maxY - divider.frame.minY + 4
+        let panelHeight = total - divider.frame.height
+        XCTAssertEqual(panelHeight, total / 3, accuracy: 12, "初次展开约占文件区三分之一")
+        let horizontal = try XCTUnwrap(window.splitters.allElementsBoundByIndex.first { $0.frame.width > $0.frame.height })
+        let handle = horizontal.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5))
+        handle.click(forDuration: 0.2, thenDragTo: handle.withOffset(CGVector(dx: 0, dy: -60)))
+        XCTAssertGreaterThan(screen.frame.height, height + 20, window.debugDescription)
+        let resized = screen.frame.height
+        toggle.click()
+        XCTAssertTrue(screen.waitForNonExistence(timeout: 4), "面板仍然可见")
+        toggle.click()
+        XCTAssertTrue(second.waitForExistence(timeout: 4))
+        XCTAssertEqual(screen.frame.height, resized, accuracy: 5, "面板再次展开应保留调整后的高度")
+        resizeWindow(window, toWidth: 520)
+        XCTAssertTrue(toggle.isHittable && second.exists)
+        XCTAssertEqual(window.buttons.matching(identifier: "toggleTerminal").count, 1)
+        resizeWindow(window, toWidth: 720)
+        XCTAssertEqual(screen.frame.height, resized, accuracy: 5, "切换窄窗口后应保留调整的面板高度")
+        window.buttons["closeTerminal-2"].click()
+        XCTAssertTrue(first.exists)
+        XCTAssertTrue((screen.value as? String)?.contains("ready") == true)
+        window.buttons["closeTerminal-1"].click()
+        XCTAssertTrue(screen.waitForNonExistence(timeout: 4), "面板仍然可见")
+        XCTAssertTrue(divider.exists && toggle.isEnabled)
+        window.buttons["_XCUI:CloseWindow"].click()
+        XCTAssertTrue(window.waitForNonExistence(timeout: 5))
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(toggle.waitForExistence(timeout: 7))
+        XCTAssertTrue(toggle.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertFalse(screen.exists)
+        toggle.click()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertEqual(screen.frame.height, resized, accuracy: 5, "窗口重开后应保留调整的面板高度")
+    }
+}
+
+extension TerminalPanelUITests {
+    func testTerminalFollowsWindowAcrossTasksAndSpacesAndClosesWithIt() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try fixture.start()
+        try Data().write(to: fixture.directory.appending(path: "Keep.txt"))
+        let app = fixture.launch(arguments: ["--test-quit-confirmation"])
+        defer { if app.state != .notRunning { app.terminate() } }
+        let windows = app.windows.containing(.button, identifier: "toggleSplitPane")
+        let front = windows.element(boundBy: 0)
+        let file = front.outlineRows.staticTexts["Keep.txt"]
+        let toggle = front.buttons["toggleTerminal"]
+        let screen = front.descendants(matching: .any)["terminalScreen"]
+        XCTAssertTrue(file.waitForExistence(timeout: 8))
+        toggle.click()
+        XCTAssertTrue(screen.waitForExistence(timeout: 5))
+        screen.click()
+        app.typeText("echo first-window")
+        app.typeKey(.return, modifierFlags: [])
+        let original = front.textViews.matching(NSPredicate(format: "value CONTAINS 'first-window'")).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 5), String(describing: screen.value))
+        front.buttons["newTaskTab"].click()
+        XCTAssertTrue(front.descendants(matching: .any)["taskSwitcher"].waitForExistence(timeout: 5))
+        XCTAssertTrue(original.exists, "会话未保留，第 \(#line) 行")
+        createSpace("Studio", in: app)
+        XCTAssertTrue(file.waitForExistence(timeout: 8))
+        XCTAssertTrue(original.exists, "会话未保留，第 \(#line) 行")
+        app.menuBars.menuBarItems["Folio"].click()
+        app.menuBars.menuItems["允许多个主窗口"].click()
+        app.typeKey("n", modifierFlags: .command)
+        let back = windows.element(boundBy: 1)
+        XCTAssertTrue(back.waitForExistence(timeout: 7), "第二个窗口未打开")
+        XCTAssertTrue(file.waitForExistence(timeout: 7), "窗口未恢复文件列表，第 \(#line) 行")
+        XCTAssertFalse(screen.exists, "新窗口已显示终端 \(front.debugDescription)")
+        toggle.click()
+        XCTAssertTrue(screen.waitForExistence(timeout: 5))
+        let secondScreen = try XCTUnwrap(screen.value as? String)
+        XCTAssertFalse(secondScreen.contains("first-window"), "新会话显示第一窗口输出 \(secondScreen)")
+        XCTAssertTrue((back.descendants(matching: .any)["terminalScreen"].value as? String)?.contains("first-window") == true)
+        front.buttons["_XCUI:CloseWindow"].click()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5), "第二个窗口未关闭")
+        XCTAssertTrue(original.exists, "会话未保留，第 \(#line) 行")
+        front.buttons["_XCUI:CloseWindow"].click()
+        XCTAssertTrue(front.waitForNonExistence(timeout: 5), "最后的窗口未关闭")
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(file.waitForExistence(timeout: 7), "窗口未恢复文件列表，第 \(#line) 行")
+        XCTAssertFalse(screen.exists, "重新打开窗口后终端未收起 \(front.debugDescription)")
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 7), "窗口关闭后仍提示退出确认")
     }
 }

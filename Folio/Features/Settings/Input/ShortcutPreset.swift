@@ -8,6 +8,11 @@ enum ShortcutPreset {
         ShortcutBinding(.window(action), ShortcutNotation.parse(key)!, scope: .system)
     }
 
+    static let terminal: [ShortcutBinding] = [
+        .init(.window(.terminal), [KeyboardShortcut("`", modifiers: .control)]),
+        .init(.window(.newTerminal), [KeyboardShortcut("`", modifiers: [.control, .shift])])
+    ]
+
     static let defaults: [ShortcutBinding] = {
         let table: [(BrowserCommand, String)] = [
             (.window(.newWindow), "⌘N"), (.window(.closeWindow), "⇧⌘W"),
@@ -28,7 +33,7 @@ enum ShortcutPreset {
             (.transfer(.copy), "⌃⇧⌘C"), (.transfer(.move), "⌃⇧⌘M"),
             (.toggleSplit, "⌃⇧⌘D"), (.switchPane, "⌥⌘]"), (.reverseSort, "⌃⌘R")
         ]
-        return table.map { ShortcutBinding($0.0, ShortcutNotation.parse($0.1)!) }
+        return table.map { ShortcutBinding($0.0, ShortcutNotation.parse($0.1)!) } + terminal
     }()
 }
 
@@ -141,6 +146,13 @@ struct ShortcutOverrides: Equatable {
         else { return nil }
         self.removed = removed
         self.added = added
+        // Older profiles may already own a new default key (or its chord prefix).
+        // Keep their explicit bindings and respect the 256-row limit.
+        let candidates = ShortcutPreset.terminal.filter { !removed.contains($0) }
+        self.removed += candidates.filter { added.contains(where: $0.conflicts) }
+        for binding in candidates.reversed() where rows.count > 256 && !self.removed.contains(binding) {
+            self.removed.append(binding)
+        }
         guard isValid else { return nil }
     }
 }

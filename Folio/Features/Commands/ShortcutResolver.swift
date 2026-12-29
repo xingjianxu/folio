@@ -17,6 +17,13 @@ struct ShortcutBinding: Equatable {
     static let systemCenter = Self(.commandCenter, [.init("k", modifiers: [.control, .option, .command])],
                                    scope: .system)
 
+    // Never take plain text, multi-stroke input or shell control keys such as ^C.
+    var isTerminalShortcut: Bool {
+        guard scope == .browser, keys.count == 1,
+              command == .window(.terminal) || command == .window(.newTerminal) else { return false }
+        return keys[0].modifiers.contains(.command) || ShortcutPreset.terminal.contains { $0.keys == keys }
+    }
+
     func conflicts(with other: Self) -> Bool {
         // File and directory focus are disjoint. A system key also applies in the browser.
         if (scope == .file && other.scope == .directory) || (scope == .directory && other.scope == .file) {
@@ -86,12 +93,19 @@ final class ShortcutResolver {
                 now: ContinuousClock.Instant = .now) -> Bool {
         let browser = context.browser
         let professional = browser.selectionMode == .professional
-        guard !composing, context.focus == .browser,
-              !professional || key.modifiers.contains(.command),
+        let terminalFocus = context.focus == .terminal
+        guard !composing, context.focus == .browser || terminalFocus,
               context.presentation?.showsCenter != true, context.presentation?.search == nil,
               context.spaces?.edit == nil else {
             cancel()
             return false
+        }
+        if terminalFocus || (professional && !key.modifiers.contains(.command)) {
+            cancel()
+            guard let binding = bindings.first(where: { $0.keys == [key] && $0.isTerminalShortcut }),
+                  binding.command.isAvailable(in: context) else { return false }
+            if !repeated { binding.command.perform(in: context) }
+            return true
         }
         if !prefix.isEmpty, owner !== browser || item != browser.focusedID || location != browser.currentLocation ||
             selection != browser.selectedIDs || target !== context.target || deadline.map({ now >= $0 }) == true {

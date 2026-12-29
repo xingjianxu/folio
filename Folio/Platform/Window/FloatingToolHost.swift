@@ -78,7 +78,6 @@ private struct PanelAnchor: NSViewRepresentable {
             case .inspector: "检查器"
             case .shelf: "暂存区"
             case .jobs: "后台任务"
-            case .terminal: "终端"
             }
             panel.contentView = NSHostingView(rootView: ToolPaneView(tool: owner.tool, layout: owner.layout)
                 .environment(owner.layout)

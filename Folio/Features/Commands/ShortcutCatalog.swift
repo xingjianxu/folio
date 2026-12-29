@@ -7,7 +7,7 @@ enum WindowAction: Hashable {
     case newTask, closeTask, previousTask, nextTask, pinTask, taskBar
     case sidebar, inspector, path, preview, favorites, toolbar, saveLayout
     case splitRight, splitDown, closePane, maximize, swap, swapPositions, lock, unlock, leaveLink, link
-    case previewPane, inspectorPane, jobPane, terminal, dock, space, newSpace, editSpace
+    case previewPane, inspectorPane, jobPane, terminal, newTerminal, dock, space, newSpace, editSpace
     case collection, tag, favorite, search, namedView, layout, copyPreset
     case view(FileViewKind), mode(BrowserSelectionMode), copyAs(CopyAsFormat), copyList(CopyListFormat)
     case layoutStyle(LayoutPreset.BuiltIn), iconSize(GridIconSize)
@@ -57,7 +57,8 @@ enum WindowAction: Hashable {
         case .previewPane: "新建预览面板"
         case .inspectorPane: "新建检查器面板"
         case .jobPane: "新建任务面板"
-        case .terminal: "新建终端面板"
+        case .terminal: "显示或隐藏终端"
+        case .newTerminal: "新建终端会话"
         case .dock: "停靠所有浮动面板"
         case .space: "切换工作空间"
         case .newSpace: "新建工作空间"
@@ -136,7 +137,7 @@ enum WindowAction: Hashable {
         case .inspector: "sidebar.right"
         case .sidebar: "sidebar.left"
         case .view: "rectangle.grid.2x2"
-        case .terminal: "terminal"
+        case .terminal, .newTerminal: "terminal"
         case .copyAs, .copyList: "doc.on.doc"
         case .preview: "eye"
         default: "command"
@@ -165,7 +166,7 @@ enum ShortcutCatalog {
                          .peek, .promoteTab, .promotePane, .closePeek])
         append("面板与布局", [.sidebar, .inspector, .toolbar, .splitRight, .splitDown, .closePane, .maximize, .swap,
                          .swapPositions, .lock, .unlock, .newLink, .link, .leaveLink, .jobPane, .previewPane, .inspectorPane,
-                         .terminal, .dock, .layout, .saveLayout])
+                         .terminal, .newTerminal, .dock, .layout, .saveLayout])
         append("视图", [.preview, .namedView, .flat, .zoomIn, .zoomOut, .resetZoom])
         append("位置与导航", [.recent, .refresh, .trash])
         append("文件操作", [.chooseApplication, .copyFolder, .clipboardCopy, .paste, .moveHere])

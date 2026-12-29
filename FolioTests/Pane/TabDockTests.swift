@@ -54,7 +54,7 @@ struct TabDockTests {
         let kept = source.addTab()
         let other = try #require(layout.split(source, along: .horizontal))
         layout.resize(to: 0.4, available: 850)
-        let tool = layout.openTool(.terminal)
+        let tool = layout.openTool(.shelf)
         #expect(layout.dock(moved.id, from: source, at: .top, of: tool.id))
         #expect(layout.root.leaves.map(\.id) == [source.id, other.id, layout.activePane.id, tool.id])
         #expect(layout.splitRatio == 0.4)

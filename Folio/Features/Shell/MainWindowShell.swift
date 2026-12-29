@@ -52,6 +52,10 @@ struct MainWindowShell: View {
             #endif
             session = WindowSession()
         }
+        .onDisappear {
+            // A window without a persistent store still owns its shell processes.
+            if WindowSessionStore.shared == nil { session?.bottomPanel.closeAll() }
+        }
     }
 
     private func content(_ session: WindowSession) -> some View {
@@ -249,29 +253,37 @@ struct MainWindowShell: View {
             if expandsTaskTabs && workspace.tabs.count > 1 {
                 TaskTabStrip(workspace: workspace)
             }
-            VStack(spacing: 0) {
-                if layout.width == .focusedPane, !task.layout.hasTools,
-                   let target = task.layout.direction.targetPath {
-                    Button(action: task.layout.swapDirection) {
-                        Label("目标  \(target)", systemImage: "arrow.left.arrow.right")
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+            BottomPanelSplit(panel: session.bottomPanel, layout: task.layout) {
+                VStack(spacing: 0) {
+                    if layout.width == .focusedPane, !task.layout.hasTools,
+                       let target = task.layout.direction.targetPath {
+                        Button(action: task.layout.swapDirection) {
+                            Label("目标  \(target)", systemImage: "arrow.left.arrow.right")
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .buttonStyle(.borderless)
+                        .padding(.vertical, FolioVisualStyle.Spacing.small)
+                        .help("交换源和目标")
+                        .accessibilityIdentifier("focusedPaneTarget")
+                        BrowserPaneContent(pane: task.activePane, layout: task.layout)
+                            .id(task.activePane.id)
+                    } else {
+                        PaneLayoutView(layout: task.layout)
                     }
-                    .buttonStyle(.borderless)
-                    .padding(.vertical, FolioVisualStyle.Spacing.small)
-                    .help("交换源和目标")
-                    .accessibilityIdentifier("focusedPaneTarget")
-                    BrowserPaneContent(pane: task.activePane, layout: task.layout)
-                        .id(task.activePane.id)
-                } else {
-                    PaneLayoutView(layout: task.layout)
                 }
+                .modifier(tools)
+                .environment(task.layout)
+                .environment(session.jobs)
+                .environment(commands)
+                .environment(commands.shelf)
+                .environment(tags)
+                .environment(spaces)
+                .environment(collections)
+                .environment(favorites)
             }
-            .modifier(tools)
-            .environment(task.layout)
-            .environment(session.jobs)
             Divider()
-            BrowserStatusBar(context: tools.context, jobs: session.jobs,
+            BrowserStatusBar(context: tools.context, jobs: session.jobs, panel: session.bottomPanel,
                              workspace: workspace.tabs.count > 1 && expandsTaskTabs ? nil : workspace)
         }
         .overlay(alignment: .top) {

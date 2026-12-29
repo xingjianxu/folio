@@ -154,3 +154,28 @@ struct LayoutPresetTests {
         #expect(try Data(contentsOf: url) == corrupt)
     }
 }
+
+extension LayoutPresetTests {
+    @Test func legacyTerminalsArePrunedWithoutLosingNeighboringPanes() throws {
+        let layout = PaneLayout()
+        _ = layout.split(layout.activePane, along: .horizontal)
+        layout.openTool(.shelf)
+        layout.openTool(.inspector(nil))
+        layout.openTool(.shelf)
+        let preset = try LayoutPreset(name: "旧布局", layout: layout, includesTabs: false, includesLocations: false)
+        let data = String(decoding: try JSONEncoder().encode(preset), as: UTF8.self)
+            .replacingOccurrences(of: "\"shelf\"", with: "\"terminal\"")
+        let decoded = try JSONDecoder().decode(LayoutPreset.self, from: Data(data.utf8))
+        let window = WindowSession()
+        let restored = window.workspace.selectedTab.layout
+        decoded.apply(to: restored)
+        #expect(restored.panes.count == 2 && restored.root.leaves.count == 3)
+        guard case .tool(let inspector) = restored.root.leaves.last else {
+            Issue.record("旧布局丢失检查器")
+            return
+        }
+        #expect(inspector.content == .inspector(nil))
+        #expect(window.bottomPanel.tool == nil && window.bottomPanel.sessions.isEmpty)
+        #expect(!String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self).contains("terminal"))
+    }
+}

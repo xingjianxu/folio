@@ -128,3 +128,27 @@ struct ShortcutPresetTests {
         #endif
     }
 }
+
+extension ShortcutPresetTests {
+    @Test func terminalDefaultsRespectExistingKeysAndPrefixes() throws {
+        let old = ShortcutBinding(.reverseSort, [.init("`", modifiers: .control), .init("r", modifiers: [])])
+        let new = ShortcutBinding(.window(.terminal), [.init("j")])
+        let legacy = ["added": [old.fields, new.fields], "removed": []]
+        let decoded = try #require(ShortcutOverrides(fields: legacy))
+        #expect(decoded.rows.contains(old) && decoded.rows.contains(new))
+        #expect(!decoded.rows.contains(ShortcutPreset.terminal[0]))
+        #expect(decoded.rows.contains(ShortcutPreset.terminal[1]))
+        #expect(ShortcutOverrides(fields: decoded.fields) == decoded)
+        #expect(ShortcutCatalog.byID["window.terminal"] == .window(.terminal))
+
+        // One slot left. Discard the colliding default before applying the cap.
+        let count = 255 - (ShortcutPreset.defaults.count - ShortcutPreset.terminal.count) - 1
+        let chords = try (0..<count).map { index in
+            let keys = try #require(ShortcutNotation.parse("⌃⌥J \(index / 100) \((index / 10) % 10) \(index % 10)"))
+            return ShortcutBinding(.reverseSort, keys).fields
+        }
+        let full = try #require(ShortcutOverrides(fields: ["added": [old.fields] + chords, "removed": []]))
+        #expect(full.rows.count == 256 && full.rows.contains(old))
+        #expect(full.rows.contains(ShortcutPreset.terminal[1]))
+    }
+}

@@ -60,7 +60,6 @@ struct PaneRoleView: View {
                 if pane.browser.isLive { Button("新建暂存面板") { layout.openTool(.shelf) } }
                 Button("新建任务面板") { layout.openTool(.jobs(nil)) }
                 #if os(macOS)
-                if pane.browser.isLive { TerminalCommands(layout: layout, pane: pane) }
                 if !layout.floatingTools.isEmpty {
                     Button("停靠所有浮动面板") {
                         for tool in layout.floatingTools { layout.setFloating(false, for: tool) }

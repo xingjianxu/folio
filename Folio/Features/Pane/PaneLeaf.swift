@@ -29,6 +29,15 @@ final class ToolPane: Identifiable {
         case bound(PaneState.ID)
         case group(PaneLinkGroup.ID)
         case independent
+
+        func source(in layout: PaneLayout) -> PaneState? {
+            switch self {
+            case .automatic: layout.activePane
+            case .group(let id): layout.groupSource(id)
+            case .bound(let id): layout.panes.first { $0.id == id }
+            case .independent: nil
+            }
+        }
     }
 
     /// Only independent panes keep captured content. Linked panes read the
@@ -38,7 +47,6 @@ final class ToolPane: Identifiable {
         case preview(PanePreview?)
         case jobs(Set<SavedJob>?)
         case shelf
-        case terminal
 
         var empty: Self {
             switch self {
@@ -46,7 +54,6 @@ final class ToolPane: Identifiable {
             case .preview: .preview(nil)
             case .jobs: .jobs(nil)
             case .shelf: .shelf
-            case .terminal: .terminal
             }
         }
     }
@@ -74,12 +81,7 @@ final class ToolPane: Identifiable {
     }
 
     func source(in layout: PaneLayout) -> PaneState? {
-        switch follow {
-        case .automatic: layout.activePane
-        case .group(let id): layout.groupSource(id)
-        case .bound(let id): layout.panes.first { $0.id == id }
-        case .independent: nil
-        }
+        follow.source(in: layout)
     }
 
     /// nil means the binding broke. An empty selection is still a valid source.
@@ -91,7 +93,6 @@ final class ToolPane: Identifiable {
         case .inspector: return .inspector(InspectorDetails(browser: browser))
         case .preview: return .preview(PanePreview(selectionIn: browser))
         case .shelf: return .shelf
-        case .terminal: return .terminal
         case .jobs:
             return .jobs(Self.references(in: jobs, matching: browser.selectedItems))
         }

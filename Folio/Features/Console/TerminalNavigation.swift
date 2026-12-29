@@ -21,24 +21,24 @@ final class TerminalNavigation {
     @ObservationIgnored private var shellPath: Data?
     @ObservationIgnored private var requested: Data?
 
-    static func target(_ session: TerminalSession, tool: ToolPane, in layout: PaneLayout) -> Target {
-        guard let pane = tool.source(in: layout) else { return .independent }
+    static func target(_ session: TerminalSession, in layout: PaneLayout) -> Target {
+        guard let pane = session.follow.source(in: layout) else { return .independent }
         let browser = pane.browser
         guard browser.requestID == nil else { return .waiting }
-        guard layout.canLink(pane), let location = browser.currentLocation,
+        guard browser.archive == nil, layout.canLink(pane), let location = browser.currentLocation,
               let local = location.fileLocation, local.source == session.directory.source,
               local.source.instanceID.utf8.elementsEqual(session.directory.source.instanceID.utf8),
               browser.localFiles?.context === session.context else { return .unsupported }
         return .linked(pane: pane.id, tab: pane.selectedTab.id, location: location)
     }
 
-    static func update(_ session: TerminalSession, tool: ToolPane, in layout: PaneLayout) -> Update {
-        Update(session: session.id, target: target(session, tool: tool, in: layout), prompt: session.prompt)
+    static func update(_ session: TerminalSession, in layout: PaneLayout) -> Update {
+        Update(session: session.id, target: target(session, in: layout), prompt: session.prompt)
     }
 
-    func status(_ session: TerminalSession, tool: ToolPane, in layout: PaneLayout) -> String? {
+    func status(_ session: TerminalSession, in layout: PaneLayout) -> String? {
         guard session.state == .running else { return nil }
-        switch Self.target(session, tool: tool, in: layout) {
+        switch Self.target(session, in: layout) {
         case .independent, .waiting: return nil
         case .unsupported: return "仅联动本机目录"
         case .linked:
@@ -47,12 +47,12 @@ final class TerminalNavigation {
         }
     }
 
-    func synchronize(_ session: TerminalSession, tool: ToolPane, in layout: PaneLayout) async {
-        let event = Self.update(session, tool: tool, in: layout)
+    func synchronize(_ session: TerminalSession, panel: BottomPanel, in layout: PaneLayout) async {
+        let event = Self.update(session, in: layout)
         guard event.target != .waiting, !Task.isCancelled, session.state == .running,
-              layout.terminals.current(in: tool) === session else { return }
+              panel.activeTerminal === session else { return }
         guard case let .linked(_, _, location) = event.target, let directory = location.fileLocation,
-              let browser = tool.source(in: layout)?.browser else {
+              let browser = session.follow.source(in: layout)?.browser else {
             last = nil
             requested = nil
             failure = nil
@@ -86,15 +86,15 @@ final class TerminalNavigation {
         }
         guard previous != path, let destination = location.replacingPath(path) else { return }
         func current() -> Bool {
-            !Task.isCancelled && layout.terminals.current(in: tool) === session &&
-                Self.update(session, tool: tool, in: layout) == event
+            !Task.isCancelled && panel.activeTerminal === session &&
+                Self.update(session, in: layout) == event
         }
         do {
             if destination != location {
                 try await browser.visitLinkedDirectory(destination, whileCurrent: current)
             }
             // Consume the receiver's new location before SwiftUI observes it.
-            last = Self.target(session, tool: tool, in: layout)
+            last = Self.target(session, in: layout)
             failure = nil
         } catch {
             guard current() else { return }
