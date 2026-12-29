@@ -10,7 +10,11 @@ struct BreadcrumbBar: View {
 
     var body: some View {
         Group {
-            if let collection = browser.directory?.collection?.collection {
+            if browser.showsRecentFiles {
+                Label("最近使用", systemImage: "clock")
+                    .labelStyle(.titleAndIcon)
+                    .accessibilityIdentifier("recentFilesLocation")
+            } else if let collection = browser.directory?.collection?.collection {
                 Label(collection.name, systemImage: "square.stack")
                     .labelStyle(.titleAndIcon)
                     .lineLimit(1)

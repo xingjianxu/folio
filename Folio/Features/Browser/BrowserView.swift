@@ -29,7 +29,6 @@ struct BrowserView: View {
             .onChange(of: browser.adaptationRequest(.shared), initial: true) {
                 browser.adaptView(settings: .shared, templates: .shared)
             }
-            .onChange(of: browser.currentLocation) { browser.archive = nil }
             .onChange(of: browser.viewSource, initial: true) {
                 if browser.namedViewID == nil, browser.listLayout == nil, let source = browser.viewSource {
                     browser.listLayout = SavedViewStore.shared.standardView(for: source)?.listLayout
@@ -168,6 +167,9 @@ struct BrowserView: View {
                             } else {
                                 Spacer()
                             }
+                        } else if browser.showsRecentFiles {
+                            ContentUnavailableView("暂无最近使用的文件", systemImage: "clock",
+                                                   description: Text("这里显示 Spotlight 已索引的最近打开文件。"))
                         } else if browser.hiddenCount > 0 {
                             ContentUnavailableView {
                                 Label("所有项目均已隐藏", systemImage: "eye.slash")

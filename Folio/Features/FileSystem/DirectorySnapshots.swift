@@ -114,7 +114,7 @@ actor DirectorySnapshots {
     }
 }
 
-private struct DirectoryFilter {
+struct DirectoryFilter {
     let query: FolioNameQuery
     let terms: [(String, NSRegularExpression?)]
     let visibility: [(FolioVisibilityRule, NSRegularExpression?)]

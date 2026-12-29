@@ -74,6 +74,10 @@ final class LocalDirectorySource: DirectoryClient {
     func list(_ query: DirectoryQuery) async throws -> BrowserDirectory {
         try Task.checkCancellation()
         let target = query.location == nil ? context.initialLocation : query.location?.fileLocation
+        if query.location?.isRecentFiles == true {
+            guard target?.source == context.source else { throw DirectoryFailure(.stale) }
+            return try await context.recentFiles.directory(query)
+        }
         if let target, target.address.virtual.kind == .collection {
             return try await collections.directory(at: target, query: query)
         }

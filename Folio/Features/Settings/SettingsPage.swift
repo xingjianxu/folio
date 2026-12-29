@@ -41,7 +41,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance:
             [("外观", [.appearance, .accent]),
              ("文件列表", [.fontDesign, .fontSize, .rowHeight, .rowSpacing, .alternatingRows, .gridLines]),
-             ("侧边栏", [.sidebarRowHeight, .sidebarRowSpacing, .sidebarFavorites,
+             ("侧边栏", [.sidebarRowHeight, .sidebarRowSpacing, .sidebarFavorites, .sidebarRecentFiles,
                        .sidebarCollections, .sidebarLocations, .locationItems, .sidebarTree, .sidebarTagRules]),
              ("主题", [.reduceMotion])]
         case .layout:

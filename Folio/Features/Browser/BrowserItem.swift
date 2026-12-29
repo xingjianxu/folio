@@ -28,6 +28,7 @@ struct BrowserItem: Identifiable {
     var highlights: [Range<String.Index>] = []
     var matched = false
     var flatOrigin: FlatOrigin?
+    var recentFile: RecentFile?
 
     var fileName: String { kind == .directory ? resource?.fileName ?? name : name }
 
