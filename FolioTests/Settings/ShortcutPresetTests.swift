@@ -151,4 +151,29 @@ extension ShortcutPresetTests {
         #expect(full.rows.count == 256 && full.rows.contains(old))
         #expect(full.rows.contains(ShortcutPreset.terminal[1]))
     }
+
+    @Test func pinDefaultPreservesCustomKeysPrefixesAndFullProfiles() throws {
+        let binding = ShortcutPreset.itemPin
+        #expect(binding.keyTitle == "⌥⌘P")
+        #expect(ShortcutCatalog.byID["toggleItemPin"] == .toggleItemPin)
+        for keys in [binding.keys, binding.keys + [.init("k", modifiers: [])]] {
+            let existing = ShortcutBinding(.reverseSort, keys)
+            let decoded = try #require(ShortcutOverrides(fields: ["added": [existing.fields], "removed": []]))
+            #expect(decoded.rows.contains(existing) && !decoded.rows.contains(binding))
+            #expect(ShortcutOverrides(fields: decoded.fields) == decoded)
+        }
+        let count = 257 - ShortcutPreset.defaults.count
+        let additions = try (0..<count).map { index in
+            let keys = try #require(ShortcutNotation.parse("⌃⌥J \(index / 100) \((index / 10) % 10) \(index % 10)"))
+            return ShortcutBinding(.reverseSort, keys).fields
+        }
+        let full = try #require(ShortcutOverrides(fields: ["added": additions, "removed": []]))
+        #expect(full.rows.count == 256 && !full.rows.contains(binding))
+        #expect(ShortcutPreset.terminal.allSatisfy(full.rows.contains))
+        let store = SettingsStore(url: nil)
+        let custom = ShortcutBinding(.toggleItemPin, [.init("j")])
+        try store.update([.shortcuts: .shortcuts(.init(rows: [custom]))])
+        #expect(store.active.shortcut(for: .toggleItemPin) == custom.keys.first)
+        #expect(try ShortcutArchive(json: ShortcutArchive.export(store.active)).rows == [custom])
+    }
 }

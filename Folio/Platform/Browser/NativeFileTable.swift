@@ -182,8 +182,6 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     private var nextID = 0
     private static let animatedRowLimit = 4096
     private static let cell = NSUserInterfaceItemIdentifier("file")
-    private static let reorder = NSPasteboard.PasteboardType("cn.bixlab.Folio.reorder")
-    private var dragRows = IndexSet()
 
     func configure() {
         let column = NSTableColumn(identifier: Self.cell)
@@ -202,7 +200,6 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         verticalMotionCanBeginDrag = true
         setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         setDraggingSourceOperationMask([], forLocal: false)
-        registerForDraggedTypes([Self.reorder])
         configureSecondaryButton()
         target = self
         action = #selector(clickRow)
@@ -461,10 +458,6 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         let browser = source.browser
         if !browser.isLive {
             let entry = NSPasteboardItem()
-            // Manual ordering uses root offsets, never projected row numbers.
-            if browser.canReorderManually, source.groups == nil, source.outline == nil {
-                entry.setString(file.id, forType: Self.reorder)
-            }
             let ref = TagSession.itemRef(for: file, instanceID: source.instanceID)
             let payload = TagDragPayload(instanceID: source.instanceID, items: [ref])
             if let data = try? JSONEncoder().encode(payload) {
@@ -492,7 +485,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
                      willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
         cancelClick()
         dragSequence = session.draggingSequenceNumber
-        dragRows = IndexSet(draggedItems.compactMap { position(of: $0) })
+        let dragRows = IndexSet(draggedItems.compactMap { position(of: $0) })
         // Only the focus row belongs to AppKit's selection in checkbox and
         // professional modes. Publish the complete validated batch together.
         if let fileDrag, fileDrag.entries.count > dragRows.count {
@@ -523,25 +516,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         dragSequence = nil
         fileDrag = nil
         writers.removeAll()
-        dragRows = []
         setDraggingSourceOperationMask([], forLocal: false)
-    }
-
-    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo,
-                     proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
-        guard info.draggingSource as? BrowserOutline === self, source?.browser.canReorderManually == true,
-              source?.outline == nil, !dragRows.isEmpty else { return [] }
-        if let item, let row = position(of: item) { setDropItem(nil, dropChildIndex: row) }
-        return .move
-    }
-
-    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo,
-                     item: Any?, childIndex index: Int) -> Bool {
-        guard info.draggingSource as? BrowserOutline === self, let source, source.browser.canReorderManually,
-              source.outline == nil, source.listing === source.browser.listing,
-              !dragRows.isEmpty, index >= 0 else { return false }
-        source.browser.moveItems(fromOffsets: dragRows, toOffset: index)
-        return true
     }
 
     func prepareSecondaryDrag(_ event: NSEvent, target: ContextMenuTarget) -> Bool {

@@ -248,6 +248,7 @@ struct DirectoryWindowTests {
         browser.selectionMode = .standard
         let result = try #require(browser.resultSelection)
         #expect(result.count == 999_998)
+        #expect(!BrowserCommand.toggleItemPin.isAvailable(in: context))
         #expect(BrowserSummary(browser: browser).selectedCount == result.count)
         #expect(!browser.selectedPositions.contains(999_999))
         let action = FileAction.transferResult(.move, result, to: BrowserLocation(client.location))

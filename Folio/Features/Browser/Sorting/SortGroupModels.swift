@@ -230,6 +230,15 @@ struct SortSpec: Codable, Equatable, Sendable {
         keys: [.asc(.name(mode: .natural, extensionMode: .include))]
     )
 
+    /// Older saved directory views can contain the collection-only ordering key.
+    var forDirectory: Self {
+        guard keys.contains(where: { $0.key == .manual }) else { return self }
+        var result = self
+        result.keys.removeAll { $0.key == .manual }
+        if result.keys.isEmpty { result.keys = Self.default.keys }
+        return result
+    }
+
     var randomSeed: UInt64? {
         for entry in keys {
             if case let .random(seed) = entry.key { return seed }

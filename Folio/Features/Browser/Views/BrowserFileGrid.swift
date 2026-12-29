@@ -1,5 +1,16 @@
 import SwiftUI
 
+// Resolve the bounds of materialized cells after scrolling and layout, including
+// grouped grids, the horizontal gallery strip and variable-height masonry tiles.
+struct FileGridBounds: PreferenceKey {
+    typealias Value = [(item: BrowserItem, bounds: Anchor<CGRect>)]
+    static var defaultValue: Value { [] }
+
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
 struct BrowserFileGrid: View {
     typealias Row = BrowserFileList.Row
 
@@ -215,6 +226,7 @@ struct BrowserFileGrid: View {
             // Position-based layouts may reuse a slot between presses. Keep
             // the recognizer only while its resource and original address match.
             .id(ActivationIdentity(item, in: location))
+            .anchorPreference(key: FileGridBounds.self, value: .bounds) { [(item, $0)] }
     }
 
     private func choose(_ item: BrowserItem, ordered: [BrowserItem], toggle: Bool = false, extend: Bool = false) {

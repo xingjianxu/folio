@@ -52,6 +52,11 @@ final class CollectionBrowserUITests: XCTestCase {
         XCTAssertTrue(pinned.waitForExistence(timeout: 5), window.debugDescription)
         XCTAssertFalse(window.images["pinnedBadge.Reference.txt"].exists)
         captureWindow(window, named: "T174 集合引用与置顶")
+        sourceFile.rightClick()
+        app.menuItems["取消置顶"].click()
+        XCTAssertTrue(pinned.waitForNonExistence(timeout: 5))
+        app.typeKey("p", modifierFlags: [.option, .command])
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5))
 
         ruleButton.click()
         let ruleValue = app.textFields["collectionRuleValue"]

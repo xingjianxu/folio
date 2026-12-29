@@ -78,7 +78,6 @@ struct BrowserFileList: View {
                                 .fixedSize()
                                 .accessibilityIdentifier("gridIconSize")
                             }
-                            if browser.manualOrderScope != nil && browser.flatOptions == nil { manualOrderHeaderMenu }
                             sortGroupPopoverButton
                         }
                         .font(.callout)
@@ -248,9 +247,12 @@ struct BrowserFileList: View {
                                      ? BrowserGridLayout.stripHeight + 2 * BrowserGridLayout.inset : 0)
                         }
                     }
-                    .overlay {
-                        FileContextMenu(browser: browser, viewport: viewport) { id in
-                            quickLook = LocalPreview(browser: browser, focus: id)
+                    .overlayPreferenceValue(FileGridBounds.self) { cells in
+                        GeometryReader { geometry in
+                            FileContextMenu(browser: browser, viewport: viewport,
+                                            gridItems: grid == nil ? nil : cells.map { ($0.item, geometry[$0.bounds]) }) { id in
+                                quickLook = LocalPreview(browser: browser, focus: id)
+                            }
                         }
                     }
                     .modifier(LocalQuickLook(browser: browser, session: $quickLook, isSource: isSource) {
@@ -529,7 +531,6 @@ struct BrowserFileList: View {
                             fileRow(key, in: rows, plan: plan, boundaries: boundaries)
                         }
                     }
-                    .onMove(perform: browser.canReorderManually ? { browser.moveItems(fromOffsets: $0, toOffset: $1) } : nil)
                 }
             } else {
                 List(selection: selection) {
@@ -538,7 +539,6 @@ struct BrowserFileList: View {
                             fileRow(key, in: rows, plan: plan, boundaries: boundaries)
                         }
                     }
-                    .onMove(perform: browser.canReorderManually ? { browser.moveItems(fromOffsets: $0, toOffset: $1) } : nil)
                 }
             }
         }
@@ -814,9 +814,6 @@ struct BrowserFileList: View {
                 HStack(spacing: FolioVisualStyle.Spacing.small) {
                     sortableColumnHeader(title: "名称", columnID: "name", key: .name(), alignment: .leading)
                         .padding(.leading, FolioVisualStyle.Spacing.small)
-                    if browser.manualOrderScope != nil && browser.flatOptions == nil {
-                        manualOrderHeaderMenu
-                    }
                     sortGroupPopoverButton
                     Spacer(minLength: 0)
                 }
@@ -928,52 +925,6 @@ struct BrowserFileList: View {
         }
     }
 
-    private var manualOrderHeaderMenu: some View {
-        // Manual order and pinning belong to the current directory's scope.
-        let ids = browser.resultSelection == nil ? browser.selectedIDs : []
-        let selected = browser.outlineActive && ids.contains { browser.outlineParent(of: $0) != nil } ? [] : ids
-        let singleSelected = selected.count == 1 ? selected.first : nil
-        return Menu {
-            if !selected.isEmpty {
-                let allPinned = selected.allSatisfy(browser.isPinned)
-                Button(allPinned ? "取消置顶" : "置顶所选", systemImage: allPinned ? "pin.slash" : "pin") {
-                    browser.setPinned(!allPinned, for: selected)
-                }
-            }
-            if let itemID = singleSelected, browser.canReorderManually {
-                Button("上移", systemImage: "arrow.up") {
-                    browser.moveItem(itemID, by: -1)
-                }
-                Button("下移", systemImage: "arrow.down") {
-                    browser.moveItem(itemID, by: 1)
-                }
-            }
-            if browser.manualOrderMode == .manual || browser.hasPinnedItems {
-                if !selected.isEmpty { Divider() }
-                if browser.manualOrderMode == .manual {
-                    Button("恢复自动排序", systemImage: "arrow.uturn.backward") {
-                        browser.restoreAutomaticSort(clearPins: false)
-                    }
-                    .accessibilityIdentifier("restoreAutoSort")
-                }
-                if browser.hasPinnedItems {
-                    Button(browser.manualOrderMode == .manual ? "恢复自动排序并取消置顶" : "取消全部置顶",
-                           systemImage: "pin.slash") {
-                        browser.restoreAutomaticSort(clearPins: true)
-                    }
-                }
-            }
-        } label: {
-            columnHeaderIcon("line.3.horizontal.decrease")
-                .foregroundStyle(browser.manualOrderMode == .manual ? .primary : .secondary)
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .accessibilityLabel("手动排序与置顶")
-        .accessibilityIdentifier("manualOrderMenu")
-        .help("拖动行可调整手动顺序，或在此置顶与恢复自动排序")
-    }
-
     private func sortableColumnHeader(
         title: String,
         columnID: String,
@@ -1000,7 +951,7 @@ struct BrowserFileList: View {
     }
 
     private func columnSortDirection(_ columnID: String) -> SortDirection? {
-        guard browser.canSortAndGroupLocally, browser.manualOrderMode != .manual else { return nil }
+        guard browser.canSortAndGroupLocally else { return nil }
         let sizeOrder = browser.directorySizes.order
         if browser.isLive, browser.directory?.collection == nil, sizeOrder != .name {
             return columnID == "size" ? (sizeOrder == .largest ? .desc : .asc) : nil

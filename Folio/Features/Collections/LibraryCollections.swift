@@ -159,3 +159,28 @@ extension FileInformation {
         }
     }
 }
+
+extension FileInformation {
+    /// Validate membership again inside the same transaction as the batch edit.
+    func setPinned(_ pinned: Bool, members: [FolioCollectionEntry], in id: String) throws -> Set<String> {
+        try change { state in
+            guard let index = state.albums.firstIndex(where: { $0.record.id == id }) else {
+                throw InformationError.unavailable
+            }
+            let album = state.albums[index]
+            let manual = Set(album.manual).subtracting(album.excluded)
+            for member in members {
+                guard manual.contains(member.folioID), member.hasResource,
+                      let current = state.current(member.folioID), current.id == member.resource.id,
+                      current.address == member.resource.address else { throw InformationError.stale }
+            }
+            let keys = members.map(\.folioID)
+            if pinned {
+                state.albums[index].pinned.formUnion(keys)
+            } else {
+                state.albums[index].pinned.subtract(keys)
+            }
+            return state.albums[index].pinned
+        }
+    }
+}

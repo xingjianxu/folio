@@ -36,7 +36,7 @@ struct ContextMenuSettings: Equatable {
             guard let scope = MenuScope(rawValue: name), let object = value as? [String: Any],
                   object.count == 2, let services = object["services"] as? NSNumber,
                   CFGetTypeID(services) == CFBooleanGetTypeID(),
-                  let rows = object["items"] as? [[String: String]], rows.count == scope.actions.count
+                  let rows = object["items"] as? [[String: String]], rows.count <= scope.actions.count
             else { return nil }
             var layout = ContextMenuLayout(scope)
             layout.services = services.boolValue
@@ -47,6 +47,11 @@ struct ContextMenuSettings: Equatable {
                       let display = row["display"].flatMap(ContextMenuLayout.Display.init(rawValue:))
                 else { return nil }
                 layout.rows.append(.init(action: action, group: group, display: display))
+            }
+            // A valid older file menu contains every other slot exactly once.
+            if scope.actions.contains(.toggleItemPin), !layout.rows.contains(where: { $0.action == .toggleItemPin }),
+               let index = layout.rows.firstIndex(where: { $0.action == .collect }) {
+                layout.rows.insert(.init(action: .toggleItemPin), at: index)
             }
             guard layout.isValid(for: scope) else { return nil }
             self[scope] = layout

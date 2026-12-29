@@ -8,9 +8,6 @@ extension BrowserState {
     /// touching filters, grouping, or collapsed group states.
     func sortByColumn(_ key: SortKey, defaultDirection: SortDirection = .asc) {
         directorySizes.order = .name
-        if manualOrderMode == .manual {
-            restoreAutomaticSort(clearPins: false)
-        }
         var next = sortSpec
         if let first = next.keys.first, first.key.matchesColumnID != nil,
            first.key.matchesColumnID == key.matchesColumnID {
@@ -32,21 +29,16 @@ extension BrowserState {
     /// Replace the primary sort strategy while preserving global preferences,
     /// filters, grouping, and collapsed group states.
     func setPrimarySort(_ key: SortKey, direction: SortDirection = .asc) {
+        guard key != .manual || collectionID != nil else { return }
         directorySizes.order = .name
-        if manualOrderMode == .manual && key != .manual {
-            restoreAutomaticSort(clearPins: false)
-        }
         var next = sortSpec
         next.keys = [SortKeySpec(key: key, direction: direction)]
         sortSpec = next
     }
 
     func addSortKey(_ key: SortKey, direction: SortDirection = .asc) {
-        guard sortSpec.keys.count < SortSpec.maxKeys else { return }
+        guard key != .manual || collectionID != nil, sortSpec.keys.count < SortSpec.maxKeys else { return }
         directorySizes.order = .name
-        if manualOrderMode == .manual {
-            restoreAutomaticSort(clearPins: false)
-        }
         var next = sortSpec
         next.keys.append(SortKeySpec(key: key, direction: direction))
         sortSpec = next
@@ -124,9 +116,6 @@ extension BrowserState {
     /// without altering filters or group state.
     func reshuffleRandomSort(seed: UInt64 = SortCollation.generateRandomSeed()) {
         directorySizes.order = .name
-        if manualOrderMode == .manual {
-            restoreAutomaticSort(clearPins: false)
-        }
         var next = sortSpec
         if let index = next.keys.firstIndex(where: {
             if case .random = $0.key { return true }
