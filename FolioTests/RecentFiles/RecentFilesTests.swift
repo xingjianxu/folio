@@ -77,15 +77,17 @@ struct RecentFilesTests {
             #expect(!BrowserNameCommand.newFolder.isAvailable(in: browser))
             #expect(!BrowserNameCommand.newFile.isAvailable(in: browser))
             #expect(browser.currentLocation?.nativeDirectoryPath == nil)
-            let target = try #require(browser.visibleItems.last?.resource)
+            let item = try #require(browser.visibleItems.last)
+            let target = try #require(item.resource)
             browser.updateFilter("A")
             await browser.loadPending()
             #expect(browser.visibleItems.map(\.name) == ["A.txt"])
             browser.retryLoad()
             await browser.loadPending()
             #expect(browser.filterQuery == "A" && browser.visibleItems.map(\.name) == ["A.txt"])
-            browser.showRecentFile(target)
+            browser.navigate(to: recent)
             await browser.loadPending()
+            browser.select([item.id])
             #expect(browser.focusedItem?.name == "B.txt")
             let saved = try #require(browser.savedBrowser)
             let restored = BrowserState(client: local)
@@ -95,7 +97,7 @@ struct RecentFilesTests {
             #expect(restored.showsRecentFiles)
             #expect(restored.focusedItem?.resource?.id == target.id)
             #expect(restored.savedBrowser?.recentDirectories == [original])
-            #expect(restored.locateReferencedResource(target))
+            restored.showRecentFile(target)
             await restored.loadPending()
             #expect(restored.currentLocation == original)
             #expect(restored.selectedItems.first?.resource?.id == target.id)
@@ -106,6 +108,33 @@ struct RecentFilesTests {
             #expect(restored.goForward())
             await restored.loadPending()
             #expect(restored.currentLocation == original)
+        }
+    }
+
+    @Test func sidebarRevealClearsFilterAndRejectsReplacedFile() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.zip"]) { browser, folder in
+            let original = try #require(browser.currentLocation)
+            let target = try #require(browser.visibleItems.first { $0.name == "A.txt" }?.resource)
+            let archive = try #require(browser.visibleItems.first { $0.name == "B.zip" }?.resource)
+            browser.updateFilter("B")
+            await browser.loadPending()
+            browser.openArchive(archive)
+            try #require(browser.archive != nil)
+            browser.showRecentFile(target)
+            await browser.loadPending()
+            #expect(browser.archive == nil && browser.filterQuery.isEmpty)
+            #expect(browser.selectedItems.map(\.resource) == [target])
+            #expect(!browser.canGoBack)
+
+            let child = folder.appending(path: "subfolder/A.txt")
+            try Data().write(to: child)
+            let stale = try LocalFiles.resource(at: child, source: target.id.source)
+            try FileManager.default.moveItem(at: child, to: folder.appending(path: "moved.txt"))
+            try Data().write(to: child)
+            browser.showRecentFile(stale)
+            await browser.loadPending()
+            #expect(browser.errorMessage != nil && browser.currentLocation == original)
+            #expect(browser.selectedItems.map(\.resource) == [target])
         }
     }
 

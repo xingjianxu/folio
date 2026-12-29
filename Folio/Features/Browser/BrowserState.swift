@@ -663,8 +663,13 @@ final class BrowserState {
     @MainActor
     func showRecentFile(_ resource: FolioResource, open: BrowserOpen.Method? = nil) {
         guard let source = localFiles?.context.source, resource.id.source == source else { return }
-        prepareRecentVisit()
-        enqueue(Request(location: .recentFiles(source: source), move: .visit, origin: resource, openRecent: open))
+        if let open {
+            prepareRecentVisit()
+            enqueue(Request(location: .recentFiles(source: source), move: .visit, origin: resource, openRecent: open))
+        } else {
+            archive = nil
+            locateReferencedResource(resource)
+        }
     }
 
     func refreshCollection(afterEditing item: BrowserItem, label: String) {
