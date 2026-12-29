@@ -249,7 +249,7 @@ struct BrowserFileList: View {
                     }
                     .overlayPreferenceValue(FileGridBounds.self) { cells in
                         GeometryReader { geometry in
-                            FileContextMenu(browser: browser, viewport: viewport,
+                            FileContextMenu(browser: browser, viewport: viewport, listHasFocus: hasFocus,
                                             gridItems: grid == nil ? nil : cells.map { ($0.item, geometry[$0.bounds]) }) { id in
                                 quickLook = LocalPreview(browser: browser, focus: id)
                             }

@@ -40,6 +40,7 @@ struct ArchiveBrowser: View {
     @Environment(ShelfSession.self) private var shelf: ShelfSession?
     @State private var details: FolioArchiveInspection?
     @State private var headerPassword = ""
+    @FocusState private var memberListFocused: Bool
 
     var body: some View {
         let filterRequest = session.filterRequest
@@ -208,21 +209,32 @@ struct ArchiveBrowser: View {
         }
         .listStyle(.plain)
         .accessibilityLabel("压缩包成员")
+        .focused($memberListFocused)
         .contextMenu(forSelectionType: String.self) { ids in
             let items = session.entries.filter { ids.contains($0.id.objectID) }
+            let shortcuts = memberShortcuts(for: ids)
             if items.count == 1, let item = items.first {
+                let local = memberListFocused ? shortcuts?.memberOpenShortcut : nil
                 if item.capabilities.list {
-                    Button("进入文件夹") { open(item) }
+                    ContextMenuButton(title: "进入文件夹", shortcut: local) { open(item) }
                 } else {
+                    let entersArchive = item.capabilities.read && item.archiveSuffix != nil
                     if item.capabilities.read {
-                        Button("作为压缩包打开") { run { try await session.enter(item) } }
+                        ContextMenuButton(title: "作为压缩包打开", shortcut: entersArchive ? local : nil) {
+                            run { try await session.enter(item) }
+                        }
                     }
-                    Button("预览") { browser.prepareArchive(.preview(item)) }
+                    let preview = shortcuts?.memberPreviewShortcut(local: entersArchive || !item.capabilities.read ? nil : local)
+                    ContextMenuButton(title: "预览", shortcut: preview) {
+                        browser.prepareArchive(.preview(item))
+                    }
                 }
             }
             if !items.isEmpty {
-                Button("提取所选…") { browser.prepareArchive(.extract(items, root: nil), layout: layout) }
-                if session.canEdit { editCommands(items) }
+                ContextMenuButton(title: "提取所选…", shortcut: shortcuts?.hint(for: .window(.extract))) {
+                    browser.prepareArchive(.extract(items, root: nil), layout: layout)
+                }
+                if session.canEdit { editCommands(items, shortcuts: shortcuts) }
             }
         } primaryAction: { ids in
             if ids.count == 1, let item = session.entries.first(where: { ids.contains($0.id.objectID) }) { open(item) }
@@ -286,12 +298,22 @@ struct ArchiveBrowser: View {
         .padding(8)
     }
 
-    @ViewBuilder private func editCommands(_ members: [FolioResource]) -> some View {
+    private func memberShortcuts(for ids: Set<String>) -> MenuShortcuts? {
+        guard !session.busy, browser.archive === session, browser.archivePlan == nil, ids == session.selection,
+              let shortcuts = MenuShortcuts.current, shortcuts.context.browser === browser,
+              shortcuts.context.layout === layout else { return nil }
+        return shortcuts
+    }
+
+    @ViewBuilder private func editCommands(_ members: [FolioResource], shortcuts: MenuShortcuts? = nil) -> some View {
         if let only = members.first, members.count == 1 {
-            Button("重命名成员…") { browser.prepareArchive(.rename(only)) }
+            ContextMenuButton(title: "重命名成员…", shortcut: shortcuts?.hint(for: .window(.renameMember))) {
+                browser.prepareArchive(.rename(only))
+            }
         }
         if !members.isEmpty {
-            Button("从压缩包移除…", role: .destructive) { browser.prepareArchive(.remove(members)) }
+            ContextMenuButton(title: "从压缩包移除…", shortcut: shortcuts?.hint(for: .window(.removeMembers)),
+                              role: .destructive) { browser.prepareArchive(.remove(members)) }
         }
     }
 
@@ -311,6 +333,23 @@ struct ArchiveBrowser: View {
                 if !Task.isCancelled, browser.archive === session { browser.archiveError = error.localizedDescription }
             }
         }
+    }
+}
+
+private extension MenuShortcuts {
+    func memberPreviewShortcut(local: MenuShortcut?) -> MenuShortcut? {
+        let preview = hint(for: .window(.previewMember))
+        if case .single = preview { return preview }
+        return local ?? preview
+    }
+
+    // The focused list receives these keys only when the window resolver didn't consume them.
+    var memberOpenShortcut: MenuShortcut? {
+        for key in [KeyEquivalent.return, .space] {
+            let shortcut = KeyboardShortcut(key, modifiers: [])
+            if allowsLocalKey(shortcut) { return .single(shortcut) }
+        }
+        return nil
     }
 }
 

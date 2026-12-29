@@ -91,16 +91,23 @@ struct SidebarPins: View {
         .accessibilityLabel(pin.name)
         .accessibilityValue(pin.path)
         .contextMenu {
-            Button("打开", systemImage: "arrow.up.forward.square") {
+            let shortcuts = MenuShortcuts.current
+            let active = shortcuts?.context.browser === browser ? shortcuts : nil
+            let opensDirectory = active?.openDirectory?.resource.map { pin.resource?.matches($0) == true } == true
+            let open = opensDirectory ? active?.hint(for: .open) : nil
+            Button("打开".menuTitle(with: open), systemImage: "arrow.up.forward.square") {
                 perform { try await pin.activate(in: browser, reveal: false) }
             }
+            .menuShortcut(open)
             Button("打开所在文件夹并选中", systemImage: "folder.badge.magnifyingglass") {
                 perform { try await pin.activate(in: browser, reveal: true) }
             }
             Divider()
-            Button("取消置顶", systemImage: "pin.slash") {
+            let unpin = pin.matchesUnpin(in: browser) ? active?.hint(for: .toggleItemPin) : nil
+            Button("取消置顶".menuTitle(with: unpin), systemImage: "pin.slash") {
                 perform { try await pin.unpin(in: browser) }
             }
+            .menuShortcut(unpin)
         }
     }
 

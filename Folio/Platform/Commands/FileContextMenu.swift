@@ -7,6 +7,7 @@ import SwiftUI
 struct FileContextMenu: NSViewRepresentable {
     let browser: BrowserState
     var viewport: BrowserViewport?
+    var listHasFocus = false
     var gridItems: [(item: BrowserItem, frame: CGRect)]?
     var preview: ((BrowserItem.ID) -> Void)?
     @Environment(PaneDropSurface.self) private var surface: PaneDropSurface?
@@ -147,7 +148,9 @@ struct FileContextMenu: NSViewRepresentable {
         weak var strokeBrowser: BrowserState?
 
         func showMenu(_ event: NSEvent, target: ContextMenuTarget) {
-            let menu = FileMenu(target: target, preview: source?.preview).makeMenu()
+            let menu = FileMenu(target: target, preview: source?.preview,
+                                shortcuts: window?.isKeyWindow == true ? .current : nil,
+                                listHasFocus: source?.listHasFocus == true).makeMenu()
             self.target = menu.allowsContextMenuPlugIns ? target : nil
             defer { self.target = nil }
             NSMenu.popUpContextMenu(menu, with: event, for: self)
@@ -189,6 +192,8 @@ extension NSMenu {
 struct FileMenu {
     let target: ContextMenuTarget
     let preview: ((BrowserItem.ID) -> Void)?
+    var shortcuts: MenuShortcuts?
+    var listHasFocus = false
     var applications: @MainActor (URL) -> (preferred: URL?, candidates: [URL]) = { url in
         let workspace = NSWorkspace.shared
         return (workspace.urlForApplication(toOpen: url), workspace.urlsForApplications(toOpen: url))
@@ -212,7 +217,7 @@ struct FileMenu {
                     if target.isCurrent { target.context.browser.locateReferencedResource(resource) }
                 })
             }
-            menu.addItem(ActionItem("复制路径", enabled: target.isCurrent && selection.supports(.path)) {
+            menu.addItem(actionItem("复制路径", .window(.copyAs(.path)), enabled: target.isCurrent && selection.supports(.path)) {
                 if target.isCurrent { selection.copy(.path) }
             })
             menu.addItem(.separator())
@@ -231,12 +236,13 @@ struct FileMenu {
             let menu = NSMenu()
             menu.autoenablesItems = false
             for format in [ArchiveFormat.zip, .seven] {
-                menu.addItem(ActionItem("快速压缩为 " + format.title, enabled: true) {
+                let command = BrowserCommand.window(format == .zip ? .zip : .sevenZip)
+                menu.addItem(actionItem("快速压缩为 " + format.title, command) {
                     guard target.isCurrent else { return }
                     browser.quickArchive(target.items, format: format, layout: context.layout)
                 })
             }
-            menu.addItem(ActionItem("自定义压缩…", enabled: true) {
+            menu.addItem(actionItem("自定义压缩…", .window(.compress)) {
                 guard target.isCurrent else { return }
                 browser.prepareArchive(.create(target.items), layout: context.layout)
             })
@@ -246,13 +252,13 @@ struct FileMenu {
             return [item]
         case .preview:
             guard let first = target.items.first, target.isSource, let preview else { return [] }
-            return [ActionItem(action.title, enabled: target.urls != nil) {
+            return [actionItem(action.title, .window(.preview), enabled: target.urls != nil) {
                 guard target.urls != nil else { return }
                 preview(first.id)
             }]
         case .copyPath:
             let hasPath = browser.currentLocation?.nativeDirectoryPath != nil
-            return [ActionItem(action.title, enabled: target.isCurrent && hasPath) {
+            return [actionItem(action.title, .window(.copyFolder), enabled: target.isCurrent && hasPath) {
                 if target.isCurrent, let path = browser.currentLocation?.nativeDirectoryPath {
                     PathClipboard.copy(path)
                 }
@@ -274,31 +280,87 @@ struct FileMenu {
         case .name, .transfer: label.title + "…"
         default: pinAction?.title ?? label.title
         }
-        let item = ActionItem(title, enabled: target.allows(command)) {
+        let item = actionItem(title, command, enabled: target.allows(command)) {
             // A pin changed in another window must not reverse the displayed action.
             if let pinAction, ItemPinAction(in: browser, items: target.items)?.pin != pinAction.pin { return }
             target.perform(command)
-        }
-        let profile = SettingsStore.shared.active
-        if profile[.menuShortcuts] == .flag(true), let shortcut = profile.shortcut(for: command) {
-            item.keyEquivalent = String(shortcut.key.character)
-            var flags: NSEvent.ModifierFlags = [.command]
-            if shortcut.modifiers.contains(.option) { flags.insert(.option) }
-            if shortcut.modifiers.contains(.control) { flags.insert(.control) }
-            if shortcut.modifiers.contains(.shift) { flags.insert(.shift) }
-            item.keyEquivalentModifierMask = flags
         }
         item.image = NSImage(systemSymbolName: pinAction?.symbol ?? label.symbol, accessibilityDescription: nil)
         if action == .hiddenItems { item.state = browser.showsHiddenItems ? .on : .off }
         return [item]
     }
 
+    private func actionItem(_ title: String, _ command: BrowserCommand, enabled: Bool = true,
+                            handler: @escaping () -> Void) -> ActionItem {
+        let item = ActionItem(title, enabled: enabled, handler: handler)
+        if enabled { item.applyShortcut(hint(for: command)) }
+        return item
+    }
+
+    private func hint(for command: BrowserCommand) -> MenuShortcut? {
+        let browser = target.context.browser
+        guard let shortcuts, target.isSource, shortcuts.context.browser === browser else { return nil }
+        // The menu can act on an unselected row without moving keyboard focus.
+        // Only opening and previewing can follow a lead row independently.
+        switch command {
+        case .window(.preview, _):
+            guard let id = target.items.first?.id else { return nil }
+            let configured = browser.quickLookTarget == id ? shortcuts.hint(for: command) : nil
+            if configured == nil, listHasFocus, browser.selectionMode == .professional, browser.focusedID == id {
+                return .single(KeyboardShortcut(.space, modifiers: .shift))
+            }
+            return configured
+        case .open:
+            // In checkbox/professional mode Open follows focus, but Open Archive
+            // still follows the checked file, just like a click on that archive.
+            let followsHit = browser.selectionMode.separatesFocus
+                ? target.items.count == 1 && target.items.first?.id == browser.focusedID
+                : targetsSelection
+            var commands: [BrowserCommand] = followsHit ? [.open] : []
+            if targetsSelection, target.items.count == 1, let item = target.items.first,
+               item.destination == nil, let resource = item.resource,
+               resource.address.local.kind == .file, resource.archiveSuffix != nil {
+                commands.append(.window(.openArchive))
+            }
+            return shortcuts.hint(forAny: commands)
+        case .name(.newFolder):
+            // The blank-area action explicitly omits the move-selection option.
+            guard browser.selectedIDs.isEmpty else { return nil }
+        case .transfer:
+            guard shortcuts.context.target === target.context.target,
+                  shortcuts.context.presentation === target.context.presentation,
+                  target.result != nil || targetsSelection else { return nil }
+        case .collect:
+            guard shortcuts.context.presentation?.shelf === target.context.presentation?.shelf,
+                  targetsSelection else { return nil }
+        default:
+            if !target.items.isEmpty && !targetsSelection { return nil }
+        }
+        return shortcuts.hint(for: command)
+    }
+
+    // ContextMenuTarget captures the entire selection exactly when the hit is inside it.
+    private var targetsSelection: Bool {
+        guard let first = target.items.first else { return false }
+        return target.context.browser.selectedIDs.contains(first.id)
+    }
+
     private func copyItems(_ action: ContextAction, selection: CopyAsSelection) -> [NSMenuItem] {
         let available = target.isCurrent
         func copyItem(_ format: CopyAsFormat, title: String? = nil) -> NSMenuItem {
-            ActionItem(title ?? format.rawValue, enabled: available && selection.supports(format)) {
+            let item = ActionItem(title ?? format.rawValue, enabled: available && selection.supports(format)) {
                 if target.isCurrent { selection.copy(format) }
             }
+            if item.isEnabled, let hint = hint(for: .window(.copyAs(format))) {
+                // AppKit groups the name/path pair by identical key equivalents.
+                // Reserve their modifier masks for Option, even after custom remapping.
+                if action == .copyName, case .single(let key) = hint {
+                    item.applyShortcut(.sequence(ShortcutNotation.title(key)))
+                } else {
+                    item.applyShortcut(hint)
+                }
+            }
+            return item
         }
         if action == .copyName {
             let paths = copyItem(.path, title: "复制完整路径")
@@ -313,7 +375,7 @@ struct FileMenu {
         let lists = NSMenu()
         lists.autoenablesItems = false
         for format in CopyListFormat.allCases {
-            lists.addItem(ActionItem(format.title, enabled: available) {
+            lists.addItem(actionItem(format.title, .window(.copyList(format)), enabled: available) {
                 if target.isCurrent { selection.copyList(format) }
             })
         }
@@ -323,13 +385,14 @@ struct FileMenu {
             let saved = NSMenu()
             saved.autoenablesItems = false
             for preset in presets {
-                saved.addItem(ActionItem(preset.name, enabled: available && preset.supports(selection)) {
+                saved.addItem(actionItem(preset.name, .window(.copyPreset, preset.id.uuidString),
+                                         enabled: available && preset.supports(selection)) {
                     if target.isCurrent { selection.copyPreset(preset) }
                 })
             }
             formats.addItem(withTitle: "已存预设", action: nil, keyEquivalent: "").submenu = saved
         }
-        formats.addItem(ActionItem("管理格式预设…", enabled: available) {
+        formats.addItem(actionItem("管理格式预设…", .window(.editCopy), enabled: available) {
             if target.isCurrent { selection.editPresets() }
         })
         let copyAs = NSMenuItem(title: "复制为", action: nil, keyEquivalent: "")
@@ -364,7 +427,9 @@ struct FileMenu {
             }
             choices.addItem(.separator())
         }
-        choices.addItem(ActionItem("其他应用…") { target.perform(.open, openWith: .chooseApplication) })
+        choices.addItem(actionItem("其他应用…", .window(.chooseApplication), enabled: target.allows(.open)) {
+            target.perform(.open, openWith: .chooseApplication)
+        })
         let item = NSMenuItem(title: "打开方式", action: nil, keyEquivalent: "")
         item.submenu = choices
         item.isEnabled = target.allows(.open)

@@ -219,6 +219,17 @@ private struct SidebarTreeRow: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var hovering = false
 
+    private var openShortcut: MenuShortcut? {
+        guard let shortcuts = MenuShortcuts.current, shortcuts.context.browser === browser else { return nil }
+        // Roots navigate by location, loaded children also check resource identity.
+        guard let objectID = node.objectID else {
+            return shortcuts.context.parent == node.location ? shortcuts.hint(for: .parent) : nil
+        }
+        guard let item = shortcuts.openDirectory, item.resource?.id.objectID == objectID,
+              item.destination == node.location else { return nil }
+        return shortcuts.hint(for: .open)
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             Button {
@@ -261,7 +272,7 @@ private struct SidebarTreeRow: View {
             .accessibilityValue(selected ? "已选中" : "")
             .accessibilityIdentifier((browser.isLive ? "sidebar.tree." : "sidebar.") + node.location.id)
             .contextMenu {
-                Button("在当前面板打开") { node.open(in: browser) }
+                ContextMenuButton(title: "在当前面板打开", shortcut: openShortcut) { node.open(in: browser) }
                 Button("锁定为根") { tree.lockRoot(node) }
             }
             .overlay(alignment: .leading) {

@@ -148,22 +148,32 @@ struct SidebarTagTree: View {
 
     @ViewBuilder
     private func contextMenu(for row: TagTreeRow) -> some View {
-        Button("筛选此标签") {
+        let current = MenuShortcuts.current
+        let shortcuts = current?.context.browser === browser && current?.context.tags === tags ? current : nil
+        let target = tags.instanceID + ":" + row.tag.id.rawValue
+        let sameFilter = tags.activeFilter?.tagID == row.tag.id && tags.errorMessage == nil
+        let includesChildren = tags.activeFilter?.includeDescendants == true
+        let exact = sameFilter && includesChildren ? shortcuts?.hint(for: .window(.descendants)) : nil
+        ContextMenuButton(title: "筛选此标签", shortcut: exact) {
             tags.navigate(to: row.tag.id, includeDescendants: false)
         }
         if row.hasChildren {
-            Button("包含子标签筛选") {
+            let navigate = BrowserCommand.window(.tag, target)
+            let commands = sameFilter && !includesChildren ? [navigate, .window(.descendants)] : [navigate]
+            ContextMenuButton(title: "包含子标签筛选", shortcut: shortcuts?.hint(forAny: commands)) {
                 tags.navigate(to: row.tag.id, includeDescendants: true)
             }
         }
         let selectedRefs = browser.selectedItems.map { TagSession.itemRef(for: $0, instanceID: tags.instanceID) }
         if !selectedRefs.isEmpty {
             Divider()
-            Button("为所选 \(selectedRefs.count) 项添加此标签") {
+            let edit = shortcuts?.hint(for: .window(.toggleTag, target))
+            let adds = edit != nil && tags.selectionState(for: row.tag.id, in: selectedRefs).nextToggleAdds
+            ContextMenuButton(title: "为所选 \(selectedRefs.count) 项添加此标签", shortcut: adds ? edit : nil) {
                 do { try tags.assign([row.tag.id], to: selectedRefs) }
                 catch { tags.errorMessage = error.localizedDescription }
             }
-            Button("从所选 \(selectedRefs.count) 项移除此标签") {
+            ContextMenuButton(title: "从所选 \(selectedRefs.count) 项移除此标签", shortcut: adds ? nil : edit) {
                 do { try tags.unassign([row.tag.id], from: selectedRefs) }
                 catch { tags.errorMessage = error.localizedDescription }
             }

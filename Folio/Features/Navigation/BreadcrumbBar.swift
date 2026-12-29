@@ -168,8 +168,10 @@ struct BreadcrumbBar: View {
     }
 
     #if os(macOS)
-    private func menu(for place: BreadcrumbPath.Place, path: BreadcrumbPath) -> ContextMenuButtons {
-        ContextMenuButtons(scope: .path) { action in
+    func menu(for place: BreadcrumbPath.Place, path: BreadcrumbPath,
+              shortcuts: MenuShortcuts? = .current) -> ContextMenuButtons {
+        let active = shortcuts?.context.browser === browser ? shortcuts : nil
+        return ContextMenuButtons(scope: .path) { action in
             let ancestor = place.location != browser.currentLocation
             switch action {
             case .copyName:
@@ -179,9 +181,12 @@ struct BreadcrumbBar: View {
                     PathClipboard.copy(BreadcrumbPath(location: place.location).text)
                 }]
             case .copyPath:
-                return [.init(action.title) { PathClipboard.copy(path.text) }]
+                let samePath = browser.currentLocation?.nativeDirectoryPath?.utf8.elementsEqual(path.text.utf8) == true
+                let hint = samePath ? active?.hint(for: .window(.copyFolder)) : nil
+                return [.init(action.title, shortcut: hint) { PathClipboard.copy(path.text) }]
             case .navigate where ancestor:
-                return [.init(action.title) { browser.navigate(to: place.location) }]
+                let hint = active?.context.parent == place.location ? active?.hint(for: .parent) : nil
+                return [.init(action.title, shortcut: hint) { browser.navigate(to: place.location) }]
             default: return []
             }
         }
