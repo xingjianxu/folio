@@ -25,6 +25,31 @@ struct ShortcutPresetTests {
         #expect(try ShortcutArchive(json: ShortcutArchive.export(store.active)).rows == rows)
     }
 
+    @Test func menuKeysAndHintsKeepIndependentPrioritiesAcrossProfileChanges() throws {
+        var profile = SettingsProfile()
+        let original = profile
+        #expect(original.hint("预览", for: .window(.preview)) == "预览（Space）")
+        #expect(original.shortcut(for: .window(.preview)) == KeyboardShortcut("y"))
+
+        let file = ShortcutBinding(.open, [.init("j")], scope: .file)
+        let chord = ShortcutBinding(.open, try #require(ShortcutNotation.parse("⌥⌘J R")))
+        let single = ShortcutBinding(.open, [.init("j", modifiers: [.control, .command])])
+        let other = ShortcutBinding(.open, [.init("l")])
+        let overrides = ShortcutOverrides(rows: [file, chord, single, other])
+        let decoded = try #require(ShortcutOverrides(fields: overrides.fields))
+        try profile.set(.shortcuts(decoded), for: .shortcuts)
+        #expect(profile.hint("打开", for: .open) == "打开（⌥⌘J R）")
+        #expect(profile.shortcut(for: .open) == single.keys.first)
+        #expect(profile.shortcut(for: .window(.preview)) == nil)
+        #expect(original.shortcut(for: .open) == KeyboardShortcut("o"))
+
+        try profile.set(.shortcuts(.init(rows: [file])), for: .shortcuts)
+        #expect(profile.hint("打开", for: .open) == "打开")
+        #expect(profile.shortcut(for: .open) == nil)
+        try profile.set(.shortcuts(.init()), for: .shortcuts)
+        #expect(profile.shortcut(for: .open) == original.shortcut(for: .open))
+    }
+
     @Test func editsSurviveSwitchRelaunchAndSinglePresetReset() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

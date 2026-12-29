@@ -56,15 +56,14 @@ struct ToolbarEntry: Identifiable, Codable, Equatable {
         }
         let entry: ToolbarEntry
         let id: ID
-        var actions: [ToolbarAction] {
-            entry.hideUnavailable ? entry.actions.filter(id.enabled.contains) : entry.actions
-        }
+        let actions: [ToolbarAction]
     }
 
     @MainActor
     func control(in context: CommandContext) -> Control {
-        let enabled = Set(actions.filter { $0.isAvailable(in: context) })
-        return Control(entry: self, id: .init(entryID: id, enabled: enabled))
+        let enabled = actions.filter { $0.isAvailable(in: context) }
+        return Control(entry: self, id: .init(entryID: id, enabled: Set(enabled)),
+                       actions: hideUnavailable ? enabled : actions)
     }
 }
 
