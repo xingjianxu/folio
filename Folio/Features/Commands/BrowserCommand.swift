@@ -199,6 +199,7 @@ enum BrowserCommand: Hashable {
     case navigateTag(TagID)
     case navigateCollection(String)
     case name(BrowserNameCommand), delete, open
+    case openDirectory(DirectoryOpen.Destination)
     case transfer(TransferKind)
     case select(BrowserItem.ID), clearSelection, selection(SelectionTool)
     static let selectAll = BrowserCommand.selection(.all)
@@ -256,6 +257,8 @@ enum BrowserCommand: Hashable {
 
         guard context.hasDirectory else { return false }
         switch self {
+        case .openDirectory:
+            return DirectoryOpen(in: browser, layout: context.layout, items: items) != nil
         case .toggleItemPin:
             return ItemPinAction(in: browser, items: items) != nil
         case .collect:
@@ -292,6 +295,8 @@ enum BrowserCommand: Hashable {
         switch self {
         case let .window(action, target):
             context.window?.run(action, target: target, in: context)
+        case let .openDirectory(destination):
+            DirectoryOpen(in: browser, layout: context.layout)?.perform(destination)
         case .toggleItemPin:
             ItemPinAction(in: browser)?.perform(in: browser)
         case .collect:

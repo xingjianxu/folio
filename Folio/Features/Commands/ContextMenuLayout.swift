@@ -27,7 +27,9 @@ enum MenuScope: String, CaseIterable {
     var actions: [ContextAction] {
         switch self {
         case .file, .directory, .image, .archive, .multiple:
-            var actions: [ContextAction] = [.open, .openWith]
+            var actions: [ContextAction] = [.open]
+            if self == .directory { actions += [.openDirectoryTab, .openDirectoryPane] }
+            actions.append(.openWith)
             if self != .multiple { actions.append(.preview) }
             return actions + [.rename, .copyName, .copyAs, .toggleItemPin, .collect, .compressFiles, .copy, .move, .link, .delete]
         case .result: return [.copy, .move]
@@ -54,12 +56,18 @@ extension ContextMenuTarget {
 }
 
 enum ContextAction: String, CaseIterable {
-    case open, openWith, preview, rename, copyName, copyAs, toggleItemPin, collect, compressFiles, copy, move, link, delete
+    case open, openDirectoryTab, openDirectoryPane, openWith, preview
+    case rename, copyName, copyAs, toggleItemPin, collect, compressFiles, copy, move, link, delete
     case newFolder, newFile, reverseSort, hiddenItems, selectAll, back, forward, parent, copyPath
     case pin, newGroup, moveToGroup, ungroup, close, copyToHere, navigate
 
     var command: BrowserCommand? {
-        self == .toggleItemPin ? .toggleItemPin : ToolbarAction(rawValue: rawValue)?.command
+        switch self {
+        case .openDirectoryTab: .openDirectory(.tab)
+        case .openDirectoryPane: .openDirectory(.pane)
+        case .toggleItemPin: .toggleItemPin
+        default: ToolbarAction(rawValue: rawValue)?.command
+        }
     }
 
     var title: String {

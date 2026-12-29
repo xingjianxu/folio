@@ -66,6 +66,7 @@ struct ContextMenuLayoutTests {
 
     @Test func builtInActionsAndConditionalDynamicGroups() throws {
         let commands: [ContextAction: BrowserCommand] = [
+            .openDirectoryTab: .openDirectory(.tab), .openDirectoryPane: .openDirectory(.pane),
             .open: .open, .rename: .name(.rename), .collect: .collect, .toggleItemPin: .toggleItemPin, .delete: .delete,
             .copy: .transfer(.copy), .move: .transfer(.move), .link: .transfer(.createSymlink),
             .newFolder: .name(.newFolder), .newFile: .name(.newFile), .hiddenItems: .toggleHiddenItems,
@@ -145,6 +146,24 @@ struct ContextMenuLayoutTests {
         settings[.result].rows.removeLast()
         #expect(throws: SettingsError.self) { try store.update([.contextMenus: .contextMenus(settings)]) }
         #expect(store.document == before)
+    }
+
+    @Test func legacyDirectoryLayoutsKeepCustomRowsAndGainBothOpenActions() throws {
+        var settings = ContextMenuSettings()
+        var old = ContextMenuLayout(.directory)
+        old.rows.removeAll { $0.action == .openDirectoryTab || $0.action == .openDirectoryPane }
+        old.rows.reverse()
+        old.rows[0].display = .hidden
+        old.rows[1].group = .organize
+        old.services = false
+        settings[.directory] = old
+        let restored = try #require(ContextMenuSettings(fields: settings.fields))
+        let index = try #require(old.rows.firstIndex { $0.action == .open })
+        old.rows.insert(contentsOf: [.init(action: .openDirectoryTab), .init(action: .openDirectoryPane)], at: index + 1)
+        #expect(restored[.directory] == old)
+        #expect(ContextMenuSettings(fields: restored.fields) == restored)
+        settings[.directory].rows.append(.init(action: .openDirectoryTab))
+        #expect(ContextMenuSettings(fields: settings.fields) == nil)
     }
 
     @Test func legacyMenusKeepTheirCustomizationWhenCompressionIsAdded() throws {

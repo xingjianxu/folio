@@ -58,6 +58,29 @@ final class FileDragUITests: XCTestCase {
         XCTAssertEqual(selection(), [2, 3])
     }
 
+    func testCommandDragMovesDirectoryWithoutOpeningTab() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        for name in ["Source", "Target"] {
+            try files.createDirectory(at: fixture.directory.appending(path: name), withIntermediateDirectories: false)
+        }
+        try Data().write(to: fixture.directory.appending(path: "Source/Inside.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let rows = app.windows.firstMatch.outlineRows.staticTexts
+        let source = rows["Source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 8))
+        XCUIElement.perform(withKeyModifiers: .command) {
+            drag(source, to: rows["Target"])
+        }
+        XCTAssertTrue(source.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(rows["Target"].exists)
+        XCTAssertFalse(rows["Inside.txt"].exists)
+        XCTAssertTrue(files.fileExists(atPath: fixture.directory.appending(path: "Target/Source/Inside.txt").path))
+    }
+
     func testSelectedRowsCopyToFolderWithOption() throws {
         try copyPairToFolder(usingChecks: false)
     }

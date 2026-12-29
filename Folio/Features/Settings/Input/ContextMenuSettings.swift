@@ -49,6 +49,12 @@ struct ContextMenuSettings: Equatable {
                 layout.rows.append(.init(action: action, group: group, display: display))
             }
             // A valid older file menu contains every other slot exactly once.
+            if scope == .directory,
+               !layout.rows.contains(where: { $0.action == .openDirectoryTab || $0.action == .openDirectoryPane }),
+               let index = layout.rows.firstIndex(where: { $0.action == .open }) {
+                layout.rows.insert(contentsOf: [.init(action: .openDirectoryTab), .init(action: .openDirectoryPane)],
+                                   at: index + 1)
+            }
             if scope.actions.contains(.toggleItemPin), !layout.rows.contains(where: { $0.action == .toggleItemPin }),
                let index = layout.rows.firstIndex(where: { $0.action == .collect }) {
                 layout.rows.insert(.init(action: .toggleItemPin), at: index)

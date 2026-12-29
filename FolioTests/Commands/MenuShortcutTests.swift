@@ -83,6 +83,51 @@ struct MenuShortcutTests {
         }
     }
 
+    @Test func directoryOpenHintsFollowFocusRemappingAndVisibility() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, root in
+            try FileManager.default.createDirectory(at: root.appending(path: "Other"), withIntermediateDirectories: false)
+            browser.retryLoad()
+            await browser.loadPending()
+            let context = context(browser)
+            let layout = try #require(context.layout)
+            let folder = try #require(browser.visibleItems.first { $0.name == "subfolder" })
+            let other = try #require(browser.visibleItems.first { $0.name == "Other" })
+            let tab = ShortcutBinding(.openDirectory(.tab), [.init("j")], scope: .directory)
+            let pane = ShortcutBinding(.openDirectory(.pane), [.init("k", modifiers: [.command, .option])])
+            let changed = ShortcutBinding(.openDirectory(.tab), [.init("u")])
+            var profile = SettingsProfile()
+            try profile.set(.shortcuts(.init(rows: [tab, pane])), for: .shortcuts)
+            browser.select([folder.id])
+            let selected = try menu(folder, in: context, profile: profile)
+            #expect(selected.item(withTitle: "在新 Tab 中打开")?.keyEquivalent == "j")
+            #expect(selected.item(withTitle: "在新面板中打开")?.keyEquivalent == "k")
+            let outside = try menu(other, in: context, profile: profile)
+            #expect(outside.item(withTitle: "在新 Tab 中打开")?.keyEquivalent == "")
+            #expect(outside.item(withTitle: "在新面板中打开")?.keyEquivalent == "")
+            browser.selectionMode = .professional
+            browser.focusRow(other.id)
+            #expect(try menu(folder, in: context, profile: profile).item(withTitle: "在新面板中打开")?.keyEquivalent == "")
+            #expect(try menu(other, in: context, profile: profile).item(withTitle: "在新面板中打开")?.keyEquivalent == "k")
+            try profile.set(.shortcuts(.init(rows: [changed, pane])), for: .shortcuts)
+            #expect(try menu(other, in: context, profile: profile).item(withTitle: "在新 Tab 中打开")?.keyEquivalent == "u")
+            try profile.set(.flag(false), for: .menuShortcuts)
+            let hidden = try menu(other, in: context, profile: profile)
+            #expect(hidden.item(withTitle: "在新 Tab 中打开")?.keyEquivalent == "")
+            #expect(hidden.item(withTitle: "在新面板中打开")?.keyEquivalent == "")
+            let resolver = ShortcutResolver(profile: profile)
+            #expect(!resolver.handle(tab.keys[0], in: context))
+            try #require(resolver.handle(changed.keys[0], in: context))
+            await layout.activePane.browser.loadPending()
+            #expect(layout.activePane.browser.currentLocation == other.destination)
+            #expect(browser.selectedIDs == [folder.id])
+            layout.activePane.closeTab(layout.activePane.selectedTab.id)
+            try #require(resolver.handle(pane.keys[0], in: context))
+            await layout.activePane.browser.loadPending()
+            #expect(layout.activePane.browser.currentLocation == other.destination)
+            #expect(layout.panes.count == 2 && layout.panes.first?.browser === browser)
+        }
+    }
+
     @Test func openArchiveMatchesOnlyTheSingleCheckedArchive() async throws {
         try await LocalBrowserFixture.withBrowser(files: ["A.zip", "B.txt"]) { browser, _ in
             let context = context(browser)

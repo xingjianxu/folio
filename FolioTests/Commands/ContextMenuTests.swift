@@ -49,6 +49,42 @@ struct ContextMenuTests {
         }
     }
 
+    @Test func directoryOpenRejectsStaleMenusAndAmbiguousKeyboardTargets() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, _ in
+            let folder = try #require(browser.visibleItems.first { $0.kind == .directory })
+            let file = try #require(browser.visibleItems.first { $0.kind == .file })
+            let layout = PaneLayout()
+            let pane = PaneState(browser: browser)
+            layout.restore(.leaf(.browser(pane)), active: pane.id, target: nil)
+            let context = CommandContext(layout: layout, presentation: CommandPresentation())
+            @MainActor func menu(_ item: BrowserItem?) throws -> NSMenu {
+                let target = try #require(ContextMenuTarget(browser: browser, item: item, layout: layout,
+                                                            presentation: context.presentation))
+                return FileMenu(target: target, preview: nil).makeMenu(settings: .init())
+            }
+            browser.select([file.id])
+            let stale = try menu(folder)
+            for title in ["在新 Tab 中打开", "在新面板中打开"] {
+                #expect(stale.item(withTitle: title)?.isEnabled == true)
+                #expect(try menu(file).item(withTitle: title) == nil)
+                #expect(try menu(nil).item(withTitle: title) == nil)
+            }
+            #expect(!BrowserCommand.openDirectory(.tab).isAvailable(in: context))
+            browser.select([file.id, folder.id])
+            #expect(!BrowserCommand.openDirectory(.pane).isAvailable(in: context))
+            for title in ["在新 Tab 中打开", "在新面板中打开"] {
+                #expect(try menu(folder).item(withTitle: title) == nil)
+                stale.performActionForItem(at: stale.indexOfItem(withTitle: title))
+            }
+            browser.select([folder.id])
+            browser.isOpening = true
+            #expect(try menu(folder).item(withTitle: "在新面板中打开")?.isEnabled == false)
+            BrowserCommand.openDirectory(.tab).perform(in: context)
+            #expect(pane.tabs.count == 1 && layout.panes.count == 1)
+            #expect(browser.selectedIDs == [folder.id])
+        }
+    }
+
     @Test func paintUsesOnlyRowsInTheDisplayedProjection() throws {
         let browser = BrowserState()
         browser.selectionMode = .professional
@@ -196,6 +232,37 @@ struct ContextMenuTests {
             #expect((deletion.trash + deletion.permanent).count == 2)
             #expect(selected.deletionTitle == (deletion.permanent.isEmpty ? "移入废纸篓…" : "永久删除…"))
             deletion.cancel(in: browser)
+        }
+    }
+
+    @Test func directoryShortcutsKeepEvictedSelectionsButRejectOldPointerHits() async throws {
+        try await LocalBrowserFixture.withBrowser(files: (0..<400).map { "Z-\($0).txt" }) { browser, _ in
+            let folder = try #require(browser.visibleItems.first { $0.kind == .directory })
+            let pane = PaneState(browser: browser)
+            let layout = PaneLayout()
+            layout.restore(.leaf(.browser(pane)), active: pane.id, target: nil)
+            let context = CommandContext(layout: layout, presentation: CommandPresentation())
+            browser.select([folder.id])
+            let target = try #require(ContextMenuTarget(browser: browser, item: folder, layout: layout,
+                                                        presentation: context.presentation))
+            browser.showRows(390..<400)
+            await browser.prefetch()
+            try #require(!browser.visibleItems.contains { $0.id == folder.id })
+            #expect(!layout.openDirectoryTab(item: folder, in: browser))
+            #expect(!target.allows(.openDirectory(.pane)))
+            let resolver = ShortcutResolver(profile: .init())
+            let tab = KeyboardShortcut("j", modifiers: [.command, .option])
+            let split = KeyboardShortcut("u", modifiers: [.command, .option])
+            try resolver.register(.init(.openDirectory(.tab), [tab], scope: .directory))
+            try resolver.register(.init(.openDirectory(.pane), [split], scope: .directory))
+            try #require(resolver.handle(tab, in: context))
+            await pane.browser.loadPending()
+            #expect(pane.browser.currentLocation == folder.destination)
+            pane.closeTab(pane.selectedTab.id)
+            try #require(resolver.handle(split, in: context))
+            await layout.activePane.browser.loadPending()
+            #expect(layout.activePane.browser.currentLocation == folder.destination)
+            #expect(layout.panes.count == 2 && browser.selectedIDs == [folder.id])
         }
     }
 

@@ -61,7 +61,8 @@ struct FileContextMenu: NSViewRepresentable {
                   source.favorites?.pointerInside.isEmpty != false else { return event }
             if !secondary, source.gridItems != nil { return event }
             if !secondary, let outline {
-                outline.prepareClick(at: outline.row(at: outline.convert(event.locationInWindow, from: nil)))
+                outline.prepareClick(at: outline.row(at: outline.convert(event.locationInWindow, from: nil)),
+                                     layout: source.layout)
                 if source.browser.selectionMode != .professional, source.browser.resultSelection == nil {
                     return event
                 }
@@ -310,6 +311,9 @@ struct FileMenu {
                 return .single(KeyboardShortcut(.space, modifiers: .shift))
             }
             return configured
+        case .openDirectory:
+            guard shortcuts.context.layout === target.context.layout,
+                  target.items.first?.id == DirectoryOpen.keyboardItem(in: browser)?.id else { return nil }
         case .open:
             // In checkbox/professional mode Open follows focus, but Open Archive
             // still follows the checked file, just like a click on that archive.

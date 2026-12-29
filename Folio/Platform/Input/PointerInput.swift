@@ -2,6 +2,13 @@
 import AppKit
 import SwiftUI
 
+extension NSEvent.ModifierFlags {
+    var opensDirectoryTab: Bool {
+        let keys = intersection([.command, .option, .shift, .control])
+        return keys == .command || keys == [.command, .shift]
+    }
+}
+
 /// A phase-based trackpad gesture may generate dozens of deltas and a
 /// momentum tail. It should move just one history entry or one tab.
 struct PointerScroll {

@@ -28,6 +28,116 @@ final class FileContextMenuUITests: XCTestCase {
                        "\(item.title) 快捷键栏有 \(strokes) 列笔画，截图 \(width) × \(height)", file: file, line: line)
     }
 
+    func testDirectoryMenuOpensNewTabAndRightPaneWithoutReplacingSelection() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        for name in ["One", "Two"] {
+            let folder = fixture.directory.appending(path: name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            try Data().write(to: folder.appending(path: name + ".txt"))
+        }
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows
+        let one = rows.containing(.staticText, identifier: "One").firstMatch
+        let two = rows.staticTexts["Two"]
+        XCTAssertTrue(one.waitForExistence(timeout: 8))
+        one.click()
+        two.rightClick()
+        window.menuItems["在新 Tab 中打开"].click()
+        XCTAssertTrue(rows.staticTexts["Two.txt"].waitForExistence(timeout: 5))
+        XCTAssertFalse(one.exists)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(one.waitForExistence(timeout: 4))
+        XCTAssertTrue(one.isSelected)
+        two.rightClick()
+        window.menuItems["在新面板中打开"].click()
+        let right = rows.staticTexts["Two.txt"]
+        XCTAssertTrue(right.waitForExistence(timeout: 5))
+        XCTAssertTrue(one.isSelected)
+        XCTAssertGreaterThan(right.frame.minX, one.frame.midX)
+        one.rightClick()
+        window.menuItems["在新 Tab 中打开"].click()
+        XCTAssertTrue(rows.staticTexts["One.txt"].waitForExistence(timeout: 5))
+        XCTAssertTrue(right.exists)
+        XCTAssertFalse(two.exists)
+    }
+
+    func testModifiedDirectoryClicksOpenOneTabAndKeepTheOriginalSelection() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.directory.appending(path: "Folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data().write(to: folder.appending(path: "Inside.txt"))
+        try Data().write(to: fixture.directory.appending(path: "Keep.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows
+        let keep = rows.containing(.staticText, identifier: "Keep.txt").firstMatch
+        let directory = rows.staticTexts["Folder"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 8))
+        keep.click()
+        for flags: XCUIElement.KeyModifierFlags in [.command, [.command, .shift]] {
+            XCUIElement.perform(withKeyModifiers: flags) { directory.click() }
+            XCTAssertTrue(rows.staticTexts["Inside.txt"].waitForExistence(timeout: 5), window.debugDescription)
+            XCTAssertFalse(keep.exists)
+            app.typeKey("w", modifierFlags: .command)
+            XCTAssertTrue(directory.waitForExistence(timeout: 4))
+            XCTAssertTrue(keep.isSelected)
+            XCTAssertEqual(rows.matching(NSPredicate(format: "selected == YES")).count, 1)
+        }
+
+        app.typeKey("1", modifierFlags: .command)
+        let tile = window.buttons["gridItem.Folder"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 4))
+        XCUIElement.perform(withKeyModifiers: .command) { tile.click() }
+        XCTAssertTrue(rows.staticTexts["Inside.txt"].waitForExistence(timeout: 5))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(tile.waitForExistence(timeout: 4))
+        XCTAssertTrue(window.buttons["gridItem.Keep.txt"].isSelected)
+    }
+
+    func testDirectoryShortcutHintsAndExecution() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.directory.appending(path: "Folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data().write(to: folder.appending(path: "Inside.txt"))
+        try fixture.start()
+        let json = """
+        {"version":1,"values":{"input.shortcuts":{"removed":[],"added":[
+          {"action":"openDirectoryTab","scope":"directory","keys":"⌥⌘T"},
+          {"action":"openDirectoryPane","scope":"directory","keys":"⌥⌘J"}]}}}
+        """
+        try Data(json.utf8).write(to: fixture.data.appending(path: "settings.json"))
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let folderRow = window.outlineRows.staticTexts["Folder"]
+        let inside = window.outlineRows.staticTexts["Inside.txt"]
+        XCTAssertTrue(folderRow.waitForExistence(timeout: 8))
+        folderRow.click()
+        folderRow.rightClick()
+        try checkHint(window.menuItems["在新 Tab 中打开"], shown: true)
+        try checkHint(window.menuItems["在新面板中打开"], shown: true)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("t", modifierFlags: [.option, .command])
+        XCTAssertTrue(inside.waitForExistence(timeout: 5))
+        XCTAssertFalse(folderRow.exists)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(folderRow.waitForExistence(timeout: 4))
+        app.typeKey("j", modifierFlags: [.option, .command])
+        XCTAssertTrue(inside.waitForExistence(timeout: 5))
+        XCTAssertTrue(folderRow.exists)
+    }
+
     func testShortcutHintsFollowTheKeyboardTarget() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

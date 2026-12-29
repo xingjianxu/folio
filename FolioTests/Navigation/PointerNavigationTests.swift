@@ -118,6 +118,15 @@ struct PointerNavigationTests {
         #expect(layout.left.tabs.count == 1)
     }
 
+    @Test func onlyCommandWithOptionalShiftRequestsADirectoryTab() {
+        #expect(NSEvent.ModifierFlags.command.opensDirectoryTab)
+        #expect(NSEvent.ModifierFlags([.command, .shift]).opensDirectoryTab)
+        for flags: NSEvent.ModifierFlags in [[], .shift, .option, [.command, .option], [.command, .control],
+                                            [.command, .shift, .option], [.command, .shift, .control]] {
+            #expect(!flags.opensDirectoryTab)
+        }
+    }
+
     @Test func scrollOneStepPerGestureAndIgnoreVerticalAndMomentum() {
         var input = PointerScroll()
         func step(_ x: CGFloat, _ y: CGFloat, _ phase: NSEvent.Phase, momentum: NSEvent.Phase = []) -> Int? {
