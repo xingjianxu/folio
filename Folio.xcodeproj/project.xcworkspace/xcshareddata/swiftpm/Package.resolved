@@ -1,5 +1,5 @@
 {
-  "originHash" : "df534ac71ed8ffe7819684453cfae1ee67c5082c3cd25dca1f49cb40f46f668b",
+  "originHash" : "21a76173b62181d09c2966910c5990e8cc89c96e648943dd50d099bb76291a3f",
   "pins" : [
     {
       "identity" : "swift-argument-parser",
@@ -26,15 +26,6 @@
       "state" : {
         "revision" : "5c83a9d214e7354697624c11deb4e488bdcfabad",
         "version" : "1.10.1"
-      }
-    },
-    {
-      "identity" : "zstd",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/facebook/zstd.git",
-      "state" : {
-        "revision" : "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
-        "version" : "1.5.7"
       }
     }
   ],

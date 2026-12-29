@@ -80,8 +80,9 @@ final class FileOperations {
     }
 
     func inspectArchive(_ source: FolioResource, preview: Bool = false,
-                        password: String = "") async throws -> FolioArchiveInspection {
-        try await archives.inspect(source, preview: preview, password: password)
+                        password: String = "", openAs encoding: ArchiveEncoding? = nil) async throws -> FolioArchiveInspection {
+        guard password.utf8.count <= 4096, !password.utf8.contains(0) else { throw ArchiveReader.invalid }
+        return try await archives.inspect(source, preview: preview, password: password, openAs: encoding)
     }
 
     func archivePage(_ request: DirectoryPageQuery) async throws -> FolioDirectoryPage {

@@ -13,6 +13,8 @@ actor LocalArchives {
     final class Catalog {
         let id: String
         var format = ""
+        var choice = ArchiveEncoding.automatic
+        var encoding = ""
         let input: URL
         let temporary: URL?
         let origins: [URL: String]
@@ -33,6 +35,11 @@ actor LocalArchives {
             version = UInt64.random(in: 1...UInt64.max)
         }
 
+        func reader(password: String = "") throws -> ArchiveReader {
+            try ArchiveReader(input, password: password, encoding: choice,
+                              scratchLimit: depth == 0 ? .max : (128 << 20) - used)
+        }
+
         func verify() throws {
             for (file, version) in origins where (try? LocalFiles.version(at: file)) != version {
                 throw ActionFailure.rejected("压缩包已变化，请重新打开。")
@@ -50,8 +57,11 @@ actor LocalArchives {
 
     init(source: FolioSourceKey) { self.source = source }
 
-    private func register(_ catalog: Catalog, name: String, writable: Bool) throws {
-        let reader = try ArchiveReader(catalog.input)
+    private func register(_ catalog: Catalog, name: String, writable: Bool,
+                          encoding: ArchiveEncoding, password: String = "") throws {
+        catalog.choice = encoding
+        let reader = try catalog.reader(password: password)
+        catalog.encoding = reader.format == "ZIP" ? reader.encoding.rawValue : "Unicode"
         var entries = [String: ArchiveReader.Entry]()
         var layout = ArchiveLayout()
         var editable = writable
@@ -59,14 +69,16 @@ actor LocalArchives {
             try layout.insert(item.path, folder: item.directory)
             if item.locked || (!item.directory && !item.readable) { editable = false }
             entries[item.path] = item
+            catalog.packedSizes[item.path] = item.packed
         }
         catalog.format = reader.format
         guard !catalog.format.isEmpty else { throw ArchiveReader.invalid }
         editable = editable && catalog.format == "ZIP"
-        if catalog.format == "ZIP" { catalog.packedSizes = Self.packedSizes(catalog.input) }
+
         let folders = layout.folders
         let paths = folders.union(entries.keys)
         for path in paths {
+            try Task.checkCancellation()
             let folder = folders.contains(path)
             let full = folder ? path + "/" : path
             var file = FolioResource()
@@ -80,7 +92,7 @@ actor LocalArchives {
             file.capabilities.read = entries[path]?.readable == true || folder
             file.capabilities.write = editable
             if !folder { file.sizeBytes = entries[path]?.size ?? 0 }
-            catalog.members[path] = Member(file: file, path: path, locked: entries[path]?.locked == true)
+            catalog.members[path] = Member(file: file, path: path, locked: reader.headerEncrypted || entries[path]?.locked == true)
             if !path.isEmpty { catalog.children[(path as NSString).deletingLastPathComponent, default: []].append(path) }
         }
         for item in entries.values where item.locked {
@@ -98,20 +110,20 @@ actor LocalArchives {
         while recent.count > 12 { catalogs[recent.removeFirst()] = nil }
     }
 
-    private func catalog(_ id: String) throws -> Catalog {
+    private func catalog(_ id: String, originID: String? = nil, encoding: ArchiveEncoding = .automatic) throws -> Catalog {
         if let cached = catalogs[id] { try cached.verify(); return cached }
         // A nested archive uses the enclosing member's ID as its root.
         for outer in catalogs.values {
-            guard let member = outer.members.values.first(where: { $0.file.id.objectID == id }) else { continue }
+            guard let member = outer.members.values.first(where: { $0.file.id.objectID == (originID ?? id) }) else { continue }
             try outer.verify()
             guard outer.depth < 3, !member.locked, member.file.hasSizeBytes,
                   member.file.sizeBytes <= (128 << 20) - outer.used else { throw DirectoryFailure(.unsupported) }
-            let bytes = try ArchiveReader(outer.input).read(member.path, limit: (128 << 20) - outer.used)
+            let bytes = try outer.reader().read(member.path, limit: (128 << 20) - outer.used)
             let temp = URL.temporaryDirectory.appending(path: "folio-nested-\(UUID().uuidString)")
             let catalog = Catalog(id: id, url: temp, original: outer.origins, depth: outer.depth + 1,
                                   used: outer.used + UInt64(bytes.count), temporary: temp)
             try FileTransfer.write(bytes, to: temp)
-            try register(catalog, name: member.file.displayName, writable: false)
+            try register(catalog, name: member.file.displayName, writable: false, encoding: encoding)
             return catalog
         }
         throw ActionFailure.rejected("压缩包已变化，请重新打开。")
@@ -127,24 +139,36 @@ actor LocalArchives {
         return (catalog, member)
     }
 
-    func inspect(_ resource: FolioResource, preview: Bool, password: String) throws -> FolioArchiveInspection {
+    func inspect(_ resource: FolioResource, preview: Bool, password: String,
+                 openAs encoding: ArchiveEncoding? = nil) throws -> FolioArchiveInspection {
         guard resource.id.source == source else { throw ArchiveReader.invalid }
         let catalog: Catalog
         let item: Member
+        // Different windows and queued operations must keep their own decoded
+        // paths. Never share an unlocked header listing with a later open.
+        let choice = encoding ?? .automatic
+        let originID = resource.id.objectID
+        var id = choice == .automatic ? originID : originID + ":" + choice.rawValue
+        if !password.isEmpty { id = UUID().uuidString }
         if case .local = resource.address.value {
-            let id = resource.id.objectID
             let url = try LocalFiles.resolve(resource.archiveSource)
             if let current = catalogs[id], (try? current.verify()) != nil {
                 catalog = current
             } else {
-                let split = resource.displayName.lowercased().hasSuffix(".zip.001")
+                let split = ["zip.001", "7z.001"].contains(resource.archiveSuffix ?? "")
                 if split {
                     catalog = try Self.join(url, id: id)
                 } else {
                     catalog = Catalog(id: id, url: url, original: [url: try LocalFiles.version(at: url)], depth: 0, used: 0)
                 }
-                try register(catalog, name: resource.displayName, writable: !split && resource.capabilities.write)
+                try register(catalog, name: resource.displayName, writable: !split && resource.capabilities.write,
+                             encoding: choice, password: password)
             }
+            guard let root = catalog.members[""] else { throw ArchiveReader.invalid }
+            item = root
+        } else if encoding != nil {
+            _ = try member(resource.archiveSource)
+            catalog = try self.catalog(id, originID: originID, encoding: choice)
             guard let root = catalog.members[""] else { throw ArchiveReader.invalid }
             item = root
         } else {
@@ -153,13 +177,14 @@ actor LocalArchives {
         var inspection = FolioArchiveInspection()
         inspection.member = item.file
         inspection.format = catalog.format
-        inspection.encoding = "UTF-8"
+        inspection.encoding = catalog.encoding
+        inspection.encodingChoice = catalog.choice
         inspection.requiresPassword = item.locked
         if let packed = catalog.packedSizes[item.path], item.file.sizeBytes > 0 {
             inspection.compressionRatio = Double(packed) / Double(item.file.sizeBytes)
         }
         if preview {
-            inspection.content = try ArchiveReader(catalog.input, password: password).read(item.path, limit: 3 << 20)
+            inspection.content = try catalog.reader(password: password).read(item.path, limit: 3 << 20)
             try catalog.verify()
         }
         return inspection
@@ -199,7 +224,7 @@ actor LocalArchives {
         }
         var staging = directory ? try FileTransfer.StagingEntry(temp) : nil
         defer { staging?.cleanUp() }
-        let reader = try ArchiveReader(catalog.input, password: password)
+        let reader = try catalog.reader(password: password)
         var found = false
         while let entry = try reader.next() {
             if directory {
@@ -269,7 +294,7 @@ actor LocalArchives {
         let writer = try ArchiveWriter(temp, options: .init(), password: "")
         let stage = try FileTransfer.StagingEntry(temp)
         defer { stage.cleanUp() }
-        let reader = try ArchiveReader(catalog.input)
+        let reader = try catalog.reader()
         while let entry = try reader.next() {
             var path = entry.path
             if selected.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {

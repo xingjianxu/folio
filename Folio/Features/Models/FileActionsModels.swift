@@ -1,6 +1,31 @@
 import Foundation
 
+enum ArchiveFormat: String, Codable, CaseIterable, Sendable {
+    case zip, seven = "7z", tar, gzip = "tar.gz", bzip2 = "tar.bz2", xz = "tar.xz"
+
+    var title: String { self == .seven ? rawValue : rawValue.uppercased() }
+    var supportsEncryption: Bool { self == .zip || self == .seven }
+    var methods: [String] {
+        switch self {
+        case .zip: ["Deflate", "BZip2", "LZMA"]
+        case .seven: ["LZMA2", "LZMA", "BZip2"]
+        case .tar: []
+        case .gzip: ["Deflate"]
+        case .bzip2: ["BZip2"]
+        case .xz: ["LZMA2"]
+        }
+    }
+}
+
 struct FolioArchiveOptions: ModelValue {
+    // Optional backing keeps old queued ZIP actions decodable.
+    private var _format: ArchiveFormat?
+    var format: ArchiveFormat {
+        get { _format ?? .zip }
+        set { _format = newValue }
+    }
+    var method: String?
+    var hideNames: Bool?
     private var _level: UInt32?
     var level: UInt32 {
         get { _level ?? 0 }
@@ -16,6 +41,7 @@ struct FolioArchiveInspection: ModelValue {
     var member: FolioResource = FolioResource()
     var format: String = .init()
     var encoding: String = .init()
+    var encodingChoice: ArchiveEncoding?
     private var _compressionRatio: Double?
     var compressionRatio: Double {
         get { _compressionRatio ?? 0 }

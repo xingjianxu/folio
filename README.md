@@ -20,6 +20,8 @@ Folio 是用 Swift、SwiftUI 和 AppKit 开发的 macOS 原生文件管理应用
 
 使用 Xcode 27.3，最低运行版本为 macOS 14，默认应用标识为 `cn.bixlab.Folio`，日常版使用 `cn.bixlab.Folio.Local`。
 
+压缩包功能使用[随仓库保存的 7-Zip 源码](ThirdParty/7zip/)与 macOS 系统 ICU。首次构建由 Xcode 在派生目录编译并嵌入动态库，无需另装命令行工具。使用说明见[压缩包管理](docs/product-design.md#压缩包管理)。
+
 ### 准备命令行环境
 
 所有命令从仓库根目录执行。本机构建和单元测试使用下方的 shell 函数，换到新的 zsh 或 bash 时重新定义。只运行 [Tart 后台 UI 测试](#tart-后台-ui-测试)时可直接调用脚本。

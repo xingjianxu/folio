@@ -59,6 +59,7 @@ final class ArchiveSession {
     var selection: Set<String> = []
     var filter = ""
     var error: String?
+    private(set) var needsPassword = false
 
     init(localFiles: LocalDirectorySource, file: FolioResource, page: TransferSources.Page? = nil) {
         self.localFiles = localFiles
@@ -96,20 +97,41 @@ final class ArchiveSession {
         loadedFilter = text
         filter = text
         error = nil
+        needsPassword = false
         selection = []
         if let child, entries.contains(child) { selection = [child.id.objectID] }
     }
 
-    func open(_ file: FolioResource) async throws {
+    func open(_ file: FolioResource, password: String = "", encoding: ArchiveEncoding = .automatic) async throws {
         let token = beginLoad()
         defer { endLoad(token) }
-        let info = try await localFiles.actions.inspectArchive(file)
+        let info: FolioArchiveInspection
+        do {
+            info = try await localFiles.actions.inspectArchive(file, password: password, openAs: encoding)
+        } catch let failure as ArchiveReader.PasswordRequired {
+            if token == load { needsPassword = true }
+            throw failure
+        }
         let items = try await contents(of: info.member, matching: "")
         try Task.checkCancellation()
         guard token == load else { return }
         self.file = file
         show([Step(directory: info.member, root: info, origin: file, parentFilter: "")],
              entries: items, matching: "")
+    }
+
+    func changeEncoding(_ choice: ArchiveEncoding) async throws {
+        guard !busy, let root, root.format == "ZIP",
+              let index = path.firstIndex(where: { $0.directory == root.member }) else { return }
+        let token = beginLoad()
+        defer { endLoad(token) }
+        let step = path[index]
+        let updated = try await localFiles.actions.inspectArchive(step.origin, openAs: choice)
+        let items = try await contents(of: updated.member, matching: "")
+        try Task.checkCancellation()
+        guard token == load else { return }
+        let newRoot = Step(directory: updated.member, root: updated, origin: step.origin, parentFilter: step.parentFilter)
+        show(Array(path.prefix(index)) + [newRoot], entries: items, matching: "")
     }
 
     func enter(_ entry: FolioResource) async throws {

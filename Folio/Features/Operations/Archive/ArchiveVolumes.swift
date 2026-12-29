@@ -1,38 +1,6 @@
 import Foundation
 
 extension LocalArchives {
-    /// Read the central directory for display only. libarchive validates
-    /// contents and makes all decoding decisions (including ZIP64).
-    static func packedSizes(_ url: URL) -> [String: UInt64] {
-        guard let input = try? FileHandle(forReadingFrom: url) else { return [:] }
-        defer { try? input.close() }
-        func integer<T: FixedWidthInteger>(_ data: Data, _ index: Int, _: T.Type) -> UInt64 {
-            data.withUnsafeBytes { UInt64(T(littleEndian: $0.loadUnaligned(fromByteOffset: index, as: T.self))) }
-        }
-        do {
-            let size = try input.seekToEnd()
-            try input.seek(toOffset: size - min(size, 65_557))
-            guard let tail = try input.readToEnd(), let end = tail.range(of: Data([80, 75, 5, 6]), options: .backwards)?.lowerBound,
-                  tail.count >= end + 22 else { return [:] }
-            let count = integer(tail, end + 10, UInt16.self)
-            let start = integer(tail, end + 16, UInt32.self)
-            guard start < size, count < 65_535 else { return [:] }
-            try input.seek(toOffset: start)
-            var sizes: [String: UInt64] = [:]
-            for _ in 0..<count {
-                guard let header = try input.read(upToCount: 46), header.count == 46,
-                      header.starts(with: [80, 75, 1, 2]) else { break }
-                let name = integer(header, 28, UInt16.self)
-                let extra = integer(header, 30, UInt16.self) + integer(header, 32, UInt16.self)
-                guard let bytes = try input.read(upToCount: Int(name)), bytes.count == name else { break }
-                let packed = integer(header, 20, UInt32.self)
-                if packed < UInt32.max { sizes[String(decoding: bytes, as: UTF8.self)] = packed }
-                try input.seek(toOffset: input.offset() + extra)
-            }
-            return sizes
-        } catch { return [:] }
-    }
-
     static func split(_ archive: URL, into directory: URL, volumeBytes: UInt64) throws {
         let temp = FileTransfer.staging(at: directory)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

@@ -222,6 +222,24 @@ struct FileMenu {
         let browser = context.browser
         switch action {
         case .openWith: return [openWithMenu()]
+        case .compressFiles:
+            guard target.isSource, browser.localFiles != nil, target.urls != nil else { return [] }
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            for format in [ArchiveFormat.zip, .seven] {
+                menu.addItem(ActionItem("快速压缩为 " + format.title, enabled: true) {
+                    guard target.isCurrent else { return }
+                    browser.quickArchive(target.items, format: format, layout: context.layout)
+                })
+            }
+            menu.addItem(ActionItem("自定义压缩…", enabled: true) {
+                guard target.isCurrent else { return }
+                browser.prepareArchive(.create(target.items), layout: context.layout)
+            })
+            let item = NSMenuItem(title: action.title, action: nil, keyEquivalent: "")
+            item.submenu = menu
+            item.image = NSImage(systemSymbolName: "archivebox", accessibilityDescription: nil)
+            return [item]
         case .preview:
             guard let first = target.items.first, target.isSource, let preview else { return [] }
             return [ActionItem(action.title, enabled: target.urls != nil) {
