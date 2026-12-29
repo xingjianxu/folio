@@ -7,10 +7,16 @@ struct BreadcrumbPathTests {
     @Test func trailUsesLocationsInParentOrder() {
         let path = BreadcrumbPath(location: Sample.cover)
         #expect(path.components.map(\.location) == [Sample.projects, Sample.album, Sample.cover])
-        #expect(path.siblings.map(\.location) == [Sample.pages])
         #expect(path.text == "/设计项目/画册/封面")
         #expect(BreadcrumbPath(location: Sample.root).components.map(\.location) == [Sample.root])
-        #expect(BreadcrumbPath(location: Sample.album).siblings.isEmpty)
+    }
+
+    @Test func siblingChoicesFollowTheSelectedComponent() throws {
+        let path = BreadcrumbPath(location: Sample.cover)
+        let album = try #require(path.components.first { $0.location == Sample.album })
+        let cover = try #require(path.components.last)
+        #expect(PathCompletion(siblingsOf: album).sampleMatches.isEmpty)
+        #expect(PathCompletion(siblingsOf: cover).sampleMatches.map(\.location) == [Sample.pages])
     }
 
     @Test func editingResolvesOnlyKnownPathsWithinTheirParent() {

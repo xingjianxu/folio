@@ -6,7 +6,7 @@ struct BreadcrumbBar: View {
     @Environment(PaneLayout.self) private var layout: PaneLayout?
     @Environment(SpaceSwitcher.self) private var spaces: SpaceSwitcher?
     @Environment(TagSession.self) private var tags: TagSession?
-    @State private var showsSiblings = false
+    @State private var siblingTarget: BrowserLocation?
 
     var body: some View {
         Group {
@@ -43,7 +43,8 @@ struct BreadcrumbBar: View {
                     .allowsHitTesting(false)
             }
         }
-        .onChange(of: browser.currentLocation) { showsSiblings = false }
+        .onChange(of: browser.currentLocation) { siblingTarget = nil }
+        .onChange(of: edit != nil) { siblingTarget = nil }
     }
 
     private func breadcrumbs(_ path: BreadcrumbPath) -> some View {
@@ -57,7 +58,7 @@ struct BreadcrumbBar: View {
                 HStack(spacing: 0) {
                     ForEach(places) { place in
                         if place.id != places.first?.id {
-                            separator(before: place, path: path)
+                            separator(before: place)
                         }
                         component(place, path: path, home: homeIndex != nil && place.id == places.first?.id,
                                   width: geometry.size.width)
@@ -95,37 +96,42 @@ struct BreadcrumbBar: View {
         }
     }
 
-    @ViewBuilder
-    private func separator(before place: BreadcrumbPath.Place, path: BreadcrumbPath) -> some View {
+    private func separator(before place: BreadcrumbPath.Place) -> some View {
+        let current = place.location == browser.currentLocation
+        let label = current ? "同级目录" : "“\(place.displayName)”的同级目录"
         let arrow = Image(systemName: "chevron.forward")
             .font(.caption.weight(.medium))
             .foregroundStyle(.tertiary)
             .frame(width: 15, height: 26)
             .contentShape(Rectangle())
-        if place.location != browser.currentLocation {
-            arrow.accessibilityHidden(true)
-        } else if browser.isLive {
-            Button { showsSiblings = true } label: { arrow }
-                .accessibilityLabel("同级目录")
-                .accessibilityIdentifier("pathSiblings")
-                .help("同级目录")
-                .popover(isPresented: $showsSiblings, arrowEdge: .top) {
-                    SiblingPicker(place: place, browser: browser)
-                }
-        } else if !path.siblings.isEmpty {
-            Menu {
-                ForEach(path.siblings) { sibling in
-                    Button(sibling.name) { browser.navigate(to: sibling.location) }
-                }
-            } label: { arrow }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("同级目录")
-            .accessibilityIdentifier("pathSiblings")
-        } else {
-            arrow.accessibilityHidden(true)
+        return Group {
+            if browser.isLive {
+                let presented = Binding(
+                    get: { siblingTarget == place.location },
+                    set: { if !$0 && siblingTarget == place.location { siblingTarget = nil } }
+                )
+                Button { siblingTarget = place.location } label: { arrow }
+                    .popover(isPresented: presented, arrowEdge: .top) {
+                        SiblingPicker(place: place, browser: browser)
+                    }
+            } else {
+                let siblings = PathCompletion(siblingsOf: place).sampleMatches
+                Menu {
+                    if siblings.isEmpty {
+                        Text("没有同级目录")
+                    }
+                    ForEach(siblings) { sibling in
+                        Button(sibling.name) { browser.navigate(to: sibling.location) }
+                    }
+                } label: { arrow }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
         }
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(current ? "pathSiblings" : "pathSiblings.\(place.location.id)")
+        .help(label)
     }
 
     private func component(_ place: BreadcrumbPath.Place, path: BreadcrumbPath, home: Bool, width: CGFloat) -> some View {
