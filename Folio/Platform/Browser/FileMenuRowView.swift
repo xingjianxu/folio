@@ -9,13 +9,18 @@ struct FileMenuRows {
     private let ids: Set<BrowserItem.ID>
     private let result: BrowserResultSelection?
     private let selected: Bool
+    private let reservesDisclosure: Bool
 
     init?(_ target: ContextMenuTarget) {
         guard !target.items.isEmpty || target.result != nil else { return nil }
-        listing = target.context.browser.listing
+        let browser = target.context.browser
+        listing = browser.listing
         ids = Set(target.items.map(\.id))
         result = target.result
-        selected = result != nil || !ids.isDisjoint(with: target.context.browser.selectedIDs)
+        selected = result != nil || !ids.isDisjoint(with: browser.selectedIDs)
+        // Use one margin across mixed selections so adjoining edges line up.
+        // Paged selections may include folders outside the loaded window.
+        reservesDisclosure = browser.outlineEnabled && (result != nil || target.items.contains { $0.kind == .directory })
     }
 
     struct Segment: Equatable {
@@ -23,6 +28,7 @@ struct FileMenuRows {
         let ends: Bool
         let selected: Bool
         let separatesFocus: Bool
+        let horizontalInset: CGFloat
 
         var borderWidth: CGFloat { selected ? 1 : 2 }
     }
@@ -37,8 +43,10 @@ struct FileMenuRows {
             return ids.contains(item.id)
         }
         guard includes(row) else { return nil }
+        let separatesFocus = table.browser.selectionMode.separatesFocus
         return Segment(starts: !includes(row - 1), ends: !includes(row + 1),
-                       selected: selected, separatesFocus: table.browser.selectionMode.separatesFocus)
+                       selected: selected, separatesFocus: separatesFocus,
+                       horizontalInset: separatesFocus ? 0 : (reservesDisclosure ? 4 : 10))
     }
 }
 
@@ -56,7 +64,7 @@ final class FileMenuRowView: NSTableRowView {
         let focusOnly = fill && segment.separatesFocus
         let top = segment.starts || focusOnly ? inset : -radius
         let bottom = segment.ends || focusOnly ? inset : -radius
-        var rect = bounds.insetBy(dx: (segment.separatesFocus ? 0 : 10) + inset, dy: 0)
+        var rect = bounds.insetBy(dx: segment.horizontalInset + inset, dy: 0)
         rect.origin.y += isFlipped ? top : bottom
         rect.size.height -= top + bottom
         return NSBezierPath(roundedRect: rect, xRadius: radius - inset, yRadius: radius - inset)
