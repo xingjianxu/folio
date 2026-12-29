@@ -14,10 +14,11 @@ extension BrowserLocation: Codable {
             self.init(id: id)
         case .file(let location):
             try location.validate()
-            guard location.address.local.kind == .directory || location.address.virtual.kind == .collection else {
+            let decoded = BrowserLocation(location)
+            guard location.address.local.kind == .directory || decoded.collectionID != nil || decoded.isRecentFiles else {
                 throw InvalidBrowse.address
             }
-            self.init(location)
+            self = decoded
         }
     }
 

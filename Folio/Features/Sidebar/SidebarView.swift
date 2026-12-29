@@ -42,6 +42,9 @@ struct SidebarView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if profile[.sidebarFavorites] == .flag(true) { favorites }
+                if profile[.sidebarRecentFiles] == .flag(true), let context = browser.localFiles?.context {
+                    SidebarRecentFiles(browser: browser, context: context)
+                }
                 if profile[.sidebarCollections] == .flag(true) { collectionList }
                 if profile[.sidebarLocations] == .flag(true) {
                     section(.locations, "位置") { locations }

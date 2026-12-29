@@ -33,6 +33,8 @@ struct BrowserDirectory {
     var warning: String?
     var window: DirectoryWindow?
     var hiddenCount = 0
+    var recentSnapshot: UUID?
+    var canObserve: Bool { cursor != nil || recentSnapshot != nil }
     var collection: CollectionContents?
     var collectionItems: [BrowserItem.ID: CollectionItemInfo] = [:]
 }

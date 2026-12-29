@@ -44,6 +44,13 @@ struct LocalPreview {
 
     func url(in browser: BrowserState) -> URL? {
         guard browser === owner, browser.currentLocation == location, let item = browser.focusedItem else { return nil }
+        // Spotlight can still report a path after the file has been replaced.
+        if let file = item.recentFile {
+            guard let original = item.resource,
+                  let current = try? LocalFiles.resource(at: file.url, source: original.id.source, rememberLocation: false),
+                  original.id == current.id, original.address == current.address,
+                  current.capabilities.read else { return nil }
+        }
         return Self.url(for: item, in: browser)
     }
 

@@ -259,7 +259,7 @@ enum BrowserCommand: Hashable {
         case .collect:
             return context.presentation?.shelf != nil && ShelfSession.canCollect(from: browser, items: items)
         case .parent: return context.parent != nil
-        case .reverseSort: return true
+        case .reverseSort: return !browser.showsRecentFiles
         case let .name(command): return command.isAvailable(in: browser, items: items)
         case .delete: return DeleteConfirmation.isAvailable(in: browser, items: items)
         case let .transfer(kind):
@@ -269,7 +269,7 @@ enum BrowserCommand: Hashable {
         case let .selection(tool): return tool.isAvailable(in: browser)
         case .clearSelection: return browser.selectedCount > 0
         case let .select(id): return browser.visibleItems.contains { $0.id == id }
-        case .showSortGroupPanel: return true
+        case .showSortGroupPanel: return !browser.showsRecentFiles
         case .sortBy, .groupBy, .cycleDirectoryPlacement, .toggleSortNullPlacement, .resetSortSpec:
             return browser.canSortAndGroupLocally
         case .clearGrouping, .collapseAllGroups, .expandAllGroups:

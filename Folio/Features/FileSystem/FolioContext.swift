@@ -14,6 +14,7 @@ final class FolioContext {
     var localReads = [ObjectIdentifier: LocalRead]()
     lazy var operations = FileOperations(context: self)
     lazy var information = FileInformation(context: self)
+    lazy var recentFiles = RecentFiles.live()
 
     init(dataDirectory: URL, initialDirectory: URL = .homeDirectory) {
         self.dataDirectory = dataDirectory
