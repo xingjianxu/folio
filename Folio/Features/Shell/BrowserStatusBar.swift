@@ -80,6 +80,7 @@ struct BrowserStatusBar: View {
             if let layout = context.layout, layout.panes.count == 1 {
                 PaneRoleView(layout: layout, pane: layout.activePane)
                     .menuIndicator(.hidden)
+                    .tint(layout.lockedTargetProblem == nil ? .secondary : theme.accent)
             }
             if let workspace {
                 NewTaskButton(workspace: workspace)
