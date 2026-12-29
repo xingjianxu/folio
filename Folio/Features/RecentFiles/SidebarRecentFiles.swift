@@ -80,7 +80,6 @@ struct SidebarRecentFiles: View {
                     Button("打开") { browser.showRecentFile(resource, open: .system) }
                     Button("打开方式…") { browser.showRecentFile(resource, open: .chooseApplication) }
                     Divider()
-                    Button("前往原位置") { browser.locateReferencedResource(resource) }
                     Button("复制路径") { PathClipboard.copy(file.url.path) }
                 }
         }

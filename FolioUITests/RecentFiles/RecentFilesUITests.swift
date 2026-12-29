@@ -20,6 +20,34 @@ final class RecentFilesUITests: XCTestCase {
         return urls
     }
 
+    func testSidebarShortcutRevealsOriginalAndOmitsRevealMenuItem() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let url = try XCTUnwrap(prepare(fixture).first)
+        try Data().write(to: url.deletingLastPathComponent().appending(path: "Neighbor.txt"))
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.containing(.button, identifier: "newLocationTab").firstMatch
+        let rows = window.outlineRows
+        let shortcut = window.buttons["sidebar.recentFile." + url.lastPathComponent]
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 8))
+        shortcut.rightClick()
+        XCTAssertTrue(app.menuItems["打开"].exists)
+        XCTAssertTrue(app.menuItems["打开方式…"].exists)
+        XCTAssertFalse(app.menuItems["前往原位置"].exists)
+        app.menuItems["复制路径"].click()
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), url.path)
+        XCTAssertTrue(rows.staticTexts["Start.txt"].exists)
+
+        shortcut.click()
+        XCTAssertTrue(rows.staticTexts["Neighbor.txt"].waitForExistence(timeout: 6))
+        let row = rows.containing(.staticText, identifier: url.lastPathComponent).firstMatch
+        XCTAssertTrue(row.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        app.typeKey("[", modifierFlags: .command)
+        XCTAssertTrue(rows.staticTexts["Start.txt"].waitForExistence(timeout: 5))
+    }
+
     func testSidebarShortcutsGroupsFilterAndReveal() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
@@ -38,9 +66,9 @@ final class RecentFilesUITests: XCTestCase {
         XCTAssertTrue(first.waitForNonExistence(timeout: 4))
         section.click()
         XCTAssertTrue(first.waitForExistence(timeout: 4))
-        first.click()
+        window.buttons["sidebar.recentFiles.all"].click()
         let firstRow = rows.containing(.staticText, identifier: names[0]).firstMatch
-        XCTAssertTrue(firstRow.wait(for: \.isSelected, toEqual: true, timeout: 6), window.debugDescription)
+        XCTAssertTrue(firstRow.waitForExistence(timeout: 6), window.debugDescription)
         XCTAssertTrue(rows.staticTexts[names[5]].exists)
         XCTAssertTrue(firstRow.staticTexts["Other"].exists)
         XCTAssertTrue(window.staticTexts["上次打开"].exists)
