@@ -86,6 +86,9 @@ struct BrowserStatusBar: View {
                     .buttonStyle(.borderless)
                     .frame(width: 26)
             }
+            if browser.isLive, SettingsStore.shared.active[.statusBarTagRules] == .flag(true) {
+                TagRuleButton(browser: browser)
+            }
             if browser.isLive, let layout = context.layout {
                 let title = panel.tool == .terminal ? "收起终端" : "显示终端"
                 Button(title, systemImage: panel.tool == .terminal ? "terminal.fill" : "terminal") {

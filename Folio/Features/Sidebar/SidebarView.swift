@@ -58,12 +58,8 @@ struct SidebarView: View {
                         toggle(.tree)
                     }
                 }
-                if profile[.sidebarTagRules] == .flag(true) {
-                    if browser.isLive {
-                        SidebarTagRules(browser: browser)
-                    } else if let tags {
-                        SidebarTagTree(browser: browser, tags: tags)
-                    }
+                if !browser.isLive, let tags {
+                    SidebarTagTree(browser: browser, tags: tags)
                 }
             }
             .padding(FolioVisualStyle.Spacing.medium)

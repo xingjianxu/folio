@@ -10,6 +10,8 @@ final class TagInterfaceUITests: XCTestCase {
         let report = window.outlineRows.staticTexts["Report.pdf"]
         XCTAssertTrue(notes.waitForExistence(timeout: 5), window.debugDescription)
 
+        XCTAssertFalse(window.buttons["statusTagRules"].exists)
+
         // 1. Sidebar displays nested tag section (scroll below 目录树 in the compact 480pt window).
         let sidebarScroll = window.splitGroups.firstMatch.scrollViews.firstMatch
         let tagsHeader = window.buttons["sidebar.section.tags"]

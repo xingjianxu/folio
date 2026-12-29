@@ -6,21 +6,43 @@ final class TagRuleUITests: XCTestCase {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
-        for name in ["Draft 1.txt", "Final.txt"] {
+        for name in ["Draft 1.txt", "Draft 2.txt", "Final.txt"] {
             try Data(name.utf8).write(to: fixture.directory.appending(path: name))
         }
         try fixture.start()
         let app = fixture.launch()
         defer { app.terminate() }
         let window = app.windows.firstMatch
-        XCTAssertTrue(window.outlineRows.staticTexts["Draft 1.txt"].waitForExistence(timeout: 7))
+        let draft = window.outlineRows.staticTexts["Draft 1.txt"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 7))
 
-        let ruleButton = window.buttons["sidebar.tag.rules"]
-        XCTAssertTrue(ruleButton.waitForExistence(timeout: 7), window.debugDescription)
+        let ruleButton = window.buttons["statusTagRules"]
+        let terminal = window.buttons["toggleTerminal"]
+        XCTAssertTrue(ruleButton.wait(for: \.isHittable, toEqual: true, timeout: 5), window.debugDescription)
+        XCTAssertEqual(window.buttons.matching(identifier: "statusTagRules").count, 1)
+        XCTAssertEqual(ruleButton.frame.midY, terminal.frame.midY, accuracy: 2)
+        XCTAssertLessThan(window.buttons["newTaskTab"].frame.midX, ruleButton.frame.midX)
+        XCTAssertLessThan(ruleButton.frame.midX, terminal.frame.midX)
+        XCTAssertFalse(window.buttons["sidebar.tag.rules"].exists)
         XCTAssertFalse(window.buttons["sidebar.section.tags"].exists)
         XCTAssertFalse(window.buttons["sidebar.tag.add"].exists)
-        window.outlineRows.staticTexts["Draft 1.txt"].click()
-        app.typeKey("a", modifierFlags: .command)
+
+        let sidebarVisible = draft.frame.minX > window.frame.minX + 100
+        if sidebarVisible { app.typeKey("s", modifierFlags: [.option, .command]) }
+        expectation(for: NSPredicate { _, _ in draft.frame.minX < window.frame.minX + 100 }, evaluatedWith: window)
+        waitForExpectations(timeout: 5)
+        ruleButton.click()
+        let scope = app.popUpButtons["tag-rule-scope"]
+        XCTAssertTrue(scope.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(scope.value as? String, "当前列表已加载的文件（3）")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(scope.waitForNonExistence(timeout: 4))
+        if sidebarVisible { app.typeKey("s", modifierFlags: [.option, .command]) }
+
+        draft.click()
+        XCUIElement.perform(withKeyModifiers: .command) {
+            window.outlineRows.staticTexts["Final.txt"].click()
+        }
         window.toolbars.buttons["toggleInspector"].click()
         let close = window.buttons["closeInspector"]
         XCTAssertTrue(close.waitForExistence(timeout: 5), window.debugDescription)
@@ -28,10 +50,9 @@ final class TagRuleUITests: XCTestCase {
         XCTAssertFalse(window.buttons["inspectorAddTag"].exists)
         close.click()
         XCTAssertTrue(close.waitForNonExistence(timeout: 3))
-        if !ruleButton.isHittable {
-            window.splitGroups.firstMatch.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -400)
-        }
         ruleButton.click()
+        XCTAssertTrue(scope.waitForExistence(timeout: 5))
+        XCTAssertEqual(scope.value as? String, "已选文件（2）")
         let name = app.textFields["tag-rule-target-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5), app.debugDescription)
         name.click()

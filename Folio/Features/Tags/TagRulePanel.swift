@@ -1,6 +1,32 @@
 import SwiftUI
 
-struct TagRulePanel: View {
+struct TagRuleButton: View {
+    let browser: BrowserState
+    @State private var showingRules = false
+
+    var body: some View {
+        if let localFiles = browser.localFiles {
+            Button("规则打标", systemImage: "tag") {
+                showingRules = true
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .frame(width: 26)
+            .help("规则打标")
+            .disabled(!browser.selectionIsCurrent || browser.archive != nil)
+            .accessibilityIdentifier("statusTagRules")
+            .sheet(isPresented: $showingRules) {
+                TagRulePanel(
+                    service: LocalTagRules(context: localFiles.context, instanceID: localFiles.context.instanceID),
+                    selection: LocalTagRules.sources(in: browser.selectedItems),
+                    loadedFiles: LocalTagRules.sources(in: browser.visibleItems)
+                )
+            }
+        }
+    }
+}
+
+private struct TagRulePanel: View {
     private enum Scope: Hashable {
         case selection, loadedFiles
     }

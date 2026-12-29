@@ -29,8 +29,7 @@ final class SidebarSettingsUITests: XCTestCase {
             ("layout.sidebarRecentFiles", "sidebar.section.recentFiles"),
             ("layout.sidebarCollections", "sidebar.section.collections"),
             ("layout.sidebarLocations", "sidebar.section.locations"),
-            ("layout.sidebarTree", "sidebar.section.tree"),
-            ("layout.sidebarTagRules", "sidebar.tag.rules")
+            ("layout.sidebarTree", "sidebar.section.tree")
         ]
         let sidebar = main.descendants(matching: .any)
         let settings = app.settingsWindow
@@ -39,6 +38,9 @@ final class SidebarSettingsUITests: XCTestCase {
         settings.selectSettingsPage("外观")
         settings.radioButtons["侧边栏"].click()
         XCTAssertFalse(settings.checkBoxes["layout.sidebarWorkspace"].exists)
+        let tagToggle = settings.checkBoxes["layout.sidebarTagRules"]
+        let tagButton = main.buttons["statusTagRules"]
+        XCTAssertFalse(tagToggle.exists)
         for (key, identifier) in panels {
             let panel = sidebar[identifier]
             XCTAssertTrue(panel.exists, identifier)
@@ -50,15 +52,22 @@ final class SidebarSettingsUITests: XCTestCase {
         XCTAssertTrue(file.exists, "面板全部隐藏后文件仍可见")
         XCTAssertFalse(main.buttons["sidebar.trash"].exists)
 
+        XCTAssertTrue(tagButton.exists)
+        settings.selectSettingsPage("布局与工具栏")
+        XCTAssertEqual(tagToggle.value as? Int, 1)
+        tagToggle.click()
+        XCTAssertTrue(tagButton.waitForNonExistence(timeout: 4))
         settings.buttons["settings-profiles"].click()
         let picker = settings.popUpButtons["settings-profile"]
         picker.click()
         app.menuItems["工作"].click()
+        XCTAssertTrue(tagButton.waitForExistence(timeout: 4))
         for (_, identifier) in panels {
             XCTAssertTrue(sidebar[identifier].waitForExistence(timeout: 4), identifier)
         }
         picker.click()
         app.menuItems["原方案"].click()
+        XCTAssertTrue(tagButton.waitForNonExistence(timeout: 4))
         for (_, identifier) in panels {
             XCTAssertTrue(sidebar[identifier].waitForNonExistence(timeout: 4), identifier)
         }
@@ -67,6 +76,9 @@ final class SidebarSettingsUITests: XCTestCase {
         settings.radioButtons["侧边栏"].click()
         settings.checkBoxes["layout.sidebarLocations"].click()
         XCTAssertTrue(main.buttons["sidebar.trash"].waitForExistence(timeout: 4), "恢复位置列表")
+        settings.selectSettingsPage("布局与工具栏")
+        tagToggle.click()
+        XCTAssertTrue(tagButton.waitForExistence(timeout: 4))
         app.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(settings.waitForNonExistence(timeout: 4), "关闭设置")
         XCTAssertTrue(switcher.wait(for: \.isHittable, toEqual: true, timeout: 4), main.toolbars.debugDescription)
@@ -82,8 +94,10 @@ final class SidebarSettingsUITests: XCTestCase {
         let floating = narrow.toolbars.buttons["floatingSidebar"]
         XCTAssertTrue(floating.wait(for: \.isHittable, toEqual: true, timeout: 4), narrow.toolbars.debugDescription)
         XCTAssertTrue(narrow.workspaceSwitcher.isHittable, narrow.toolbars.debugDescription)
+        XCTAssertTrue(narrow.buttons["statusTagRules"].wait(for: \.isHittable, toEqual: true, timeout: 4))
         floating.click()
         XCTAssertTrue(app.popovers.buttons["sidebar.trash"].waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(app.popovers.buttons["sidebar.tag.rules"].exists)
         XCTAssertFalse(app.popovers.buttons["sidebar.section.tree"].exists)
         XCTAssertFalse(app.popovers.descendants(matching: .any)["sidebarWorkspace"].exists)
     }
