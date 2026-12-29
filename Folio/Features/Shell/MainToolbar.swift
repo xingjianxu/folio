@@ -20,8 +20,16 @@ struct MainToolbar: ToolbarContent {
         ToolbarButtons(context: context, isInspectorPresented: $isInspectorPresented)
     }
 
+    // Reserve a capped title plus the symbol and menu arrow, or just the latter two.
+    private var compactSwitcher: Bool { availableWidth < 490 }
+
+    private var remainingWidth: CGFloat {
+        guard context.spaces != nil else { return availableWidth }
+        return availableWidth - (compactSwitcher ? 54 : 132)
+    }
+
     private var showsLabels: Bool {
-        availableWidth >= 740 && SettingsStore.shared.active[.toolbarLabels] == .flag(true)
+        remainingWidth >= 740 && SettingsStore.shared.active[.toolbarLabels] == .flag(true)
     }
 
     // Leave room for navigation, the trailing icon group and native toolbar insets.
@@ -29,10 +37,10 @@ struct MainToolbar: ToolbarContent {
         if let controls {
             // Custom items can also include text, spacers and user-defined groups.
             let itemWidth: CGFloat = mode == .icons ? 42 : 108
-            return max(124, availableWidth - 96 - CGFloat(controls.count) * itemWidth)
+            return max(86, remainingWidth - 96 - CGFloat(controls.count) * itemWidth)
         }
         let reserve: CGFloat = showsLabels ? 662 : (compact ? 246 : 256)
-        return max(86, availableWidth - reserve)
+        return max(86, remainingWidth - reserve)
     }
 
     var body: some ToolbarContent {
@@ -69,9 +77,23 @@ struct MainToolbar: ToolbarContent {
                 }
             }
         } else {
-            ToolbarItemGroup(placement: .navigation) {
-                ForEach(ToolbarLayout.navigationActions, id: \.self) { action in
-                    standard(action, iconWidth: nil)
+            if tight {
+                // With both switchers in a narrow window, native inter-item padding
+                // would push the workspace button into the toolbar overflow menu.
+                ToolbarItem(placement: .navigation) {
+                    HStack(spacing: 0) {
+                        ForEach(ToolbarLayout.navigationActions, id: \.self) { action in
+                            standard(action, iconWidth: iconWidth)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 16))
+                }
+            } else {
+                ToolbarItemGroup(placement: .navigation) {
+                    ForEach(ToolbarLayout.navigationActions, id: \.self) { action in
+                        standard(action, iconWidth: nil)
+                    }
                 }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -90,9 +112,20 @@ struct MainToolbar: ToolbarContent {
                 .tint(.primary)
             }
         }
+        if let spaces = context.spaces {
+            let switcher = ToolbarItem(placement: .primaryAction) {
+                ToolbarSpaceSwitcher(spaces: spaces, compact: compactSwitcher)
+            }
+            if #available(macOS 26.1, iOS 27.0, *) {
+                switcher.visibilityPriority(.high)
+            } else {
+                switcher
+            }
+        }
     }
 
-    private var iconWidth: CGFloat { compact ? 32 : 36 }
+    private var tight: Bool { remainingWidth < 330 }
+    private var iconWidth: CGFloat { tight ? 25 : (compact ? 32 : 36) }
 
     private var viewMenu: some View {
         Menu("视图", systemImage: "list.bullet") {

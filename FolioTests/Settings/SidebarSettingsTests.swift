@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct SidebarSettingsTests {
     private let panels: [SettingKey] = [
-        .sidebarWorkspace, .sidebarFavorites, .sidebarCollections, .sidebarLocations, .sidebarTree, .sidebarTagRules
+        .sidebarFavorites, .sidebarCollections, .sidebarLocations, .sidebarTree, .sidebarTagRules
     ]
 
     @Test func panelChoicesAreIndependentAndPersistPerProfile() throws {
@@ -48,12 +48,12 @@ struct SidebarSettingsTests {
         try store.applyJSON(Data(#"{"version":1,"values":{"appearance.mode":"dark"}}"#.utf8))
         #expect(panels.allSatisfy { store.active[$0] == .flag(true) })
         try store.applyJSON(Data(#"{"version":1,"values":{"layout.showSingleSpace":false}}"#.utf8))
-        #expect(store.active.overrides == [.sidebarWorkspace: .flag(false)])
-        let mixed = #"{"version":1,"values":{"layout.showSingleSpace":false,"layout.sidebarWorkspace":true}}"#
+        #expect(store.active.overrides.isEmpty)
+        let mixed = #"{"version":1,"values":{"layout.showSingleSpace":false,"layout.sidebarWorkspace":true,"layout.sidebarTree":false}}"#
         try store.applyJSON(Data(mixed.utf8))
-        #expect(store.active[.sidebarWorkspace] == .flag(true))
+        #expect(store.active.overrides == [.sidebarTree: .flag(false)])
         let original = store.document
-        for key in panels.map(\.rawValue) + ["layout.showSingleSpace"] {
+        for key in panels.map(\.rawValue) + ["layout.showSingleSpace", "layout.sidebarWorkspace"] {
             let invalid = """
             {"version":1,"values":{"appearance.mode":"dark","\(key)":1}}
             """

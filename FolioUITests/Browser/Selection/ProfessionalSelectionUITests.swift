@@ -86,7 +86,7 @@ final class ProfessionalSelectionUITests: XCTestCase {
         let window = app.windows.firstMatch
         XCTAssertTrue(window.outlineRows.staticTexts["A.txt"].waitForExistence(timeout: 8))
         createSpace("Studio", in: app)
-        let menu = window.descendants(matching: .any)["sidebarWorkspace"]
+        let menu = window.workspaceSwitcher
         menu.click()
         menu.menuItems["编辑当前空间…"].click()
         let picker = app.popUpButtons["spaceSelectionMode"]

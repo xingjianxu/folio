@@ -68,7 +68,7 @@ final class LayoutPresetUITests: XCTestCase {
         defer { app.terminate() }
         let window = app.windows.firstMatch
         let rows = window.outlineRows.staticTexts
-        let space = window.descendants(matching: .any)["sidebarWorkspace"]
+        let space = window.workspaceSwitcher
 
         func enter(_ folder: String) {
             XCTAssertTrue(rows[folder].waitForExistence(timeout: 8), window.debugDescription)

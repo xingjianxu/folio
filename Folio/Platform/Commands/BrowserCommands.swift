@@ -83,7 +83,7 @@ struct BrowserCommands: Commands {
             button(.fullSearch(""))
             if let spaces {
                 Menu("工作空间") {
-                    SpaceMenu(spaces: spaces, usesShortcuts: true)
+                    SpaceMenu(spaces: spaces)
                 }
                 .disabled(context?.acceptsCommands != true)
             }

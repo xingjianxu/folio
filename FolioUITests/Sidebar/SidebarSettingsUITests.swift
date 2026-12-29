@@ -11,7 +11,7 @@ final class SidebarSettingsUITests: XCTestCase {
         let first = UUID()
         let json = """
         {"version":2,"activeProfile":"\(first)","profiles":[
-          {"id":"\(first)","name":"原方案","values":{}},
+          {"id":"\(first)","name":"原方案","values":{"layout.sidebarWorkspace":false}},
           {"id":"\(UUID())","name":"工作","values":{}}
         ]}
         """
@@ -20,9 +20,10 @@ final class SidebarSettingsUITests: XCTestCase {
         defer { app.terminate() }
         let main = app.windows.containing(.button, identifier: "newLocationTab").firstMatch
         let file = main.outlineRows.staticTexts["Keep.txt"]
-        XCTAssertTrue(file.waitForExistence(timeout: 8))
+        XCTAssertTrue(file.waitForExistence(timeout: 8), "载入文件")
+        let switcher = main.workspaceSwitcher
+        XCTAssertTrue(switcher.wait(for: \.isHittable, toEqual: true, timeout: 4), main.toolbars.debugDescription)
         let panels = [
-            ("layout.sidebarWorkspace", "sidebarWorkspace"),
             ("layout.sidebarFavorites", "sidebar.section.favorites"),
             ("layout.sidebarCollections", "sidebar.section.collections"),
             ("layout.sidebarLocations", "sidebar.section.locations"),
@@ -32,9 +33,10 @@ final class SidebarSettingsUITests: XCTestCase {
         let sidebar = main.descendants(matching: .any)
         let settings = app.settingsWindow
         app.typeKey(",", modifierFlags: .command)
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), "打开设置")
         settings.selectSettingsPage("外观")
         settings.radioButtons["侧边栏"].click()
+        XCTAssertFalse(settings.checkBoxes["layout.sidebarWorkspace"].exists)
         for (key, identifier) in panels {
             let panel = sidebar[identifier]
             XCTAssertTrue(panel.exists, identifier)
@@ -43,7 +45,7 @@ final class SidebarSettingsUITests: XCTestCase {
             toggle.click()
             XCTAssertTrue(panel.waitForNonExistence(timeout: 4), identifier)
         }
-        XCTAssertTrue(file.exists)
+        XCTAssertTrue(file.exists, "面板全部隐藏后文件仍可见")
         XCTAssertFalse(main.buttons["sidebar.trash"].exists)
 
         settings.buttons["settings-profiles"].click()
@@ -62,20 +64,24 @@ final class SidebarSettingsUITests: XCTestCase {
         settings.selectSettingsPage("外观")
         settings.radioButtons["侧边栏"].click()
         settings.checkBoxes["layout.sidebarLocations"].click()
-        XCTAssertTrue(main.buttons["sidebar.trash"].waitForExistence(timeout: 4))
+        XCTAssertTrue(main.buttons["sidebar.trash"].waitForExistence(timeout: 4), "恢复位置列表")
         app.typeKey("w", modifierFlags: .command)
-        XCTAssertTrue(settings.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 4), "关闭设置")
+        XCTAssertTrue(switcher.wait(for: \.isHittable, toEqual: true, timeout: 4), main.toolbars.debugDescription)
         app.terminate()
         app.launch()
-        XCTAssertTrue(file.waitForExistence(timeout: 8))
+        XCTAssertTrue(file.waitForExistence(timeout: 8), "重启后载入文件")
         for (key, identifier) in panels {
             XCTAssertEqual(sidebar[identifier].exists, key == "layout.sidebarLocations", identifier)
         }
         let narrow = app.windows.firstMatch
         resizeWindow(narrow, toWidth: 520)
         defer { resizeWindow(narrow, toWidth: 720) }
-        narrow.buttons["floatingSidebar"].click()
-        XCTAssertTrue(app.popovers.buttons["sidebar.trash"].waitForExistence(timeout: 4))
+        let floating = narrow.toolbars.buttons["floatingSidebar"]
+        XCTAssertTrue(floating.wait(for: \.isHittable, toEqual: true, timeout: 4), narrow.toolbars.debugDescription)
+        XCTAssertTrue(narrow.workspaceSwitcher.isHittable, narrow.toolbars.debugDescription)
+        floating.click()
+        XCTAssertTrue(app.popovers.buttons["sidebar.trash"].waitForExistence(timeout: 4), app.debugDescription)
         XCTAssertFalse(app.popovers.buttons["sidebar.section.tree"].exists)
         XCTAssertFalse(app.popovers.descendants(matching: .any)["sidebarWorkspace"].exists)
     }

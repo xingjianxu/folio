@@ -4,7 +4,6 @@ struct SidebarView: View {
     let browser: BrowserState
     let tree: DirectoryTree
     let space: SpaceConfiguration
-    @Environment(SpaceSwitcher.self) private var spaces: SpaceSwitcher?
     @Environment(CollectionNavigator.self) private var collections: CollectionNavigator?
     @Environment(TagSession.self) private var tags: TagSession?
 
@@ -25,26 +24,8 @@ struct SidebarView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let spaces, SettingsStore.shared.active[.sidebarWorkspace] == .flag(true) {
-                Menu {
-                    SpaceMenu(spaces: spaces)
-                } label: {
-                    Label(space.name, systemImage: space.icon)
-                        .foregroundStyle(.primary, space.tint)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .menuStyle(.borderlessButton)
-                .padding([.horizontal, .top], FolioVisualStyle.Spacing.medium)
-                .accessibilityIdentifier("sidebarWorkspace")
-                .accessibilityLabel("切换工作空间")
-                .accessibilityValue(space.name)
-                .help("切换工作空间，也可在命令中心输入 @")
-            }
-            ScrollViewReader { proxy in
-                sidebar(proxy)
-            }
+        ScrollViewReader { proxy in
+            sidebar(proxy)
         }
         .onChange(of: browser.currentLocation, initial: true) { _, location in
             guard let location else { return }

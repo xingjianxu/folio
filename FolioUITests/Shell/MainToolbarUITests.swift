@@ -2,6 +2,37 @@ import XCTest
 
 final class MainToolbarUITests: XCTestCase {
     @MainActor
+    func testWorkspaceButtonFollowsInspectorAtAllWidths() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try fixture.start()
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let toolbar = window.toolbars.firstMatch
+        let menu = window.workspaceSwitcher
+        XCTAssertTrue(menu.waitForExistence(timeout: 7), toolbar.debugDescription)
+        defer { resizeWindow(window, toWidth: 720) }
+        for width in [900, 720, 640, 520] {
+            if width == 640 { window.buttons["newTaskTab"].click() }
+            resizeWindow(window, toWidth: width)
+            XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 3), toolbar.debugDescription)
+            let inspector = toolbar.buttons["toggleInspector"]
+            XCTAssertTrue(inspector.isHittable, toolbar.debugDescription)
+            XCTAssertLessThanOrEqual(inspector.frame.maxX, menu.frame.minX + 1, toolbar.debugDescription)
+            XCTAssertTrue(toolbar.buttons["editPath"].isHittable, toolbar.debugDescription)
+            if width <= 640 {
+                XCTAssertTrue(toolbar.descendants(matching: .any)["taskSwitcher"].isHittable, toolbar.debugDescription)
+            }
+            XCTAssertEqual(menu.value as? String, "默认空间")
+            menu.click()
+            XCTAssertTrue(menu.menuItems["默认空间"].exists, toolbar.debugDescription)
+            app.typeKey(.escape, modifierFlags: [])
+        }
+    }
+
+    @MainActor
     func testQuickLookFromViewMenuAtBothWindowWidthsAndInspectorClosePreservesSelection() {
         continueAfterFailure = false
         let app = launchFolio(arguments: ["-FolioTestWindowSizes"])

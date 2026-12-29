@@ -84,7 +84,7 @@ struct FolioThemeTests {
         let archive = try SettingsArchive(json: Data(contentsOf: url))
         #expect(archive.values == theme)
         let id = try store.createProfile(name: "Target")
-        try store.update([.sidebarWorkspace: .flag(false), .systemCommandCenter: .flag(true), .toolbarLabels: .flag(true),
+        try store.update([.sidebarFavorites: .flag(false), .systemCommandCenter: .flag(true), .toolbarLabels: .flag(true),
                           .chordTimeout: .integer(600), .appearance: .choice("light")])
         let original = store.active
         try store.importSettings(archive, groups: [.appearance], into: id)
