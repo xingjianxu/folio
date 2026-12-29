@@ -6,9 +6,16 @@ import UniformTypeIdentifiers
 final class SystemFileIcons {
     static let shared = SystemFileIcons()
     private let images = NSCache<NSString, NSImage>()
-    private let resources = NSCache<NSData, NSImage>()
+    private let resources = NSCache<ResourceKey, NSImage>()
     private let locations = NSCache<NSData, NSImage>()
     private lazy var folder = NSWorkspace.shared.icon(for: .folder)
+
+    private final class ResourceKey: NSObject {
+        let resource: FolioResource
+        init(_ resource: FolioResource) { self.resource = resource }
+        override var hash: Int { resource.hashValue }
+        override func isEqual(_ object: Any?) -> Bool { (object as? ResourceKey)?.resource == resource }
+    }
 
     init() {
         images.countLimit = 256
@@ -20,8 +27,8 @@ final class SystemFileIcons {
         icon(for: resource, kind: .application) ?? NSWorkspace.shared.icon(for: .applicationBundle)
     }
 
-    func icon(forDirectory resource: FolioResource?) -> NSImage {
-        icon(for: resource, kind: .directory) ?? folder
+    func icon(forDirectory resource: FolioResource?, cachedOnly: Bool = false) -> NSImage {
+        icon(for: resource, kind: .directory, cachedOnly: cachedOnly) ?? folder
     }
 
     /// Do not ask Launch Services or the filesystem about a transient list row.
@@ -36,9 +43,9 @@ final class SystemFileIcons {
         guard let resource, resource.id.source.sourceID == "local", resource.browserKind == kind,
               resource.capabilities.read, resource.capabilities.list,
               (try? resource.validate()) != nil,
-              let path = String(data: resource.address.local.path, encoding: .utf8),
-              let key = try? JSONEncoder().encode(resource) as NSData else { return nil }
-        // The resource key includes the exact path, identity and modification time.
+              let path = String(data: resource.address.local.path, encoding: .utf8) else { return nil }
+        // Compare the resource directly, including exact path, identity and modification time.
+        let key = ResourceKey(resource)
         if let cached = resources.object(forKey: key) { return cached }
         guard !cachedOnly else { return nil }
         let image = NSWorkspace.shared.icon(forFile: path)

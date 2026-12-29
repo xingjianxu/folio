@@ -124,14 +124,18 @@ final class SystemFileIconTests: XCTestCase {
 
         let url = FileManager.default.temporaryDirectory
         var folder = LocalDirectorySource.item(.with { $0.resource = directory(url) })
+        let generic = icons.icon(forDirectory: nil)
+        XCTAssertTrue(icons.icon(forDirectory: folder.resource, cachedOnly: true) === generic)
         XCTAssertNil(icons.cachedIcon(for: folder))
         let artwork = icons.icon(forDirectory: folder.resource)
         XCTAssertTrue(icons.cachedIcon(for: folder) === artwork)
+        XCTAssertTrue(icons.icon(forDirectory: folder.resource, cachedOnly: true) === artwork)
         folder.resource?.capabilities.read = false
         XCTAssertNil(icons.cachedIcon(for: folder))
         folder.resource?.capabilities.read = true
         folder.resource?.modifiedUnixMillis = 123
         XCTAssertNil(icons.cachedIcon(for: folder))
+        XCTAssertTrue(icons.icon(forDirectory: folder.resource, cachedOnly: true) === generic)
     }
 
     @MainActor

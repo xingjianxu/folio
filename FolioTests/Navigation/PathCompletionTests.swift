@@ -99,6 +99,67 @@ struct PathCompletionTests {
         #expect(client.requests.count == 1)
     }
 
+    @Test func siblingChoicesCoverAllPagesAndOnlyReuseStableNames() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["Skip.txt"]) { browser, folder in
+            let files = FileManager.default
+            let client = try #require(browser.localFiles)
+            let location = try #require(browser.visibleItems.compactMap(\.destination).first)
+            let current = try #require(BreadcrumbPath(location: location).components.last)
+            let directories = SiblingDirectories()
+            let count = DirectoryWindow.size + 9
+            for index in 0..<count {
+                try files.createDirectory(at: folder.appending(path: "Peer \(index)"), withIntermediateDirectories: false)
+            }
+            let first = try await directories.load(for: current, using: client)
+            #expect(first.map(\.place.name) == (0..<count).map { "Peer \($0)" })
+            let peer = try #require(first.first)
+            let others = try await directories.load(for: peer.place, using: client)
+            #expect(others.count == count)
+            #expect(!others.contains { $0.id == peer.id })
+            #expect(others.contains { $0.id == current.id })
+
+            let request = PathCompletion(siblingsOf: current)
+            #expect(try await request.choices(using: client).reusable)
+            try files.createDirectory(at: folder.appending(path: "Photos.localized"), withIntermediateDirectories: false)
+            let localized = try await request.choices(using: client)
+            #expect(!localized.reusable)
+            #expect(localized.items.count == count + 1)
+        }
+    }
+
+    @Test func siblingCacheRejectsOtherSourcesRevokedAccessAndReplacedFolders() async throws {
+        try await LocalBrowserFixture.withBrowser(files: []) { browser, folder in
+            let files = FileManager.default
+            let client = try #require(browser.localFiles)
+            let location = try #require(browser.visibleItems.compactMap(\.destination).first)
+            let current = try #require(BreadcrumbPath(location: location).components.last)
+            let directories = SiblingDirectories()
+            let peer = folder.appending(path: "Peer")
+            try files.createDirectory(at: peer, withIntermediateDirectories: false)
+            let initial = try await directories.load(for: current, using: client)
+            let choice = try #require(initial.first)
+            let foreign = FolioContext(dataDirectory: folder.deletingLastPathComponent().appending(path: "other"))
+            await #expect(throws: DirectoryFailure.self) {
+                try await directories.load(for: current, using: LocalDirectorySource(context: foreign))
+            }
+            try files.setAttributes([.posixPermissions: 0o100], ofItemAtPath: folder.path)
+            defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+            await #expect(throws: DirectoryFailure.self) { try await directories.load(for: current, using: client) }
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try files.moveItem(at: peer, to: folder.appending(path: "Moved"))
+            try files.createDirectory(at: peer, withIntermediateDirectories: false)
+
+            let before = browser.currentLocation
+            browser.navigate(to: choice.place.location, expecting: try SavedResource(choice.resource))
+            await browser.loadPending()
+            #expect(browser.currentLocation == before)
+            #expect(browser.errorMessage != nil)
+            let fresh = try await directories.load(for: current, using: client)
+            #expect(fresh.map(\.place.name) == ["Moved", "Peer"])
+            #expect(fresh.last?.resource.id != choice.resource.id)
+        }
+    }
+
     private final class Pages: DirectoryEventClient {
         var requests: [DirectoryPageQuery] = []
         var stale = false
