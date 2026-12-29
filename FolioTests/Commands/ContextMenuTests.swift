@@ -129,6 +129,45 @@ struct ContextMenuTests {
         }
     }
 
+    @Test func openWithQueriesTheClickedFileOnlyWhenRequested() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.png"]) { browser, folder in
+            let first = try #require(browser.visibleItems.first { $0.name == "A.txt" })
+            let second = try #require(browser.visibleItems.first { $0.name == "B.png" })
+            let app = folder.appending(path: "Example.app")
+            var requests: [URL] = []
+            @MainActor func choices(_ item: BrowserItem) throws -> NSMenu {
+                let target = try #require(ContextMenuTarget(browser: browser, item: item, layout: nil, presentation: nil))
+                let fileMenu = FileMenu(target: target, preview: nil, applications: { url in
+                    requests.append(url)
+                    return (app, [app])
+                })
+                let menu = fileMenu.makeMenu(settings: .init())
+                return try #require(menu.item(withTitle: "打开方式")?.submenu)
+            }
+
+            browser.select([first.id])
+            let stale = try choices(first)
+            let current = try choices(second)
+            #expect(requests.isEmpty)
+            current.delegate?.menuNeedsUpdate?(current)
+            current.delegate?.menuNeedsUpdate?(current)
+            #expect(requests == [folder.appending(path: "B.png")])
+            #expect(current.items.first?.title == "Example（默认）")
+            #expect(current.items.last?.title == "其他应用…")
+            #expect(browser.selectedIDs == [first.id])
+
+            browser.select([first.id, second.id])
+            stale.delegate?.menuNeedsUpdate?(stale)
+            current.performActionForItem(at: 0)
+            #expect(browser.selectedIDs == [first.id, second.id])
+            #expect(!browser.isOpening)
+            let multiple = try choices(second)
+            multiple.delegate?.menuNeedsUpdate?(multiple)
+            #expect(multiple.items.last?.title == "其他应用…")
+            #expect(requests.count == 1)
+        }
+    }
+
     @Test func multipleSelectionAndBackgroundUseDifferentCommands() async throws {
         try await LocalBrowserFixture.withBrowser(files: ["First.txt", "Second.txt"]) { browser, _ in
             let files = browser.visibleItems.filter { $0.kind == .file }

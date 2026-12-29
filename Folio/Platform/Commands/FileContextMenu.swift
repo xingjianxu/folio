@@ -189,6 +189,10 @@ extension NSMenu {
 struct FileMenu {
     let target: ContextMenuTarget
     let preview: ((BrowserItem.ID) -> Void)?
+    var applications: @MainActor (URL) -> (preferred: URL?, candidates: [URL]) = { url in
+        let workspace = NSWorkspace.shared
+        return (workspace.urlForApplication(toOpen: url), workspace.urlsForApplications(toOpen: url))
+    }
 
     func makeMenu(settings: ContextMenuSettings = SettingsStore.shared.active.contextMenus) -> NSMenu {
         let layout = settings[target.menuScope]
@@ -335,17 +339,21 @@ struct FileMenu {
     }
 
     private func openWithMenu() -> NSMenuItem {
-        let choices = NSMenu()
+        let choices = OpenWithMenu()
+        choices.autoenablesItems = false
         let recent = BrowserOpen.shared.recentApplications
-        if target.items.count == 1, target.items.first?.kind == .file, let url = target.urls?.first {
-            let workspace = NSWorkspace.shared
-            let preferred = workspace.urlForApplication(toOpen: url)
-            let applications = workspace.urlsForApplications(toOpen: url).filter { !recent.contains($0) }
-            for app in applications {
-                let label = app.deletingPathExtension().lastPathComponent + (app == preferred ? "（默认）" : "")
-                choices.addItem(ActionItem(label) { target.perform(.open, openWith: .application(app)) })
+        if target.items.count == 1, target.items.first?.kind == .file {
+            choices.delegate = choices
+            choices.load = { [target, applications] menu in
+                guard target.allows(.open), let url = target.urls?.first else { return }
+                let (preferred, candidates) = applications(url)
+                let apps = candidates.filter { !recent.contains($0) }
+                for (index, app) in apps.enumerated() {
+                    let label = app.deletingPathExtension().lastPathComponent + (app == preferred ? "（默认）" : "")
+                    menu.insertItem(ActionItem(label) { target.perform(.open, openWith: .application(app)) }, at: index)
+                }
+                if !apps.isEmpty { menu.insertItem(.separator(), at: apps.count) }
             }
-            if !applications.isEmpty { choices.addItem(.separator()) }
         }
         if !recent.isEmpty {
             choices.addItem(.sectionHeader(title: "最近使用的应用"))
@@ -361,6 +369,18 @@ struct FileMenu {
         item.submenu = choices
         item.isEnabled = target.allows(.open)
         return item
+    }
+}
+
+// AppKit requests submenu content on demand and holds its delegate weakly.
+// Consume the lookup once per context menu, even if tracking re-enters it.
+private final class OpenWithMenu: NSMenu, NSMenuDelegate {
+    var load: ((NSMenu) -> Void)?
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let populate = load
+        load = nil
+        populate?(menu)
     }
 }
 
