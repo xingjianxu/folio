@@ -247,6 +247,7 @@ struct SettingsHistoryView: View {
 private extension SettingKey {
     func title(for value: SettingValue) -> String {
         switch value {
+        case .locationItems(let items): return items.visible.isEmpty ? "全部隐藏" : items.enabled.map(\.title).joined(separator: "、")
         case .contextMenus(let menus): return "已修改 \(menus.overrides.count) 个右键菜单"
         case .pointerMappings(let mappings): return "\(mappings.count) 条自定义鼠标映射"
         case .shortcuts(let tables): return "\(tables.rows.count) 个快捷键绑定"

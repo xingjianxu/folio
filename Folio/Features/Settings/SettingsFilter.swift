@@ -34,6 +34,7 @@ private extension SettingKey {
         switch value {
         case let .flag(enabled): fields.append(String(enabled))
         case let .integer(number): fields.append(String(number))
+        case .locationItems: fields += SidebarPlace.allCases.map(\.title)
         case .contextMenus: fields += MenuScope.allCases.map(\.title)
         case .pointerMappings: fields += PointerMappings.Action.allCases.map(\.title)
         case .shortcuts(let tables): fields += tables.rows.map(\.keyTitle) + ShortcutCatalog.commands.map { $0.result(in: nil).title }
@@ -42,6 +43,7 @@ private extension SettingKey {
         case .choice: break
         }
         switch definition.control {
+        case .locationItems: fields += ["拖拽", "排序", "存储设备", "U 盘"]
         case .contextMenus: fields += ["子菜单", "系统服务", "条件显示", "Option"]
         case .pointerMappings: fields += ["轨迹", "手势", "侧键", "面板", "对象", "捏合", "旋转"]
         case .shortcuts: fields += ["按键反查", "键位", "冲突", "连续按键"]

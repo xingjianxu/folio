@@ -8,9 +8,6 @@ struct SidebarView: View {
     @Environment(CollectionNavigator.self) private var collections: CollectionNavigator?
     @Environment(TagSession.self) private var tags: TagSession?
 
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var showsTrash = false
     @State private var collapsed: Set<SectionID> = []
 
     private typealias Sample = SampleDirectorySource
@@ -48,9 +45,6 @@ struct SidebarView: View {
             ScrollViewReader { proxy in
                 sidebar(proxy)
             }
-        }
-        .sheet(isPresented: $showsTrash) {
-            TrashBrowser(browser: browser)
         }
         .onChange(of: browser.currentLocation, initial: true) { _, location in
             guard let location else { return }
@@ -125,20 +119,7 @@ struct SidebarView: View {
     @ViewBuilder
     private var locations: some View {
         if browser.isLive {
-            if let start = browser.initialLocation {
-                location(start, icon: "house", title: "起始目录")
-                if let root = start.replacingPath(Data("/".utf8)) {
-                    location(root, icon: "desktopcomputer", title: "本机")
-                }
-            }
-            Button {
-                showsTrash = true
-            } label: {
-                FolioDensityLabel(title: "废纸篓", systemImage: "trash")
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("sidebar.trash")
+            SidebarLocations(browser: browser)
         } else {
             location(Sample.empty)
             location(Sample.unreadable, icon: "folder.badge.questionmark")
@@ -163,30 +144,41 @@ struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func location(_ id: BrowserLocation, icon: String? = nil, title: String? = nil) -> some View {
-        if let name = title ?? Sample.places.first(where: { $0.location == id })?.name {
-            let selected = browser.currentLocation == id
-            Button {
-                browser.navigate(to: id)
-            } label: {
-                Group {
-                    if let icon {
-                        FolioDensityLabel(title: name, systemImage: icon)
-                    } else {
-                        FolioDensityLabel(title: Text(name), fileIcon: Image(directoryAt: id))
-                    }
+    private func location(_ id: BrowserLocation, icon: String? = nil) -> some View {
+        if let name = Sample.places.first(where: { $0.location == id })?.name {
+            SidebarDirectoryButton(browser: browser, target: id) {
+                if let icon {
+                    FolioDensityLabel(title: name, systemImage: icon)
+                } else {
+                    FolioDensityLabel(title: Text(name), fileIcon: Image(directoryAt: id))
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .modifier(FolioSelectionStyle(
-                isSelected: selected, isFocused: false,
-                boundaries: .init(contrast: contrast, reduceTransparency: reduceTransparency)
-            ))
-            .overlay { if selected { SidebarSelectionOutline() } }
-            .accessibilityValue(selected ? "已选中" : "")
-            .accessibilityIdentifier("sidebar.\(id.id)")
         }
+    }
+}
+
+struct SidebarDirectoryButton<Label: View>: View {
+    let browser: BrowserState
+    let target: BrowserLocation
+    @ViewBuilder let label: () -> Label
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let selected = browser.currentLocation == target
+        Button {
+            browser.navigate(to: target)
+        } label: {
+            label().contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .modifier(FolioSelectionStyle(
+            isSelected: selected, isFocused: false,
+            boundaries: .init(contrast: contrast, reduceTransparency: reduceTransparency)
+        ))
+        .overlay { if selected { SidebarSelectionOutline() } }
+        .accessibilityValue(selected ? "已选中" : "")
+        .accessibilityIdentifier("sidebar.\(target.id)")
     }
 }
 

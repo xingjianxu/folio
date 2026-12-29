@@ -12,6 +12,7 @@ enum SettingGroup: String, CaseIterable {
 }
 
 enum SettingValue: Equatable {
+    case locationItems(SidebarLocationSettings)
     case contextMenus(ContextMenuSettings)
     case pointerMappings(PointerMappings)
     case shortcuts(ShortcutOverrides)
@@ -34,6 +35,7 @@ struct SettingOption: Identifiable {
 
 struct SettingDefinition {
     enum Control {
+        case locationItems
         case contextMenus
         case pointerMappings
         case shortcuts
@@ -56,6 +58,7 @@ struct SettingDefinition {
 
     var defaultValue: SettingValue {
         switch control {
+        case .locationItems: .locationItems(.init())
         case .contextMenus: .contextMenus(.init())
         case .pointerMappings: .pointerMappings(.init())
         case .shortcuts: .shortcuts(.init())
@@ -69,6 +72,7 @@ struct SettingDefinition {
 
     func accepts(_ value: SettingValue) -> Bool {
         switch (control, value) {
+        case (.locationItems, .locationItems): true
         case let (.contextMenus, .contextMenus(settings)): settings.isValid
         case (.pointerMappings, .pointerMappings): true
         case let (.shortcuts, .shortcuts(tables)): tables.isValid
@@ -101,6 +105,7 @@ enum SettingKey: String, CaseIterable, Identifiable {
     case sidebarFavorites = "layout.sidebarFavorites"
     case sidebarCollections = "layout.sidebarCollections"
     case sidebarLocations = "layout.sidebarLocations"
+    case locationItems = "layout.locationItems"
     case sidebarTree = "layout.sidebarTree"
     case sidebarTagRules = "layout.sidebarTagRules"
     case toolbarLabels = "toolbar.showLabels"
@@ -155,6 +160,7 @@ enum SettingKey: String, CaseIterable, Identifiable {
         case .sidebarFavorites: .init(.layout, "显示收藏夹", .toggle(true))
         case .sidebarCollections: .init(.layout, "显示集合", .toggle(true))
         case .sidebarLocations: .init(.layout, "显示位置", .toggle(true))
+        case .locationItems: .init(.layout, "位置项目", .locationItems)
         case .sidebarTree: .init(.layout, "显示目录树", .toggle(true))
         case .sidebarTagRules: .init(.layout, "显示规则打标", .toggle(true))
         case .toolbarLabels: .init(.toolbar, "显示按钮名称", .toggle(false))

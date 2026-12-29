@@ -44,6 +44,8 @@ struct SettingRow: View {
     @ViewBuilder
     private var control: some View {
         switch (key.definition.control, value) {
+        case let (.locationItems, .locationItems(items)):
+            SidebarLocationSettingsButton(count: items.visible.count)
         case let (.pointerMappings, .pointerMappings(mappings)):
             PointerSettingsButton(mappings: mappings)
         case let (.contextMenus, .contextMenus(settings)):

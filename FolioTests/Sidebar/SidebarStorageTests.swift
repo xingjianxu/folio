@@ -1,0 +1,45 @@
+import Foundation
+import Testing
+@testable import Folio
+
+struct SidebarStorageTests {
+    @Test func distinguishesDiskImagesSDCardsAndNetworkShares() {
+        #expect(SidebarStorage.category(local: true, internalDrive: true, removable: false, model: "SSD") == .internalDisks)
+        #expect(SidebarStorage.category(local: true, internalDrive: false, removable: false, model: "SSD") == .externalDisks)
+        #expect(SidebarStorage.category(local: true, internalDrive: true, removable: true, model: nil) == .externalDisks)
+        #expect(SidebarStorage.category(local: true, internalDrive: false, removable: true, model: "Disk Image") == .diskImages)
+        #expect(SidebarStorage.category(local: false, internalDrive: false, removable: false, model: nil) == .network)
+    }
+
+    @Test func rootIsNotRepeatedAndHiddenCategoriesStayAbsent() async {
+        let empty = await SidebarStorage.read([])
+        #expect(empty.rows(for: .internalDisks, showingComputer: false).isEmpty)
+        let snapshot = await SidebarStorage.read([.internalDisks, .externalDisks])
+        #expect(snapshot.rows(for: .network, showingComputer: false).isEmpty)
+        let drives: [SidebarPlace] = [.internalDisks, .externalDisks]
+        let original = drives.flatMap { snapshot.rows(for: $0, showingComputer: false) }
+        #expect(original.filter { $0.url.path == "/" }.count == 1)
+        let filtered = drives.flatMap { snapshot.rows(for: $0, showingComputer: true) }
+        #expect(filtered.map(\.id) == original.filter { $0.url.path != "/" }.map(\.id))
+    }
+
+    @Test func cloudEntriesRequireAvailableVisibleDirectories() throws {
+        let library = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let files = FileManager.default
+        defer { try? files.removeItem(at: library) }
+        let cloud = library.appending(path: "CloudStorage/Work")
+        let iCloud = library.appending(path: "Mobile Documents/com~apple~CloudDocs")
+        let all: Set<SidebarPlace> = [.iCloud, .cloudStorage]
+        #expect(SidebarStorage.cloudDrives(in: library, enabled: all).isEmpty)
+        for folder in [iCloud, cloud, library.appending(path: "CloudStorage/.cache")] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try Data().write(to: library.appending(path: "CloudStorage/readme"))
+        let entries = SidebarStorage.cloudDrives(in: library, enabled: all)
+        #expect(entries.map(\.place) == [.iCloud, .cloudStorage])
+        #expect(entries.map(\.url.lastPathComponent) == [iCloud.lastPathComponent, cloud.lastPathComponent])
+        #expect(SidebarStorage.cloudDrives(in: library, enabled: [.cloudStorage]).map(\.place) == [.cloudStorage])
+        try files.removeItem(at: cloud)
+        #expect(SidebarStorage.cloudDrives(in: library, enabled: all).map(\.place) == [.iCloud])
+    }
+}
