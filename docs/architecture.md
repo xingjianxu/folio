@@ -18,11 +18,13 @@
 
 日常版使用 `~/Library/Application Support/FolioNative/`，Debug 使用 `~/Library/Application Support/FolioNative-Debug/`。测试通过独立的临时目录运行。每个目录有自己的 `library-id`，用来识别文件引用和历史的归属。文件布局见[数据归属](data-model.md#数据归属)。
 
-关闭窗口只结束对应视图的订阅，应用和文件任务继续运行。菜单栏与浏览窗口使用同一份任务列表和消息，可从菜单栏或 Dock 重新打开窗口。
+关闭主窗口时直接结束该窗口的终端会话及对应视图的订阅。其他窗口、应用和文件任务继续运行。菜单栏与浏览窗口使用同一份任务列表和消息，可从菜单栏或 Dock 重新打开窗口。
 
 按 ⌘Q 时，[应用代理](../Folio/App/FolioApplicationDelegate.swift)先检查未保存的编辑，再检查文件任务与终端。取消退出可保留当前工作。确认退出后，应用停止接受新任务，等待进行中的文件写入停下并保存可恢复的进度，关闭终端会话后退出。下次打开可重新处理待决冲突，其他未完成的任务先进入[核对与恢复](product-design.md#任务执行与异常恢复)。
 
-终端通过 SwiftTerm 与用户的交互式 Shell 工作。关闭应用会结束应用管理的会话。真实目录参与[终端联动](design-system.md#面板联动)，压缩包和集合等虚拟位置沿用原工作目录。前台程序运行期间暂停同步目录。
+主窗口通过 AppKit 的 `NSSplitViewController` 在浏览区底部放置可折叠的工具面板。[窗口会话](../Folio/Features/Workspace/WindowSession.swift)管理面板和终端标签，窗口快照仅记录面板高度。读取旧窗口或预设时移除终端节点并保留其余分支。恢复布局不会启动 Shell。
+
+终端通过 SwiftTerm 与交互式 Shell 工作。真实目录参与[终端联动](design-system.md#面板联动)，压缩包和集合等虚拟位置可以查看已有会话，沿用原工作目录，不能新建会话。前台程序运行期间暂停同步目录。
 
 ## 读取与变更
 

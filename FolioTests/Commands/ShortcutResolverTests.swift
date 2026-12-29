@@ -151,3 +151,38 @@ struct ShortcutResolverTests {
         #expect(resolver.bindings == ShortcutPreset.defaults)
     }
 }
+
+extension ShortcutResolverTests {
+    @Test func terminalCommandsWorkInProfessionalModeAndProtectShellInput() async throws {
+        try await LocalBrowserFixture.withBrowser(files: []) { browser, _ in
+            let window = WindowSession()
+            let panel = window.bottomPanel
+            defer { panel.closeAll() }
+            let layout = window.workspace.selectedTab.layout
+            let pane = PaneState(browser: browser)
+            layout.restore(.leaf(.browser(pane)), active: pane.id, target: nil)
+            pane.selectionMode = .professional
+            var context = CommandContext(layout: layout, presentation: CommandPresentation())
+            context.window = ShortcutWindow(session: window, favorites: FavoritePresentation()) { _ in }
+            let resolver = ShortcutResolver(profile: SettingsProfile())
+            let toggle = KeyboardShortcut("`", modifiers: .control)
+            let add = KeyboardShortcut("`", modifiers: [.control, .shift])
+            #expect(resolver.handle(toggle, in: context))
+            let first = try #require(panel.activeTerminal)
+            context.focus = .terminal
+            #expect(!resolver.handle(toggle, in: context, composing: true))
+            #expect(!resolver.handle(.init("c", modifiers: .control), in: context))
+            #expect(!resolver.handle(.init("k"), in: context))
+            #expect(resolver.handle(add, in: context))
+            #expect(resolver.handle(add, in: context, repeated: true))
+            #expect(panel.sessions.count == 2 && panel.activeTerminal !== first)
+            #expect(resolver.handle(toggle, in: context))
+            #expect(panel.tool == nil)
+            context.focus = .text
+            #expect(!resolver.handle(toggle, in: context))
+            context.focus = .browser
+            #expect(resolver.handle(toggle, in: context))
+            #expect(panel.sessions.count == 2 && panel.tool == .terminal)
+        }
+    }
+}

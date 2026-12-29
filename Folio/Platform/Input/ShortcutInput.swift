@@ -87,6 +87,12 @@ struct ShortcutInput: NSViewRepresentable {
         }
 
         func receive(_ key: KeyboardShortcut, repeated: Bool = false) -> Bool {
+            if let window, let source, window.attachedSheet == nil, !window.isSheet,
+               let terminal = window.firstResponder as? TerminalScreen {
+                var context = source.commands
+                context.focus = .terminal
+                return resolver?.handle(key, in: context, composing: terminal.hasMarkedText(), repeated: repeated) == true
+            }
             guard acceptsKeys, let source else {
                 cancel()
                 return false

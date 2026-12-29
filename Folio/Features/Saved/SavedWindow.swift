@@ -58,6 +58,27 @@ struct SavedTabs<Content: Codable>: Codable {
     }
 }
 
+/// Legacy terminal leaves can occur in both saved windows and layout presets.
+/// Decode them only long enough to promote their siblings in the saved tree.
+struct SavedTool: Codable {
+    private enum Legacy: Decodable { case terminal }
+    let content: ToolPane.Content?
+
+    init(_ content: ToolPane.Content) { self.content = content }
+
+    init(from decoder: Decoder) throws {
+        if (try? Legacy(from: decoder)) != nil {
+            content = nil
+        } else {
+            content = try ToolPane.Content(from: decoder)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try content?.encode(to: encoder)
+    }
+}
+
 private struct SavedTask: Codable {
     private struct Group: Codable {
         let name: String
@@ -81,7 +102,7 @@ private struct SavedTask: Codable {
     private struct Leaf: Codable {
         let id: UUID
         let tabs: SavedTabs<SavedBrowser?>?
-        var tool: ToolPane.Content?
+        var tool: SavedTool?
         var follow: ToolPane.Follow?
         var isFloating: Bool?
         var floatingFrame: CGRect?
@@ -116,7 +137,7 @@ private struct SavedTask: Codable {
                 Leaf(id: pane.id, tabs: SavedTabs(pane) { $0.permanentBrowser.savedBrowser },
                      membership: Membership(pane.link), selectionOverride: pane.selectionOverride)
             case let .tool(tool):
-                Leaf(id: tool.id, tabs: nil, tool: tool.content, follow: tool.follow,
+                Leaf(id: tool.id, tabs: nil, tool: SavedTool(tool.content), follow: tool.follow,
                      isFloating: tool.isFloating, floatingFrame: tool.floatingFrame)
             }
         }
@@ -144,7 +165,7 @@ private struct SavedTask: Codable {
         let browsers = leaves.filter { $0.tabs != nil }
         let fallback = browsers.first { $0.id == selected } ?? browsers.first
         if let fallback, leaves.allSatisfy({ $0.tabs != nil || $0.tool != nil }) {
-            tree = saved
+            tree = saved.keeping { $0.tabs != nil || $0.tool?.content != nil } ?? .leaf(fallback)
             active = fallback.id
             target = try fields.decodeIfPresent(UUID.self, forKey: .target)
         } else {
@@ -165,7 +186,7 @@ private struct SavedTask: Codable {
             links[id] = PaneLinkGroup(id: id, name: group.name, tint: group.tint, source: group.source)
         }
         let panes = tree.map { leaf -> PaneLeaf in
-            if let tool = leaf.tool {
+            if let tool = leaf.tool?.content {
                 let defaultFollow: ToolPane.Follow
                 if case .preview = tool { defaultFollow = .independent } else { defaultFollow = .automatic }
                 let panel = ToolPane(id: leaf.id, content: tool, follow: leaf.follow ?? defaultFollow)
@@ -193,6 +214,7 @@ private struct SavedTask: Codable {
 
 /// The job references belong to the window, independently of its spaces.
 struct SavedWindow: Codable {
+    var bottomPanelHeight: CGFloat?
     private(set) var activeSpaceID: UUID
     private var scenes: [UUID: SavedTabs<SavedTask>]
     private(set) var jobs: Set<SavedJob>

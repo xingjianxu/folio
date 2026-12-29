@@ -109,10 +109,17 @@ struct ShortcutWindow {
 
     func canRun(_ action: WindowAction, target: String?, in context: CommandContext) -> Bool {
         guard let layout = context.layout, session.workspace.selectedTab.layout === layout,
-              layout.activePane.browser === context.browser, context.focus == .browser else { return false }
+              layout.activePane.browser === context.browser else { return false }
         let pane = layout.activePane
         let browser = context.browser
         let workspace = session.workspace
+        if action == .terminal || action == .newTerminal {
+            guard context.focus == .browser || context.focus == .terminal,
+                  target == nil, browser.isLive, browser.archivePlan == nil else { return false }
+            let panel = session.bottomPanel
+            return (action == .terminal && panel.selected != nil) || panel.canStart(in: layout)
+        }
+        guard context.focus == .browser else { return false }
         if let archive = browser.archive {
             guard target == nil, browser.archivePlan == nil else { return false }
             switch action {
@@ -178,7 +185,6 @@ struct ShortcutWindow {
         case .leaveTaskGroup: return workspace.selectedTab.group != nil
         case .leaveLink: return pane.link.group != nil
         case .previewPane: return PanePreview(selectionIn: browser) != nil
-        case .terminal: return layout.terminals.canStart(in: layout, from: pane)
         case .dock: return !layout.floatingTools.isEmpty
         case .saveLayout: return LayoutPresetStore.shared != nil
         case .preview: return browser.canQuickLook
@@ -255,7 +261,8 @@ struct ShortcutWindow {
         case .previewPane: layout.openTool(.preview(nil))
         case .inspectorPane: layout.openTool(.inspector(nil))
         case .jobPane: layout.openTool(.jobs(nil))
-        case .terminal: layout.terminals.start(in: layout, from: pane)
+        case .terminal: session.bottomPanel.toggle(in: layout)
+        case .newTerminal: session.bottomPanel.start(in: layout)
         case .dock:
             for tool in layout.floatingTools { layout.setFloating(false, for: tool) }
         case .preview: browser.requestQuickLook()

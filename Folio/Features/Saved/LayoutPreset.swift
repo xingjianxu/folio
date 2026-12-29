@@ -29,7 +29,7 @@ struct LayoutPreset: Identifiable, Codable {
     private enum Panel: Codable {
         case browser(SavedBrowser?)
         case tabs(SavedTabs<SavedBrowser?>)
-        case tool(ToolPane.Content)
+        case tool(SavedTool)
     }
 
     private(set) var id = UUID()
@@ -55,7 +55,7 @@ struct LayoutPreset: Identifiable, Codable {
         tree = layout.root.map { leaf in
             switch leaf {
             case .tool(let tool):
-                return .tool(tool.content.empty)
+                return .tool(SavedTool(tool.content.empty))
             case .browser(let pane):
                 if includesTabs {
                     return .tabs(SavedTabs(pane) { includesLocations ? $0.permanentBrowser.savedBrowser : nil })
@@ -64,6 +64,21 @@ struct LayoutPreset: Identifiable, Codable {
             }
         }
         try validate()
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        active = try values.decodeIfPresent(Int.self, forKey: .active)
+        includesTabs = try values.decode(Bool.self, forKey: .includesTabs)
+        includesLocations = try values.decode(Bool.self, forKey: .includesLocations)
+        let original = try values.decode(PaneTree<Panel>.self, forKey: .tree)
+        guard let trimmed = original.keeping({ panel in
+            if case .tool(let tool) = panel { return tool.content != nil }
+            return true
+        }) else { throw Failure.invalidLayout }
+        tree = trimmed
     }
 
     private func validate() throws {
@@ -109,7 +124,7 @@ struct LayoutPreset: Identifiable, Codable {
         }
         var panes: [PaneState] = []
         let result = tree.map(freshDividers: true) { panel -> PaneLeaf in
-            if case .tool(let content) = panel { return .tool(ToolPane(content: content.empty)) }
+            if case .tool(let saved) = panel, let content = saved.content { return .tool(ToolPane(content: content.empty)) }
             let index = panes.count
             let old = existing.indices.contains(index) ? existing[index] : nil
             let pane = includesLocations || includesTabs ? PaneState() : old ?? PaneState()

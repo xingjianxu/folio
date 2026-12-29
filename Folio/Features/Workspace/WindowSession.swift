@@ -7,6 +7,7 @@ final class WindowSession {
     private(set) var workspace: WorkspaceState
     @ObservationIgnored private var saved: SavedWindow
     let jobs = JobMonitor()
+    let bottomPanel = BottomPanel()
     private var pending: Set<SavedJob>
 
     init(space: SpaceConfiguration = SpaceConfiguration(), saved: SavedWindow? = nil) {
@@ -15,12 +16,14 @@ final class WindowSession {
             ?? WorkspaceState(defaultSelection: space.defaultSelection)
         workspace = initial
         self.saved = saved ?? SavedWindow(initial, spaceID: space.id)
+        bottomPanel.height = saved?.bottomPanelHeight
         pending = saved?.jobs ?? []
     }
 
     var snapshot: SavedWindow {
         let active = jobs.jobs.filter(\.isTracking).map { SavedJob($0.summary) }
         var snapshot = saved
+        snapshot.bottomPanelHeight = bottomPanel.height
         snapshot.capture(workspace, jobs: pending.union(active))
         return snapshot
     }
@@ -234,6 +237,7 @@ final class WindowSessionStore {
 
     func close(_ id: UUID) {
         guard !terminating, let session = openWindows.removeValue(forKey: id) else { return }
+        session.bottomPanel.closeAll()
         windows[id] = openWindows.isEmpty ? session.snapshot : nil
         save()
     }
