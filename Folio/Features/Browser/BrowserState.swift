@@ -186,6 +186,15 @@ final class BrowserState {
     private var pendingVisibility: Bool?
     private(set) var visibility = VisibilitySettings()
 
+    // Sidebar layout can precede the pane's initial applyVisibility and first read.
+    func sidebarShowsHidden(using settings: VisibilitySettings) -> Bool {
+        if directory != nil { return showsHiddenItems }
+        if restoring == nil, flatOptions == nil, visibility.showHidden != settings.showHidden {
+            return settings.showHidden
+        }
+        return pendingVisibility ?? restoring?.showsHidden ?? showsHiddenItems
+    }
+
     func applyVisibility(_ settings: VisibilitySettings) {
         guard visibility != settings else { return }
         let changeDefault = visibility.showHidden != settings.showHidden

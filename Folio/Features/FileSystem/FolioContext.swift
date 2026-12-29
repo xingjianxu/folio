@@ -4,8 +4,14 @@ import Foundation
 /// Views keep independent navigation and selection, even when showing the same directory.
 @MainActor
 final class FolioContext {
-    static let shared = FolioContext(dataDirectory: FolioConfiguration.dataDirectory,
-                                     initialDirectory: FolioConfiguration.initialDirectory)
+    // The first window must not initialize the file store during layout.
+    private(set) static var initializedShared: FolioContext?
+    static let shared: FolioContext = {
+        let context = FolioContext(dataDirectory: FolioConfiguration.dataDirectory,
+                                   initialDirectory: FolioConfiguration.initialDirectory)
+        initializedShared = context
+        return context
+    }()
     let dataDirectory: URL
     let initialLocation: FolioLocation
     let source: FolioSourceKey

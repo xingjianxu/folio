@@ -2,72 +2,74 @@ import SwiftUI
 
 struct SidebarRecentFiles: View {
     let browser: BrowserState
-    let context: FolioContext
+    let context: FolioContext?
+    let visibility: VisibilitySettings
+    @Environment(\.folioRowMetrics) private var metrics
     @State private var collapsed = false
-    @State private var items: [BrowserItem]?
-    @State private var failure: String?
-    @State private var retry = 0
 
     private struct Request: Equatable {
-        let source: FolioSourceKey
-        let visibility: VisibilitySettings
-        let excludeHidden: Bool
+        let id: ObjectIdentifier?
         let retry: Int
     }
 
     var body: some View {
-        let request = Request(source: context.source, visibility: browser.visibility,
-                              excludeHidden: !browser.showsHiddenItems, retry: retry)
-        let location = BrowserLocation.recentFiles(source: request.source)
+        let listing = context.map {
+            $0.recentFiles.sidebar(source: $0.source, visibility: visibility,
+                                   excludeHidden: !browser.sidebarShowsHidden(using: visibility))
+        }
         VStack(spacing: 0) {
-            SidebarDisclosure(title: "最近使用", isCollapsed: collapsed) { collapsed.toggle() }
-                .accessibilityIdentifier("sidebar.section.recentFiles")
-                .padding(.horizontal, FolioVisualStyle.Spacing.small)
-                .padding(.bottom, 3)
+            HStack(spacing: 0) {
+                SidebarDisclosure(title: "最近使用", isCollapsed: collapsed) { collapsed.toggle() }
+                    .accessibilityIdentifier("sidebar.section.recentFiles")
+                if !collapsed, let listing, listing.items != nil, let failure = listing.failure {
+                    retryButton(listing, failure).labelStyle(.iconOnly)
+                }
+            }
+            .padding(.horizontal, FolioVisualStyle.Spacing.small)
+            .padding(.bottom, 3)
             if !collapsed {
                 VStack(spacing: 0) {
-                    if let failure {
-                        Button("读取失败，重试", systemImage: "arrow.clockwise") { retry += 1 }
-                            .buttonStyle(.borderless)
-                            .help(failure)
-                    } else if let items {
+                    if let items = listing?.items {
                         if items.isEmpty {
                             Text("暂无最近使用的文件").font(.callout).foregroundStyle(.secondary)
+                                .frame(height: metrics.rowHeight)
                         }
-                        ForEach(items) { item in
-                            shortcut(item)
-                        }
+                        ForEach(items) { item in shortcut(item) }
+                    } else if let listing, let failure = listing.failure {
+                        retryButton(listing, failure).frame(height: metrics.rowHeight)
                     } else {
-                        ProgressView("正在读取…").controlSize(.small)
+                        Text("正在读取…").font(.callout).foregroundStyle(.secondary)
+                            .frame(height: metrics.rowHeight * CGFloat(RecentFiles.Sidebar.limit), alignment: .top)
                     }
-                    SidebarDirectoryButton(browser: browser, target: location) {
-                        FolioDensityLabel(title: "查看全部", systemImage: "clock")
-                    }
-                    .accessibilityIdentifier("sidebar.recentFiles.all")
-                }
-                .task(id: request) {
-                    failure = nil
-                    items = nil
-                    let query = DirectoryQuery(location: location, ascending: false, text: "", locate: false,
-                                               excludeHidden: request.excludeHidden, visibility: request.visibility)
-                    do {
-                        for try await snapshot in context.recentFiles.updates() {
-                            let loaded = try await snapshot.directory(query, limit: 5)
-                            try Task.checkCancellation()
-                            items = loaded.items
+                    if let context {
+                        SidebarDirectoryButton(browser: browser, target: .recentFiles(source: context.source)) {
+                            FolioDensityLabel(title: "查看全部", systemImage: "clock")
                         }
-                    } catch {
-                        if !Task.isCancelled { failure = error.localizedDescription }
+                        .accessibilityIdentifier("sidebar.recentFiles.all")
+                    } else {
+                        FolioDensityLabel(title: "查看全部", systemImage: "clock").foregroundStyle(.secondary)
                     }
+                }
+                .transaction { $0.disablesAnimations = true }
+                .task(id: Request(id: listing?.id, retry: listing?.retry ?? 0)) {
+                    if let context, let listing { await listing.observe(context.recentFiles) }
                 }
             }
         }
     }
 
+    private func retryButton(_ listing: RecentFiles.Sidebar, _ failure: String) -> some View {
+        Button("读取失败，重试", systemImage: "arrow.clockwise") { listing.retry += 1 }
+            .buttonStyle(.borderless)
+            .help(failure)
+    }
+
     @ViewBuilder
     private func shortcut(_ item: BrowserItem) -> some View {
         if let resource = item.resource, let file = item.recentFile {
-            FolioDensityLabel(title: Text(verbatim: item.name), fileIcon: Image(item: item))
+            FolioDensityLabel(title: Text(verbatim: item.name), icon: {
+                RecentFileIcon(item: item)
+            })
                 .contentShape(Rectangle())
                 #if DEBUG
                 .overlay {
@@ -87,8 +89,29 @@ struct SidebarRecentFiles: View {
                     Button("打开") { browser.showRecentFile(resource, open: .system) }
                     Button("打开方式…") { browser.showRecentFile(resource, open: .chooseApplication) }
                     Divider()
-                    Button("复制路径") { PathClipboard.copy(file.url.path) }
+                    Button("复制路径") {
+                        Task {
+                            guard await RecentFiles.canCopyPath(file.url, for: resource),
+                                  browser.localFiles?.context === context else { return }
+                            PathClipboard.copy(file.url.path)
+                        }
+                    }
                 }
         }
+    }
+}
+
+private struct RecentFileIcon: View {
+    let item: BrowserItem
+    @State private var icon: Image?
+
+    var body: some View {
+        let cached = SystemFileIcons.shared.cachedIcon(for: item).map(Image.init(nsImage:))
+        FolioRowIcon(image: cached ?? icon ?? Image(systemName: "doc"), isFile: true)
+            .task(id: item.name) {
+                guard cached == nil else { return }
+                await Task.yield()
+                if !Task.isCancelled { icon = Image(item: item) }
+            }
     }
 }
