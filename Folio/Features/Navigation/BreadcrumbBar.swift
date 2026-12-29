@@ -7,6 +7,7 @@ struct BreadcrumbBar: View {
     @Environment(SpaceSwitcher.self) private var spaces: SpaceSwitcher?
     @Environment(TagSession.self) private var tags: TagSession?
     @State private var siblingTarget: BrowserLocation?
+    @State private var siblingDirectories = SiblingDirectories()
 
     var body: some View {
         Group {
@@ -112,7 +113,7 @@ struct BreadcrumbBar: View {
                 )
                 Button { siblingTarget = place.location } label: { arrow }
                     .popover(isPresented: presented, arrowEdge: .top) {
-                        SiblingPicker(place: place, browser: browser)
+                        SiblingPicker(place: place, browser: browser, directories: siblingDirectories)
                     }
             } else {
                 let siblings = PathCompletion(siblingsOf: place).sampleMatches
@@ -191,12 +192,14 @@ struct BreadcrumbBar: View {
 private struct SiblingPicker: View {
     let place: BreadcrumbPath.Place
     let browser: BrowserState
+    let directories: SiblingDirectories
     @Environment(\.dismiss) private var dismiss
-    @State private var siblings: [BreadcrumbPath.Place]?
+    @State private var siblings: [PathCompletion.Choice]?
     @State private var failure: String?
+    @State private var showProgress = false
 
     var body: some View {
-        Group {
+        ZStack {
             if let failure {
                 Text(failure)
             } else if let siblings {
@@ -207,11 +210,21 @@ private struct SiblingPicker: View {
                         LazyVStack(alignment: .leading) {
                             ForEach(siblings) { sibling in
                                 Button {
-                                    dismiss()
-                                    browser.navigate(to: sibling.location)
+                                    do {
+                                        let reference = try SavedResource(sibling.resource)
+                                        dismiss()
+                                        browser.navigate(to: sibling.place.location, expecting: reference)
+                                    } catch {
+                                        failure = error.localizedDescription
+                                    }
                                 } label: {
-                                    Label { Text(sibling.name) } icon: {
-                                        Image(directoryAt: sibling.location).fileIconSize()
+                                    Label { Text(verbatim: sibling.place.name) } icon: {
+                                        #if os(macOS)
+                                        let icon = SystemFileIcons.shared.icon(forDirectory: sibling.resource, cachedOnly: true)
+                                        Image(nsImage: icon).renderingMode(.original).fileIconSize()
+                                        #else
+                                        Image(systemName: "folder").fileIconSize()
+                                        #endif
                                     }
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -224,17 +237,23 @@ private struct SiblingPicker: View {
                             }
                         }
                     }
-                    .frame(height: min(CGFloat(siblings.count) * 30, 220))
                 }
             } else {
-                ProgressView().controlSize(.small)
+                Color.clear.overlay {
+                    if showProgress { ProgressView().controlSize(.small) }
+                }
+                .task {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    if !Task.isCancelled { showProgress = true }
+                }
             }
         }
+        .frame(height: 220)
         .padding()
         .frame(width: 240)
         .task {
             do {
-                siblings = try await PathCompletion(siblingsOf: place).matches(using: browser.localFiles)
+                siblings = try await directories.load(for: place, using: browser.localFiles)
             } catch {
                 if !Task.isCancelled { failure = error.localizedDescription }
             }

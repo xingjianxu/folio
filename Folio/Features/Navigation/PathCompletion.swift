@@ -40,23 +40,39 @@ struct PathCompletion: Equatable {
         }
     }
 
+    struct Choice: Identifiable {
+        let place: Place
+        let resource: FolioResource
+        var id: BrowserLocation { place.location }
+    }
+
     @MainActor
     func matches(using client: (any DirectoryEventClient)?) async throws -> [Place] {
-        guard let parent, let location = parent.fileLocation else { return sampleMatches }
+        guard parent?.fileLocation != nil else { return sampleMatches }
         guard let client else { throw DirectoryFailure("当前目录不可用。") }
+        return try await choices(using: client).items.map(\.place)
+    }
+
+    @MainActor
+    func choices(using client: any DirectoryEventClient) async throws -> (items: [Choice], reusable: Bool) {
+        guard let parent, let location = parent.fileLocation else { throw DirectoryFailure(.invalidRequest) }
         let query = DirectoryQuery(location: parent, ascending: true, text: prefix, locate: false)
         let directory = try await client.list(query)
         try Task.checkCancellation()
         guard directory.location == parent else { throw DirectoryFailure(.staleResult) }
-        var places: [Place] = []
+        var places: [Choice] = []
+        var reusable = directory.warning == nil
         var seen: Set<BrowserLocation> = []
         func append(_ items: [BrowserItem]) {
             for item in items {
-                guard let child = item.destination, child.fileLocation?.source == location.source,
+                guard let resource = item.resource, let child = item.destination, resource.id.source == location.source,
                       child.fileLocation?.address.local.kind == .directory,
                       seen.insert(child).inserted else { continue }
                 guard child != excluding, matchesPrefix(item.name) || matchesPrefix(item.fileName) else { continue }
-                places.append(Place(location: child, name: item.name, parent: parent))
+                // A translation inside the child can change without changing its parent.
+                if excluding != nil && item.fileName.lowercased().hasSuffix(".localized") { reusable = false }
+                let place = Place(location: child, name: item.name, parent: parent)
+                places.append(Choice(place: place, resource: resource))
             }
         }
         append(directory.items)
@@ -69,6 +85,38 @@ struct PathCompletion: Equatable {
                 append(items)
             }
         }
-        return excluding == nil ? Array(places.prefix(12)) : places
+        return (excluding == nil ? Array(places.prefix(12)) : places, reusable)
+    }
+}
+
+/// A single address bar can reuse one complete listing, only after checking access again.
+@MainActor
+final class SiblingDirectories {
+    private var last: (request: PathCompletion, version: String, items: [PathCompletion.Choice])?
+
+    func load(for place: BreadcrumbPath.Place, using client: LocalDirectorySource?) async throws -> [PathCompletion.Choice] {
+        let request = PathCompletion(siblingsOf: place)
+        guard let client, let parent = request.parent?.fileLocation, parent.source == client.context.source else {
+            throw DirectoryFailure(.stale)
+        }
+        let version = try await Self.version(of: parent)
+        try Task.checkCancellation()
+        if let last, last.request == request, last.version == version { return last.items }
+
+        let result = try await request.choices(using: client)
+        guard try await Self.version(of: parent) == version else { throw DirectoryFailure(.staleResult) }
+        try Task.checkCancellation()
+        last = result.reusable && result.items.count <= 1024 ? (request, version, result.items) : nil
+        return result.items
+    }
+
+    @concurrent
+    private static func version(of parent: FolioLocation) async throws -> String {
+        try Task.checkCancellation()
+        let url = try LocalFiles.url(parent.address)
+        let folder = try LocalFiles.resource(at: url, source: parent.source, rememberLocation: false)
+        guard folder.address.local.kind == .directory else { throw DirectoryFailure(.stale) }
+        guard folder.capabilities.list else { throw DirectoryFailure(.accessDenied) }
+        return try LocalFiles.version(at: url)
     }
 }

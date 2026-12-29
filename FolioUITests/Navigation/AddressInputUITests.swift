@@ -187,6 +187,64 @@ final class AddressInputUITests: XCTestCase {
         XCTAssertEqual(path.value as? String, leaf.path)
     }
 
+    func testSiblingPanelKeepsItsSizeAndOnlyReusesAnUnchangedDirectory() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let files = FileManager.default
+        let current = fixture.directory.appending(path: "Current")
+        let peer = fixture.directory.appending(path: "Peer")
+        for directory in [current, peer] {
+            try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        }
+        try Data().write(to: current.appending(path: "Here.txt"))
+        try fixture.start(initialDirectory: current)
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.outlineRows.staticTexts["Here.txt"].waitForExistence(timeout: 8))
+        let arrow = window.buttons["pathSiblings"]
+        let panel = app.popovers.firstMatch
+        let original = app.popovers.buttons["Peer"]
+        var loadingHeight: CGFloat = 0
+        try fixture.withDirectoryReadsPaused {
+            arrow.click()
+            XCTAssertTrue(panel.waitForExistence(timeout: 5))
+            XCTAssertFalse(original.exists)
+            loadingHeight = panel.frame.height
+            XCTAssertGreaterThan(loadingHeight, 0)
+        }
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        XCTAssertEqual(panel.frame.height, loadingHeight, accuracy: 1)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 3))
+
+        // A cache hit does not need another enumeration, even when reads are paused.
+        try fixture.withDirectoryReadsPaused {
+            arrow.click()
+            XCTAssertTrue(original.waitForExistence(timeout: 5))
+            XCTAssertEqual(panel.frame.height, loadingHeight, accuracy: 1)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(panel.waitForNonExistence(timeout: 3))
+        }
+        try files.moveItem(at: peer, to: fixture.directory.appending(path: "Changed"))
+        for index in 0..<140 {
+            try files.createDirectory(at: fixture.directory.appending(path: "Folder \(index)"), withIntermediateDirectories: false)
+        }
+        try fixture.withDirectoryReadsPaused {
+            arrow.click()
+            XCTAssertTrue(panel.waitForExistence(timeout: 5))
+            XCTAssertFalse(original.exists)
+            XCTAssertEqual(panel.frame.height, loadingHeight, accuracy: 1)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(panel.waitForNonExistence(timeout: 3))
+        }
+        arrow.click()
+        XCTAssertTrue(app.popovers.buttons["Changed"].waitForExistence(timeout: 5))
+        XCTAssertFalse(original.exists)
+        XCTAssertEqual(panel.frame.height, loadingHeight, accuracy: 1)
+    }
+
     func testUnreadableAncestorKeepsLocationAndReopeningRetries() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

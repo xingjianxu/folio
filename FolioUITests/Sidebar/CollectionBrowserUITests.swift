@@ -2,6 +2,55 @@ import XCTest
 
 @MainActor
 final class CollectionBrowserUITests: XCTestCase {
+    func testMoveCollectionShowsNestedTargetsAndExcludesItsOwnSubtree() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let create = window.buttons["newCollection"]
+        XCTAssertTrue(create.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+
+        func save(_ name: String) -> XCUIElement {
+            let field = app.textFields["collectionName"]
+            XCTAssertTrue(field.waitForExistence(timeout: 4))
+            field.typeText(name)
+            app.buttons["saveCollection"].click()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+            let button = window.buttons.matching(
+                NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "sidebar.collection.", name)
+            ).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            return button
+        }
+        create.click()
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        let root = save("Root")
+        root.coordinate(withNormalizedOffset: center).rightClick()
+        window.menuItems["新建子集合"].click()
+        let child = save("Child")
+        create.click()
+        let leaf = save("Leaf")
+        leaf.coordinate(withNormalizedOffset: center).rightClick()
+        window.menuItems["移动集合"].hover()
+        let target = window.menuItems["Root / Child"]
+        XCTAssertTrue(target.waitForExistence(timeout: 4), window.menuItems.debugDescription)
+        XCTAssertFalse(window.menuItems["Leaf"].exists, window.menuItems.debugDescription)
+        target.click()
+        let disclosure = window.buttons.matching(NSPredicate(format: "label == %@", "折叠子集合"))
+        XCTAssertTrue(disclosure.element(boundBy: 1).waitForExistence(timeout: 5))
+
+        child.coordinate(withNormalizedOffset: center).rightClick()
+        window.menuItems["移动集合"].hover()
+        XCTAssertTrue(window.menuItems["移到顶层"].waitForExistence(timeout: 4))
+        for name in ["Root", "Root / Child", "Root / Child / Leaf"] {
+            XCTAssertFalse(window.menuItems[name].exists, "\(name): \(window.menuItems.debugDescription)")
+        }
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
     func testReferenceDropRuleRemovalRestoreAndCommandNavigation() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

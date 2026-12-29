@@ -3,7 +3,8 @@ import Observation
 
 @MainActor @Observable
 final class CollectionNavigator {
-    private(set) var records: [FolioCollectionRecord] = []
+    private(set) var hierarchy = CollectionHierarchy([])
+    var records: [FolioCollectionRecord] { hierarchy.records }
     private(set) var workspaceID: UUID?
     private(set) var source: FolioSourceKey?
     private(set) var isLoading = false
@@ -19,9 +20,9 @@ final class CollectionNavigator {
         let attempt = UUID()
         revision = attempt
         loadError = nil
-        if previousSource != source || previousWorkspace != workspaceID { records = [] }
+        if previousSource != source || previousWorkspace != workspaceID { hierarchy = CollectionHierarchy([]) }
         guard let localFiles = browser.localFiles else {
-            records = []
+            hierarchy = CollectionHierarchy([])
             isLoading = false
             return
         }
@@ -32,7 +33,7 @@ final class CollectionNavigator {
         do {
             let values = try await localFiles.collections.list(workspaceID: workspaceID)
             guard revision == attempt, !Task.isCancelled else { return }
-            records = values
+            hierarchy = CollectionHierarchy(values)
         } catch {
             guard revision == attempt, !Task.isCancelled else { return }
             loadError = error.localizedDescription
@@ -40,15 +41,7 @@ final class CollectionNavigator {
     }
 
     func title(for record: FolioCollectionRecord) -> String {
-        var titles = [record.name]
-        var visited: Set<String> = [record.id]
-        var parent = record.hasParentID ? record.parentID : nil
-        while let id = parent, visited.insert(id).inserted,
-              let ancestor = records.first(where: { $0.id == id }) {
-            titles.append(ancestor.name)
-            parent = ancestor.hasParentID ? ancestor.parentID : nil
-        }
-        return titles.reversed().joined(separator: " / ")
+        hierarchy.title(for: record)
     }
 
     func matches(_ input: String) -> [FolioCollectionRecord]? {
@@ -78,5 +71,43 @@ final class CollectionNavigator {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+struct CollectionHierarchy {
+    let records: [FolioCollectionRecord]
+    private let byID: [String: FolioCollectionRecord]
+    let children: [String?: [FolioCollectionRecord]]
+
+    init(_ records: [FolioCollectionRecord]) {
+        self.records = records
+        let index = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        byID = index
+        children = Dictionary(grouping: records) { record in
+            record.hasParentID && index[record.parentID] != nil ? record.parentID : nil
+        }
+    }
+
+    func title(for record: FolioCollectionRecord) -> String {
+        var titles = [record.name]
+        var visited: Set<String> = [record.id]
+        var parent = record.hasParentID ? record.parentID : nil
+        while let id = parent, visited.insert(id).inserted,
+              let ancestor = byID[id] {
+            titles.append(ancestor.name)
+            parent = ancestor.hasParentID ? ancestor.parentID : nil
+        }
+        return titles.reversed().joined(separator: " / ")
+    }
+
+    func moveTargets(for record: FolioCollectionRecord) -> [FolioCollectionRecord] {
+        var excluded: Set<String> = []
+        var pending = [record.id]
+        while let id = pending.popLast() {
+            guard excluded.insert(id).inserted else { continue }
+            for child in children[id] ?? [] { pending.append(child.id) }
+        }
+        if record.hasParentID { excluded.insert(record.parentID) }
+        return records.filter { !excluded.contains($0.id) }
     }
 }

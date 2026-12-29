@@ -86,11 +86,7 @@ struct SidebarCollections: View {
     }
 
     private var rows: [Row] {
-        let records = navigator.records
-        let ids = Set(records.map(\.id))
-        let byParent = Dictionary(grouping: records) { record -> String? in
-            record.hasParentID && ids.contains(record.parentID) ? record.parentID : nil
-        }
+        let byParent = navigator.hierarchy.children
         var result: [Row] = []
         var visited: Set<String> = []
         func append(_ parent: String?, depth: Int) {
@@ -106,7 +102,7 @@ struct SidebarCollections: View {
     private func collectionRow(_ record: FolioCollectionRecord, depth: Int) -> some View {
         let selected = browser.collectionID == record.id
         return HStack(spacing: 0) {
-            if navigator.records.contains(where: { $0.hasParentID && $0.parentID == record.id }) {
+            if navigator.hierarchy.children[record.id] != nil {
                 Button {
                     if collapsed.remove(record.id) == nil { collapsed.insert(record.id) }
                 } label: {
@@ -158,22 +154,12 @@ struct SidebarCollections: View {
             if record.hasParentID {
                 Button("移到顶层") { Task { await move(record.id, under: nil) } }
             }
-            ForEach(navigator.records.filter { canMove(record.id, under: $0) }, id: \.id) { parent in
+            ForEach(navigator.hierarchy.moveTargets(for: record), id: \.id) { parent in
                 Button(navigator.title(for: parent)) { Task { await move(record.id, under: parent.id) } }
             }
         }
         Divider()
         Button("删除集合", systemImage: "trash", role: .destructive) { removing = record }
-    }
-
-    private func canMove(_ id: String, under parent: FolioCollectionRecord) -> Bool {
-        var current: FolioCollectionRecord? = parent
-        var visited: Set<String> = []
-        while let candidate = current, visited.insert(candidate.id).inserted {
-            if candidate.id == id { return false }
-            current = candidate.hasParentID ? navigator.records.first { $0.id == candidate.parentID } : nil
-        }
-        return navigator.records.first { $0.id == id }?.parentID != parent.id
     }
 
     private func move(_ id: String, under parent: String?) async {
