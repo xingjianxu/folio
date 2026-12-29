@@ -134,6 +134,7 @@ enum SettingsJSON {
         var fields: [String: Any] = [:]
         for (key, value) in values {
             switch value {
+            case .locationItems(let items): fields[key.rawValue] = items.fields
             case .contextMenus(let menus): fields[key.rawValue] = menus.fields
             case .pointerMappings(let mappings): fields[key.rawValue] = mappings.fields
             case .shortcuts(let tables): fields[key.rawValue] = tables.fields
@@ -186,7 +187,10 @@ enum SettingsJSON {
         for (name, field) in fields {
             guard let key = SettingKey(rawValue: name) else { throw SettingsError.invalid(path + ".<unknown>") }
             let value: SettingValue
-            if key == .contextMenus, let fields = field as? [String: Any],
+            if key == .locationItems, let fields = field as? SidebarLocationSettings.Fields,
+               let items = SidebarLocationSettings(fields: fields) {
+                value = .locationItems(items)
+            } else if key == .contextMenus, let fields = field as? [String: Any],
                let menus = ContextMenuSettings(fields: fields) {
                 value = .contextMenus(menus)
             } else if key == .pointerMappings, let rows = field as? PointerMappings.Fields,

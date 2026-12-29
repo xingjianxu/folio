@@ -42,7 +42,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             [("外观", [.appearance, .accent]),
              ("文件列表", [.fontDesign, .fontSize, .rowHeight, .rowSpacing, .alternatingRows, .gridLines]),
              ("侧边栏", [.sidebarRowHeight, .sidebarRowSpacing, .sidebarWorkspace, .sidebarFavorites,
-                       .sidebarCollections, .sidebarLocations, .sidebarTree, .sidebarTagRules]),
+                       .sidebarCollections, .sidebarLocations, .locationItems, .sidebarTree, .sidebarTagRules]),
              ("主题", [.reduceMotion])]
         case .layout:
             [("文件标签栏", [.fileTabStyle]), ("工具栏", [.toolbarLabels])]

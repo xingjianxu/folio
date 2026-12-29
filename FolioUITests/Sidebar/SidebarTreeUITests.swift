@@ -21,7 +21,7 @@ final class SidebarTreeUITests: XCTestCase {
         let tree = window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sidebar.tree.'"))
         XCTAssertTrue(files["Projects"].waitForExistence(timeout: 8))
         files["Projects"].doubleClick()
-        let start = window.buttons["起始目录"]
+        let start = window.buttons["个人目录"]
         let collection = window.buttons["sidebar.section.collections"]
         func check(_ file: String, selected: String) {
             XCTAssertTrue(files[file].waitForExistence(timeout: 5))

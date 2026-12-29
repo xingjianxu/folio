@@ -34,7 +34,9 @@ struct SidebarSettingsTests {
         try reopened.selectProfile(first)
         #expect(reopened.active.overrides == hidden)
         let archive = try SettingsArchive(json: SettingsArchive.export(reopened.active, groups: [.layout]))
-        #expect(archive.values == hidden)
+        var expected = hidden
+        expected[.locationItems] = .locationItems(.init())
+        #expect(archive.values == expected)
         try reopened.resetPage(.appearance)
         #expect(panels.allSatisfy { reopened.active[$0] == .flag(true) })
         try reopened.selectProfile(second)
