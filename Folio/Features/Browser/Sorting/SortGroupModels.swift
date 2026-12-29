@@ -212,25 +212,21 @@ struct SortSpec: Codable, Equatable, Sendable {
 
     var directoryPlacement: DirectoryPlacement
     var nullPlacement: NullPlacement
-    var pinnedFirst: Bool
     var keys: [SortKeySpec]
 
     init(
         directoryPlacement: DirectoryPlacement = .foldersFirst,
         nullPlacement: NullPlacement = .last,
-        pinnedFirst: Bool = false,
         keys: [SortKeySpec] = [.asc(.name())]
     ) {
         self.directoryPlacement = directoryPlacement
         self.nullPlacement = nullPlacement
-        self.pinnedFirst = pinnedFirst
         self.keys = keys
     }
 
     static let `default` = SortSpec(
         directoryPlacement: .foldersFirst,
         nullPlacement: .last,
-        pinnedFirst: false,
         keys: [.asc(.name(mode: .natural, extensionMode: .include))]
     )
 
@@ -248,7 +244,6 @@ struct SortSpec: Codable, Equatable, Sendable {
     var isDefault: Bool {
         guard directoryPlacement == .foldersFirst,
               nullPlacement == .last,
-              !pinnedFirst,
               keys.count == 1,
               let first = keys.first else { return false }
         return first.key == .name(mode: .natural, extensionMode: .include)
@@ -260,7 +255,6 @@ struct SortSpec: Codable, Equatable, Sendable {
     func isSemanticallyEqual(to other: SortSpec) -> Bool {
         directoryPlacement == other.directoryPlacement
             && nullPlacement == other.nullPlacement
-            && pinnedFirst == other.pinnedFirst
             && keys.count == other.keys.count
             && zip(keys, other.keys).allSatisfy {
                 $0.key == $1.key && $0.direction == $1.direction && $0.nulls == $1.nulls
@@ -271,18 +265,12 @@ struct SortSpec: Codable, Equatable, Sendable {
     /// Ties are always broken by ascending `item.id`.
     func apply(
         to items: [BrowserItem],
-        isPinned: (BrowserItem.ID) -> Bool = { _ in false },
         manualOrder: (BrowserItem.ID) -> Int64? = { _ in nil }
     ) -> [BrowserItem] {
         guard items.count > 1 else { return items }
         // Pre-compute pinyin folded keys once per item for O(N) collation work.
         let pinyinCache = buildPinyinCache(for: items)
         return items.sorted { lhs, rhs in
-            if pinnedFirst {
-                let lp = isPinned(lhs.id)
-                let rp = isPinned(rhs.id)
-                if lp != rp { return lp && !rp }
-            }
             let dirOrder = compareDirectoryPlacement(directoryPlacement, lhs.kind, rhs.kind)
             if dirOrder != .orderedSame { return dirOrder == .orderedAscending }
 
@@ -1071,10 +1059,9 @@ struct GroupedSnapshot: Sendable {
         items: [BrowserItem],
         groupSpec: GroupSpec,
         sortSpec: SortSpec,
-        isPinned: (BrowserItem.ID) -> Bool = { _ in false },
         manualOrder: (BrowserItem.ID) -> Int64? = { _ in nil }
     ) -> GroupedSnapshot {
-        let sorted = sortSpec.apply(to: items, isPinned: isPinned, manualOrder: manualOrder)
+        let sorted = sortSpec.apply(to: items, manualOrder: manualOrder)
         guard groupSpec.isGrouped else {
             var total = GroupSummary()
             for item in sorted { total.merge(.from(item: item)) }

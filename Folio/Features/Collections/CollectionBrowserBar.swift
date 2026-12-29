@@ -30,8 +30,9 @@ struct CollectionBrowserBar: View {
             }
             Spacer()
             if let member = selection.first, selection.count == 1, member.origin != .dynamic {
-                Button(member.pinned ? "取消置顶" : "置顶", systemImage: member.pinned ? "pin.slash" : "pin") {
-                    change([member], to: member.pinned ? .unpin : .pin)
+                let pinned = browser.isPinned(member)
+                Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
+                    change([member], to: pinned ? .unpin : .pin)
                 }
                 .accessibilityIdentifier("collectionPinMember")
             }
@@ -46,6 +47,7 @@ struct CollectionBrowserBar: View {
         .padding(.horizontal, FolioVisualStyle.Spacing.medium)
         .padding(.vertical, 5)
         .disabled(saving || browser.requestID != nil || browser.failedLocation != nil)
+        .task(id: ObjectIdentifier(browser)) { await browser.observeCollectionPins() }
         .sheet(isPresented: $showsRule) {
             CollectionRuleSheet(collection: snapshot.collection) { json in
                 guard let localFiles = browser.localFiles, browser.collectionID == collectionID else {

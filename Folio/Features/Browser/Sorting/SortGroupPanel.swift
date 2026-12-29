@@ -270,13 +270,6 @@ struct SortGroupPanelView: View {
             }
             .controlSize(.small)
 
-            Toggle("置顶项目保持在最前", isOn: Binding(
-                get: { browser.sortSpec.pinnedFirst },
-                set: { browser.setPinnedFirst($0) }
-            ))
-            .font(.caption)
-            .accessibilityIdentifier("pinnedFirstToggle")
-
             VStack(spacing: 6) {
                 ForEach(Array(browser.sortSpec.keys.enumerated()), id: \.element.id) { index, entry in
                     sortKeyRow(entry, index: index, total: browser.sortSpec.keys.count)

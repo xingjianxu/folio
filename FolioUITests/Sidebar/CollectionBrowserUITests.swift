@@ -40,15 +40,17 @@ final class CollectionBrowserUITests: XCTestCase {
             withVelocity: .slow, thenHoldForDuration: 0.7
         )
         XCTAssertTrue(sourceFile.exists)
-        target.click()
-        XCTAssertTrue(ruleButton.waitForExistence(timeout: 6))
+        target.coordinate(withNormalizedOffset: center).click()
+        XCTAssertTrue(ruleButton.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(sourceFile.waitForExistence(timeout: 6), window.debugDescription)
         sourceFile.click()
 
         let pin = window.buttons["collectionPinMember"]
         XCTAssertTrue(pin.waitForExistence(timeout: 3), window.debugDescription)
         pin.click()
-        XCTAssertTrue(window.descendants(matching: .any)["pinnedBadge.Reference.txt"].waitForExistence(timeout: 5), window.debugDescription)
+        let pinned = window.buttons["sidebar.pin.Reference.txt"]
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5), window.debugDescription)
+        XCTAssertFalse(window.images["pinnedBadge.Reference.txt"].exists)
         captureWindow(window, named: "T174 集合引用与置顶")
 
         ruleButton.click()
@@ -64,6 +66,7 @@ final class CollectionBrowserUITests: XCTestCase {
         XCTAssertTrue(remove.waitForExistence(timeout: 5), window.debugDescription)
         remove.click()
         XCTAssertTrue(sourceFile.waitForNonExistence(timeout: 6), window.debugDescription)
+        XCTAssertTrue(pinned.waitForNonExistence(timeout: 5))
         XCTAssertEqual(try Data(contentsOf: file), original)
         let other = window.buttons["collectionOtherReferences"]
         XCTAssertTrue(other.waitForExistence(timeout: 5))

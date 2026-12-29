@@ -120,12 +120,6 @@ extension BrowserState {
         sortSpec = next
     }
 
-    func setPinnedFirst(_ enabled: Bool) {
-        var next = sortSpec
-        next.pinnedFirst = enabled
-        sortSpec = next
-    }
-
     /// Snapshots a fresh deterministic random seed and activates random sorting
     /// without altering filters or group state.
     func reshuffleRandomSort(seed: UInt64 = SortCollation.generateRandomSeed()) {
@@ -259,18 +253,9 @@ extension BrowserState {
         GroupedSnapshot.build(
             items: items,
             groupSpec: groupSpec,
-            sortSpec: effectiveSortSpecForGrouping,
-            isPinned: isPinned,
+            sortSpec: sortSpec,
             manualOrder: manualOrder
         )
-    }
-
-    private var effectiveSortSpecForGrouping: SortSpec {
-        var spec = sortSpec
-        if manualOrderMode == .manual || hasPinnedItems {
-            spec.pinnedFirst = true
-        }
-        return spec
     }
 
     func groupSelectionState(for path: GroupPath, in snapshot: GroupedSnapshot) -> GroupSelectionState {

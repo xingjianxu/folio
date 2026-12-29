@@ -32,7 +32,7 @@ extension Catalog {
             return order == .orderedSame ? $0 < $1 : order == .orderedAscending
         }
         let ids = (album.manual + extra).filter { !album.excluded.contains($0) }
-        return (ids.filter(album.pinned.contains) + ids.filter { !album.pinned.contains($0) }).map { id in
+        return ids.map { id in
             FolioCollectionEntry.with {
                 $0.folioID = id
                 $0.name = files[id]?.resource.displayName ?? ""
@@ -45,6 +45,10 @@ extension Catalog {
 }
 
 extension FileInformation {
+    func pinnedMembers(in id: String) -> Set<String> {
+        catalog.albums.first { $0.record.id == id }?.pinned ?? []
+    }
+
     func collections(in workspace: UUID) throws -> [FolioCollectionRecord] {
         try open()
         return catalog.albums.filter { $0.workspace == nil || $0.workspace == workspace.uuidString }.map(\.record)

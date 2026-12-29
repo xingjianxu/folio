@@ -118,6 +118,18 @@ extension BrowserLocation {
 extension BrowserState {
     var collectionID: String? { currentLocation?.collectionID }
 
+    /// A sidebar unpin can come from another pane or window. Refresh the
+    /// action for the selected member without reloading or reordering rows.
+    @MainActor
+    func observeCollectionPins() async {
+        guard let id = collectionID, let library = localFiles?.context.information else { return }
+        for await _ in await library.changes(after: .max) {
+            let pins = await library.pinnedMembers(in: id)
+            guard !Task.isCancelled, collectionID == id else { return }
+            observedCollectionPins = (id, pins)
+        }
+    }
+
     @MainActor @discardableResult
     func openCollection(id: String) -> Bool {
         guard let source = localFiles?.context.source,

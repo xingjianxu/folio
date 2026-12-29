@@ -78,7 +78,7 @@ struct BrowserFileList: View {
                                 .fixedSize()
                                 .accessibilityIdentifier("gridIconSize")
                             }
-                            if browser.canReorderManually || browser.hasPinnedItems { manualOrderHeaderMenu }
+                            if browser.manualOrderScope != nil && browser.flatOptions == nil { manualOrderHeaderMenu }
                             sortGroupPopoverButton
                         }
                         .font(.callout)
@@ -760,7 +760,7 @@ struct BrowserFileList: View {
             width: width, columns: listColumns, split: showsMultipleBrowserPanes,
             automatic: browser.listLayout == nil, flat: browser.flatOptions != nil,
             separatesFocus: browser.selectionMode.separatesFocus,
-            horizontalOffset: horizontalOffset, pins: browser.manualOrderSnapshot
+            horizontalOffset: horizontalOffset
         )
     }
 
@@ -806,13 +806,6 @@ struct BrowserFileList: View {
                             .help(issue)
                     }
                     style.badgeImage(for: item)
-                    if browser.collectionID == nil ? plan.pins.isPinned(item.id) : browser.isPinned(item.id) {
-                        Image(systemName: "pin.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("已置顶")
-                            .accessibilityIdentifier("pinnedBadge." + item.name)
-                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else if browser.showsRecentFiles {
@@ -821,7 +814,7 @@ struct BrowserFileList: View {
                 HStack(spacing: FolioVisualStyle.Spacing.small) {
                     sortableColumnHeader(title: "名称", columnID: "name", key: .name(), alignment: .leading)
                         .padding(.leading, FolioVisualStyle.Spacing.small)
-                    if browser.canReorderManually || browser.manualOrderMode == .manual || browser.hasPinnedItems {
+                    if browser.manualOrderScope != nil && browser.flatOptions == nil {
                         manualOrderHeaderMenu
                     }
                     sortGroupPopoverButton
@@ -937,7 +930,7 @@ struct BrowserFileList: View {
 
     private var manualOrderHeaderMenu: some View {
         // Manual order and pinning belong to the current directory's scope.
-        let ids = browser.selectedIDs
+        let ids = browser.resultSelection == nil ? browser.selectedIDs : []
         let selected = browser.outlineActive && ids.contains { browser.outlineParent(of: $0) != nil } ? [] : ids
         let singleSelected = selected.count == 1 ? selected.first : nil
         return Menu {
@@ -971,8 +964,8 @@ struct BrowserFileList: View {
                 }
             }
         } label: {
-            columnHeaderIcon(browser.manualOrderMode == .manual ? "line.3.horizontal.decrease" : "pin")
-                .foregroundStyle(browser.manualOrderMode == .manual || browser.hasPinnedItems ? .primary : .secondary)
+            columnHeaderIcon("line.3.horizontal.decrease")
+                .foregroundStyle(browser.manualOrderMode == .manual ? .primary : .secondary)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()

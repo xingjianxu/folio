@@ -32,22 +32,22 @@ struct ManualOrderTests {
         let colBScope = ManualOrderScope.collection(id: "col-b")
 
         do {
-            let store = FileManualOrderStore(fileURL: storeURL)
+            let store = ManualOrderStore(fileURL: storeURL)
             let dirBrowser = BrowserState(items: items, manualOrderStore: store, manualOrderScope: dirScope)
             let colABrowser = BrowserState(items: items, manualOrderStore: store, manualOrderScope: colAScope)
             let colBBrowser = BrowserState(items: items, manualOrderStore: store, manualOrderScope: colBScope)
 
             // Drag/reorder rows differently in each view.
             dirBrowser.moveItems(fromOffsets: IndexSet(integer: 2), toOffset: 0) // [c, a, b]
-            dirBrowser.setPinned(true, for: "b") // pinned b stays on top -> [b, c, a]
+            dirBrowser.setPinned(true, for: "b")
 
             colABrowser.reorderItems(["b", "c", "a"])
-            colABrowser.setPinned(true, for: "a") // [a, b, c]
+            colABrowser.setPinned(true, for: "a")
 
             colBBrowser.reorderItems(["a", "c", "b"]) // no pins -> [a, c, b]
 
-            #expect(dirBrowser.sortedItems.map(\.id) == ["b", "c", "a"])
-            #expect(colABrowser.sortedItems.map(\.id) == ["a", "b", "c"])
+            #expect(dirBrowser.sortedItems.map(\.id) == ["c", "a", "b"])
+            #expect(colABrowser.sortedItems.map(\.id) == ["b", "c", "a"])
             #expect(colBBrowser.sortedItems.map(\.id) == ["a", "c", "b"])
         }
 
@@ -57,18 +57,18 @@ struct ManualOrderTests {
         #expect(try Data(contentsOf: fileC) == Data("c".utf8))
 
         // Reopen store to simulate app restart.
-        let reopened = FileManualOrderStore(fileURL: storeURL)
+        let reopened = ManualOrderStore(fileURL: storeURL)
         let dirAfter = BrowserState(items: items, manualOrderStore: reopened, manualOrderScope: dirScope)
         let colAAfter = BrowserState(items: items, manualOrderStore: reopened, manualOrderScope: colAScope)
         let colBAfter = BrowserState(items: items, manualOrderStore: reopened, manualOrderScope: colBScope)
 
         #expect(dirAfter.manualOrderMode == .manual)
-        #expect(dirAfter.sortedItems.map(\.id) == ["b", "c", "a"])
+        #expect(dirAfter.sortedItems.map(\.id) == ["c", "a", "b"])
         #expect(dirAfter.isPinned("b"))
         #expect(dirAfter.manualOrder(for: "c") == 0)
         #expect(dirAfter.manualOrder(for: "a") == 1)
 
-        #expect(colAAfter.sortedItems.map(\.id) == ["a", "b", "c"])
+        #expect(colAAfter.sortedItems.map(\.id) == ["b", "c", "a"])
         #expect(colAAfter.isPinned("a"))
         #expect(!colAAfter.isPinned("b"))
 
@@ -77,7 +77,7 @@ struct ManualOrderTests {
     }
 
     @Test func removeEntryPreservesNeighborOrderAndRestoreAutoSortHandlesPins() {
-        let store = InMemoryManualOrderStore()
+        let store = ManualOrderStore()
         let scope = ManualOrderScope.collection(id: "album-1")
         let items = [
             BrowserItem(id: "1", name: "Photo 1.jpg", kind: .file),
@@ -102,8 +102,9 @@ struct ManualOrderTests {
         #expect(browser.manualOrder(for: "1") == nil)
         #expect(browser.manualOrder(for: "2") == 2)
 
-        // Move within unpinned section works; moving across pinned boundary is ignored.
-        #expect(browser.moveItem("2", by: 1) == false)
+        // Sidebar pins never restrict the movement of neighboring rows.
+        #expect(browser.moveItem("2", by: 1))
+        #expect(browser.sortedItems.map(\.id) == ["10", "1", "2"])
         #expect(browser.moveItem("10", by: -1) == false)
 
         // Restore auto sort preserving pins.
@@ -111,11 +112,11 @@ struct ManualOrderTests {
         #expect(browser.manualOrderMode == .auto)
         #expect(browser.isPinned("2"))
         #expect(browser.manualOrder(for: "10") == nil)
-        #expect(browser.sortedItems.map(\.id) == ["2", "1", "10"])
+        #expect(browser.sortedItems.map(\.id) == ["1", "2", "10"])
 
-        // Reverse sort order keeps pinned items on top and reverses unpinned natural order.
+        // Reverse sort applies to all items.
         browser.reverseSortOrder()
-        #expect(browser.sortedItems.map(\.id) == ["2", "10", "1"])
+        #expect(browser.sortedItems.map(\.id) == ["10", "2", "1"])
 
         // Restore auto sort clearing pins returns exact natural order.
         browser.restoreAutomaticSort(clearPins: true)

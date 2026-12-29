@@ -13,6 +13,7 @@ final class FolioContext {
     let directories = DirectorySnapshots()
     var localReads = [ObjectIdentifier: LocalRead]()
     lazy var operations = FileOperations(context: self)
+    lazy var manualOrders = ManualOrderStore(fileURL: dataDirectory.appending(path: "manual-order.json"))
     lazy var information = FileInformation(context: self)
     lazy var recentFiles = RecentFiles.live()
 

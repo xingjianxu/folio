@@ -6,9 +6,9 @@ final class ManualOrderUITests: XCTestCase {
         let app = launchFolio()
         let window = app.windows.firstMatch
 
-        let notes = window.staticTexts["Notes.md"]
-        let photoTen = window.staticTexts["Photo 10.jpg"]
-        let report = window.staticTexts["Report.pdf"]
+        let notes = window.outlineRows.staticTexts["Notes.md"]
+        let photoTen = window.outlineRows.staticTexts["Photo 10.jpg"]
+        let report = window.outlineRows.staticTexts["Report.pdf"]
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
         XCTAssertTrue(photoTen.exists)
         XCTAssertTrue(report.exists)
@@ -23,23 +23,21 @@ final class ManualOrderUITests: XCTestCase {
         XCTAssertTrue(pinItem.waitForExistence(timeout: 3))
         pinItem.click()
 
-        let pinnedBadge = window.images["pinnedBadge.Report.pdf"]
-        XCTAssertTrue(pinnedBadge.waitForExistence(timeout: 3))
-        waitForOrder(above: report, below: notes, in: app)
-        captureWindow(window, named: "T181 - 置顶项目位于顶部")
-
-        // Reversing automatic sort keeps pinned Report.pdf on top while reversing unpinned rows.
+        let pin = window.buttons["sidebar.pin.Report.pdf"]
+        XCTAssertTrue(pin.waitForExistence(timeout: 3), window.debugDescription)
+        XCTAssertFalse(window.images["pinnedBadge.Report.pdf"].exists)
+        waitForOrder(above: notes, below: report, in: app)
         reverseNameSort(in: app)
         waitForOrder(above: photoTen, below: notes, in: app)
         XCTAssertLessThan(report.frame.midY, photoTen.frame.midY)
-        captureWindow(window, named: "T181 - 反转排序保留置顶")
+        XCTAssertTrue(pin.exists)
 
         // Clear all pins.
         menu.click()
         let clearPins = app.menuItems["取消全部置顶"]
         XCTAssertTrue(clearPins.waitForExistence(timeout: 3))
         clearPins.click()
-        XCTAssertTrue(pinnedBadge.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(pin.waitForNonExistence(timeout: 3))
 
         // Move Photo 10.jpg above Report.pdf (entering manual order mode), then restore automatic sort.
         photoTen.click()
