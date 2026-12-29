@@ -48,6 +48,7 @@ struct DirectorySizesTests {
         let client = Client()
         client.items = ["denied", "empty", "folder", "manual", "tied"].map(folder)
         client.items.append(BrowserItem(id: "file", name: "file", kind: .file, byteCount: 90))
+        client.items.append(BrowserItem(id: "zero", name: "zero", kind: .file, byteCount: 0))
         let browser = BrowserState(client: client)
         await browser.loadPending()
         #expect(client.requests.isEmpty)
@@ -80,16 +81,21 @@ struct DirectorySizesTests {
         browser.select(["folder"])
         #expect(BrowserSummary(browser: browser).knownBytes == 40)
         #expect(InspectorDetails(browser: browser)?.size == statuses[2].label)
-        sizes.order = .largest
-        #expect(browser.visibleItems.map(\.id) == ["file", "denied", "empty", "folder", "manual", "tied"])
-        #expect(browser.item(at: 3)?.id == "folder")
-        sizes.order = .smallest
-        #expect(browser.visibleItems.map(\.id) == ["file", "denied", "empty", "folder", "manual", "tied"])
+        browser.setDirectoryPlacement(.mixed)
+        browser.sortByColumn(.size, defaultDirection: .desc)
+        #expect(browser.sortSpec.primaryKey?.direction == .desc)
+        #expect(browser.visibleItems.map(\.id) == ["file", "zero", "denied", "empty", "folder", "manual", "tied"])
+        #expect(browser.item(at: 4)?.id == "folder")
+        browser.sortByColumn(.size, defaultDirection: .desc)
+        #expect(browser.sortSpec.primaryKey?.direction == .asc)
+        #expect(browser.visibleItems.map(\.id) == ["zero", "file", "denied", "empty", "folder", "manual", "tied"])
         #expect(browser.selectedItems.map(\.id) == ["folder"])
+        browser.sortByColumn(.name())
+        #expect(browser.sortSpec.keys.map(\.key) == [.name(), .size])
         browser.reverseSortOrder()
-        #expect(sizes.order == .name)
         #expect(!browser.isAscending)
-        #expect(browser.visibleItems.map(\.id) == ["tied", "manual", "folder", "empty", "denied", "file"])
+        #expect(browser.visibleItems.map(\.id) == ["zero", "tied", "manual", "folder", "file", "empty", "denied"])
+        #expect(client.requests.count == 5)
     }
 
     @Test func reloadingClearsOldSizesAndPreservesAbsoluteRowsForPagedDirectories() async throws {
@@ -100,7 +106,8 @@ struct DirectorySizesTests {
         let browser = BrowserState(client: client)
         await browser.loadPending()
         let sizes = browser.directorySizes
-        sizes.order = .largest
+        browser.setDirectoryPlacement(.foldersLast)
+        browser.sortByColumn(.size, defaultDirection: .desc)
         await sizes.measure(location, using: client, policy: .default)?.value
         #expect(browser.item(at: 0)?.id == "file")
 
@@ -113,7 +120,9 @@ struct DirectorySizesTests {
         #expect(sizes[location] == .unmeasured)
         #expect(browser.item(at: 0)?.id == "empty")
         #expect(browser.visibleItems.first?.id == "empty")
-        #expect(sizes.order == .largest)
+        #expect(!browser.canSortAndGroupLocally)
+        #expect(browser.sortSpec.primaryKey?.key == .size)
+        #expect(browser.sortSpec.primaryKey?.direction == .desc)
     }
 
     @Test func manualPolicyIsScopedAndRefreshBypassesDeferral() async throws {

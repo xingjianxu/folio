@@ -41,8 +41,8 @@ final class BrowserTreemapUITests: XCTestCase {
 
         XCTAssertTrue(window.outlineRows.staticTexts["Album"].waitForExistence(timeout: 10))
         resizeWindow(window, toWidth: 720)
-        choose(app, "directorySizeOptions", "仅手动计算")
         choose(app, "browserViewMenu", "空间占用树状图")
+        choose(app, "treemapSizeSettings", "仅手动计算")
         check(summary, "另有 2 项大小未知")
         XCTAssertFalse(buttons["treemapTile.Album"].exists)
         XCTAssertFalse(buttons["treemapTile.Zero"].exists)

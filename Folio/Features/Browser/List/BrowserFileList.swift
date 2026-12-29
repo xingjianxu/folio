@@ -895,7 +895,12 @@ struct BrowserFileList: View {
                 sortableColumnHeader(title: "类型", columnID: "kind", key: .kind, alignment: .leading)
             }
         case .standard(.size):
-            sizeColumn(item, tint: style.size)
+            if let item {
+                Text(item.kind == .file ? item.sizeLabel : "").formatTint(style.size)
+            } else {
+                sortableColumnHeader(title: "大小", columnID: "size", key: .size,
+                                     defaultDirection: .desc, alignment: .trailing)
+            }
         case .standard(.modified):
             if let item {
                 let label = item.modifiedLabel
@@ -940,6 +945,7 @@ struct BrowserFileList: View {
                 guard browser.canSortAndGroupLocally else { return }
                 browser.sortByColumn(key, defaultDirection: defaultDirection)
             }
+            .accessibilityValue(direction?.title ?? "")
             .help(direction.map { "\(title)\($0.title)。\(help)" } ?? help)
     }
 
@@ -952,10 +958,6 @@ struct BrowserFileList: View {
 
     private func columnSortDirection(_ columnID: String) -> SortDirection? {
         guard browser.canSortAndGroupLocally else { return nil }
-        let sizeOrder = browser.directorySizes.order
-        if browser.isLive, browser.directory?.collection == nil, sizeOrder != .name {
-            return columnID == "size" ? (sizeOrder == .largest ? .desc : .asc) : nil
-        }
         let primary = browser.sortSpec.primaryKey
         return primary?.key.matchesColumnID == columnID ? primary?.direction : nil
     }
@@ -993,29 +995,6 @@ struct BrowserFileList: View {
         .help("打开多级列排序与分组面板")
         .popover(isPresented: $browser.showsSortGroupPanel, arrowEdge: .bottom) {
             SortGroupPanelView(browser: browser, items: browser.listing.version == nil ? items : browser.visibleItems)
-        }
-    }
-
-    @ViewBuilder
-    private func sizeColumn(_ item: BrowserItem?, tint: RowStyle.Tint?) -> some View {
-        if let item {
-            Text(item.kind == .file ? item.sizeLabel : "").formatTint(tint)
-        } else if browser.flatOptions == nil, browser.sizeClient != nil,
-                  let source = browser.currentLocation?.fileLocation?.source {
-            let direction = columnSortDirection("size")
-            Menu {
-                DirectorySizeOptions(browser: browser, source: source)
-            } label: {
-                columnHeader("大小", direction: direction, alignment: .trailing)
-            }
-            .menuStyle(.borderlessButton)
-            .accessibilityIdentifier("directorySizeOptions")
-            .accessibilityLabel("大小")
-            .accessibilityValue(direction?.title ?? "")
-            .help("按文件大小排序，或设置树状图和预览的目录统计方式")
-        } else {
-            sortableColumnHeader(title: "大小", columnID: "size", key: .size,
-                                 defaultDirection: .desc, alignment: .trailing)
         }
     }
 }

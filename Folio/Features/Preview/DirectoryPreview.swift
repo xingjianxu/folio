@@ -91,7 +91,12 @@ struct DirectoryPreview: View {
                     Text("其他 \(types.dropFirst(8).reduce(0) { $0 + $1.value }) 项")
                 }
                 Divider()
-                Text("含子目录的空间占用").font(.headline)
+                HStack {
+                    Text("含子目录的空间占用").font(.headline)
+                    Spacer(minLength: 0)
+                    DirectorySizePolicyMenu(source: reference.location.source)
+                        .accessibilityIdentifier("previewSizeSettings")
+                }
                 ForEach(size.details, id: \.self) { line in
                     Text(verbatim: line).foregroundStyle(.secondary)
                 }
