@@ -30,16 +30,19 @@ struct PathCompletion: Equatable {
         excluding = place.location
     }
 
+    private func matchesPrefix(_ name: String) -> Bool {
+        prefix.isEmpty || name.range(of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+    }
+
+    var sampleMatches: [Place] {
+        SampleDirectorySource.places.filter {
+            $0.parent == parent && $0.location != excluding && matchesPrefix($0.name)
+        }
+    }
+
     @MainActor
     func matches(using client: (any DirectoryEventClient)?) async throws -> [Place] {
-        func matchesPrefix(_ name: String) -> Bool {
-            prefix.isEmpty || name.range(of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
-        }
-        guard let parent, let location = parent.fileLocation else {
-            return SampleDirectorySource.places.filter {
-                $0.parent == self.parent && $0.location != excluding && matchesPrefix($0.name)
-            }
-        }
+        guard let parent, let location = parent.fileLocation else { return sampleMatches }
         guard let client else { throw DirectoryFailure("当前目录不可用。") }
         let query = DirectoryQuery(location: parent, ascending: true, text: prefix, locate: false)
         let directory = try await client.list(query)

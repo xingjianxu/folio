@@ -131,6 +131,98 @@ final class AddressInputUITests: XCTestCase {
         captureWindow(window, named: "T082 前进回到补全目录")
     }
 
+    private func siblingArrow(in window: XCUIElement, before folder: URL) -> XCUIElement {
+        let id = "pathSiblings.\(Data(folder.path.utf8).base64EncodedString())"
+        return window.buttons.matching(NSPredicate(format: "identifier == %@", id)).firstMatch
+    }
+
+    func testLiveAncestorSiblingOpensSelectedFolderAndBackRestoresFullPath() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let left = fixture.directory.appending(path: "Left")
+        let right = fixture.directory.appending(path: "Right")
+        let only = left.appending(path: "Only")
+        let leaf = only.appending(path: "Leaf")
+        for folder in [leaf, only.appending(path: "Peer"), right.appending(path: "Only/Leaf")] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try Data().write(to: leaf.appending(path: "Original.txt"))
+        try Data().write(to: right.appending(path: "Target.txt"))
+        try Data().write(to: fixture.directory.appending(path: "File.txt"))
+        try fixture.start(initialDirectory: leaf)
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let path = window.buttons["editPath"]
+        let original = window.outlineRows.staticTexts["Original.txt"]
+        XCTAssertTrue(original.waitForExistence(timeout: 8))
+        resizeWindow(window, toWidth: 900)
+        defer { resizeWindow(window, toWidth: 720) }
+
+        siblingArrow(in: window, before: only).click()
+        XCTAssertTrue(app.popovers.staticTexts["没有同级目录"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.popovers.firstMatch.waitForNonExistence(timeout: 3))
+        window.buttons["pathSiblings"].click()
+        XCTAssertTrue(app.popovers.buttons["Peer"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.popovers.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(path.value as? String, leaf.path)
+        XCTAssertFalse(window.buttons["goBack"].isEnabled)
+
+        siblingArrow(in: window, before: left).click()
+        let target = app.popovers.buttons["Right"]
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.popovers.count, 1)
+        for name in ["Left", "File.txt", "Peer"] {
+            XCTAssertFalse(app.popovers.buttons[name].exists)
+        }
+        target.click()
+        XCTAssertTrue(window.outlineRows.staticTexts["Target.txt"].waitForExistence(timeout: 5))
+        XCTAssertEqual(path.value as? String, right.path)
+        XCTAssertTrue(app.popovers.firstMatch.waitForNonExistence(timeout: 3))
+        window.buttons["goBack"].click()
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        XCTAssertEqual(path.value as? String, leaf.path)
+    }
+
+    func testUnreadableAncestorKeepsLocationAndReopeningRetries() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let files = FileManager.default
+        let parent = fixture.directory.appending(path: "Parent")
+        let current = parent.appending(path: "Child")
+        try files.createDirectory(at: current, withIntermediateDirectories: true)
+        try files.createDirectory(at: fixture.directory.appending(path: "Other"), withIntermediateDirectories: false)
+        try Data().write(to: current.appending(path: "Here.txt"))
+        try fixture.start(initialDirectory: current)
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let original = window.outlineRows.staticTexts["Here.txt"]
+        XCTAssertTrue(original.waitForExistence(timeout: 8))
+
+        // Allow traversal to the current folder but deny listing its grandparent.
+        try files.setAttributes([.posixPermissions: 0o100], ofItemAtPath: fixture.directory.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fixture.directory.path) }
+        let arrow = siblingArrow(in: window, before: parent)
+        arrow.click()
+        let denied = app.popovers.staticTexts.matching(NSPredicate(format: "value CONTAINS '无权访问'")).firstMatch
+        XCTAssertTrue(denied.waitForExistence(timeout: 5), app.popovers.debugDescription)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.popovers.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(original.exists)
+        XCTAssertEqual(window.buttons["editPath"].value as? String, current.path)
+        XCTAssertFalse(window.buttons["goBack"].isEnabled)
+
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fixture.directory.path)
+        arrow.click()
+        XCTAssertTrue(app.popovers.buttons["Other"].waitForExistence(timeout: 5))
+        XCTAssertFalse(denied.exists)
+    }
+
     func testLiveSiblingAndCopyAncestorPath() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

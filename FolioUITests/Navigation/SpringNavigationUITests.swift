@@ -107,8 +107,10 @@ final class SpringNavigationUITests: XCTestCase {
         let rows = window.outlineRows.staticTexts
         let tree = window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sidebar.tree.'"))
         guard rows["Album"].waitForExistence(timeout: 8) else { return XCTFail("未读取目录") }
+        // Keep the drag target inside the visible sidebar in a short window.
+        window.buttons["sidebar.section.locations"].click()
         window.buttons["展开Fixture"].click()
-        guard tree["Album"].waitForExistence(timeout: 5) else { return XCTFail(window.debugDescription) }
+        guard tree["Album"].wait(for: \.isHittable, toEqual: true, timeout: 5) else { return XCTFail(window.debugDescription) }
         let input = rows["Draft.txt"]
         drag(input, to: tree["Album"], name: "T095 目录树临时展开")
         XCTAssertTrue(input.waitForNonExistence(timeout: 5))

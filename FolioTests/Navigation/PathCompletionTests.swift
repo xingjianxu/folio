@@ -79,6 +79,16 @@ struct PathCompletionTests {
         await #expect(throws: DirectoryFailure.self) { try await query.matches(using: client) }
     }
 
+    @Test func ancestorSiblingsUseItsParentAndExcludeTheAncestorAcrossPages() async throws {
+        let client = Pages()
+        let path = BreadcrumbPath(location: folder("/start/Design Drafts/Inside"))
+        let ancestor = try #require(path.components.dropLast().last)
+        let siblings = try await PathCompletion(siblingsOf: ancestor).matches(using: client)
+        #expect(siblings.map(\.location) == [folder("/start/Other design")])
+        #expect(client.requests.map(\.window.offset) == [0, Int64(DirectoryWindow.size)])
+        #expect(client.requests.allSatisfy { $0.location == folder("/start").fileLocation && $0.query.text.isEmpty })
+    }
+
     @Test func cancellingCompletionDropsThePendingPageAndStopsPaging() async throws {
         let client = Pages()
         let current = folder("/start")

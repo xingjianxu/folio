@@ -47,13 +47,6 @@ struct BreadcrumbPath {
         return "/" + components.map(\.name).joined(separator: "/")
     }
 
-    var siblings: [Place] {
-        guard let current = components.last, current.location.fileLocation == nil else { return [] }
-        return SampleDirectorySource.places.filter {
-            $0.parent == current.parent && $0.location != current.location
-        }
-    }
-
     static func resolve(_ text: String, from current: BrowserLocation? = nil,
                         environment: PathEnvironment? = nil, completed: BrowserLocation? = nil) -> BrowserLocation? {
         if let current, let path = current.fileLocation?.address.local.path {

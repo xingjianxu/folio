@@ -29,6 +29,8 @@ final class BreadcrumbUITests: XCTestCase {
         let root = window.buttons["breadcrumb.root"]
         XCTAssertTrue(root.waitForExistence(timeout: 5))
         XCTAssertEqual(window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'breadcrumb.'")).count, 1)
+        let arrows = window.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'pathSiblings'"))
+        XCTAssertEqual(arrows.count, 0)
         window.buttons["editPath"].click()
         let field = window.textFields["pathEditor"]
         XCTAssertTrue(field.waitForExistence(timeout: 3))
