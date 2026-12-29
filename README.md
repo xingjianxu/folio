@@ -1,0 +1,150 @@
+# Folio
+
+Folio 是用 Swift、SwiftUI 和 AppKit 开发的 macOS 原生文件管理应用。浏览、搜索、预览、文件任务、菜单栏和终端会话由同一个 Folio 应用管理。仓库只需构建一个 Xcode 工程。
+
+关闭最后一个窗口后，菜单栏和文件任务可以继续运行。按 ⌘Q 时，Folio 会检查未保存的编辑、文件任务和终端会话。退出后所有工作停止。重新打开时，请在任务列表核对中断的操作。
+
+要将 Folio 安装到本机，请参阅[构建与启动](#构建与启动)。开发时，用 Xcode 打开 [Folio.xcodeproj](Folio.xcodeproj)，选择 `Folio` 和 `My Mac`，按 ⌘R 运行。阅读源码可从[目录约定](#目录约定)开始。
+
+## 产品与技术文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [产品规格](docs/product-design.md) | 预览、文件操作、冲突与恢复、产品范围 |
+| [界面与交互](docs/design-system.md) | 工作空间、分栏、标签页、命令入口与键鼠操作 |
+| [macOS 快捷键](docs/shortcuts.md) | 默认键位、绑定范围与导入导出 |
+| [资源与数据模型](docs/data-model.md) | 文件身份、元数据、视图、索引与备份 |
+| [技术架构](docs/architecture.md) | 单应用生命周期、并发、存储与文件安全 |
+
+## 运行与测试
+
+使用 Xcode 27.3，最低运行版本为 macOS 14，默认应用标识为 `cn.bixlab.Folio`，日常版使用 `cn.bixlab.Folio.Local`。
+
+### 准备命令行环境
+
+所有命令从仓库根目录执行。本机构建和单元测试使用下方的 shell 函数，换到新的 zsh 或 bash 时重新定义。只运行 [Tart 后台 UI 测试](#tart-后台-ui-测试)时可直接调用脚本。
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+folio_xcodebuild() {
+  xcodebuild -project Folio.xcodeproj -scheme Folio \
+    -destination 'platform=macOS' -configuration Debug \
+    -derivedDataPath "$PWD/DerivedData" "$@"
+}
+```
+
+若遇到 `xcodebuild requires Xcode`，检查 `DEVELOPER_DIR` 是否指向完整 Xcode 的 `Contents/Developer`。如果安装位置不同，调整上面的路径即可。该设置只影响当前 shell 及其子进程。用以下命令核对版本、工程和可用目标。
+
+```sh
+xcodebuild -version
+xcodebuild -list -project Folio.xcodeproj
+xcodebuild -project Folio.xcodeproj -scheme Folio -showdestinations
+```
+
+### 构建与启动
+
+首次使用需在 Xcode 账户设置中创建 Apple Development 证书。用 `security find-identity -v -p codesigning` 核对可用身份。若有多个开发证书，设置 `FOLIO_SIGN_IDENTITY` 为对应证书的 SHA-1。若已有证书但没有有效身份，核对私钥及 [Apple WWDR 中间证书](https://www.apple.com/certificateauthority/)。证书和个人标识不入库。
+
+在主仓库切换到 `master` 分支，从仓库根目录运行安装脚本。脚本使用当前 Git 历史的提交数作为构建号。
+
+```sh
+./scripts/install-local.sh
+```
+
+[安装脚本](scripts/install-local.sh) 使用本机架构构建 Release。[安装助手](scripts/install-local.swift)在签名验证通过后，将应用安装到 `~/Applications/Folio.app` 并核对启动状态。若仍有未完成的文件任务、终端会话或未保存内容，应先在应用中处理。日常使用时请将这份应用放到 Dock。
+
+日常版的资料库位于 `~/Library/Application Support/FolioNative/`，Debug 版的资料库位于 `~/Library/Application Support/FolioNative-Debug/`。
+
+#### 按需调试
+
+在[准备好命令行环境](#准备命令行环境)的终端中构建 Debug 版。
+
+```sh
+app="$PWD/DerivedData/Build/Products/Debug/Folio.app"
+folio_xcodebuild build && test -x "$app/Contents/MacOS/Folio" && printf '%s\n' "$app"
+```
+
+需要手动启动时，在构建成功后运行 `open "$app"`。项目的 `DerivedData/` 已被忽略。Tart 的测试缓存和临时测试包独立存放。
+
+### 按需选择测试
+
+用 `-only-testing:测试目标/测试类/测试方法` 指定用例，标识中省略源码子目录。每个方法单独传一次参数。Swift Testing 使用完整方法签名，无参数时保留 `()`，用单引号包住整个参数。XCUITest 方法名省略括号，可查看 [UI 测试源码](FolioUITests/) 或在本机枚举标识。
+
+```sh
+# 浏览状态相关的单元测试
+folio_xcodebuild test '-only-testing:FolioTests/BrowserStateTests/sortsFileNamesInNaturalOrder()'
+
+# 只列出 UI 用例，不执行
+folio_xcodebuild test -only-testing:FolioUITests -enumerate-tests \
+  -test-enumeration-style flat -test-enumeration-output-path -
+```
+
+### Tart 后台 UI 测试
+
+[Tart 脚本](scripts/tart/vm.sh)在本机编译，将只读测试包交给 `folio` 或 `folio-2`，在独立的简体中文桌面运行 XCUITest。两台都忙时脚本会等待。终端直接显示结果，无需加 `&`。用 `./scripts/tart/vm.sh status` 查看实例状态，环境配置和故障排查见 [Tart 运行说明](scripts/tart/README.md)。
+
+```sh
+# 只验证反转名称排序
+./scripts/tart/vm.sh test-host -only-testing:FolioUITests/FolioUITests/testReverseSortOrder
+
+# 验证关闭检查器后文件区的宽度
+./scripts/tart/vm.sh test-host -only-testing:FolioUITests/MainWindowShellUITests/testClosingInspectorReturnsWidthToTheFileArea
+
+# 同一轮执行两个不同类中的用例
+./scripts/tart/vm.sh test-host \
+  -only-testing:FolioUITests/FolioUITests/testSameNameItemsHaveSeparateRowsInNaturalOrder \
+  -only-testing:FolioUITests/BrowserDirectoryUITests/testEmptyDirectoryAndReadFailureShowDifferentStates
+```
+
+**省略筛选会运行全部 UI 测试。** 如需运行全部 Apple 测试，分两步运行本机单元测试和虚拟机 UI 测试。
+
+```sh
+folio_xcodebuild test -only-testing:FolioTests
+./scripts/tart/vm.sh test-host -only-testing:FolioUITests
+```
+
+### 读取测试结果
+
+**Tart UI 测试**的用例明细、统计和错误信息只显示在终端。脚本不保留测试报告、逐轮日志和截图附件，客机的临时结果包在核验后清理。
+
+**本机单元测试**需要保留报告时，为每轮指定新路径。下面以浏览状态测试为例。
+
+```sh
+run_dir=$(mktemp -d "${TMPDIR:-/tmp}/folio.XXXXXXXX")
+result="$run_dir/Folio.xcresult"
+echo "$result"
+folio_xcodebuild test '-only-testing:FolioTests/BrowserStateTests/sortsFileNamesInNaturalOrder()' -resultBundlePath "$result"
+
+xcrun xcresulttool get test-results summary --path "$result"
+xcrun xcresulttool get test-results tests --path "$result"
+xcrun xcresulttool export attachments --path "$result" --output-path "$run_dir/attachments"
+```
+
+核对摘要中的 `result`、`totalTestCount` 和 `failedTests`。Swift Testing 的用例可能在 XCTest 输出 `Executed 0 tests` 后才运行。附件清单在 `attachments/manifest.json`，只有测试实际保留的截图才能导出。此处的附件导出命令仅适用于单独保留的本机结果包。
+
+### 命令行调试
+
+构建后用 LLDB 启动调试会话。
+
+```sh
+xcrun lldb "$PWD/DerivedData/Build/Products/Debug/Folio.app/Contents/MacOS/Folio"
+```
+
+在 LLDB 中执行 `breakpoint set --func-regex reverseSortOrder`，再用 `run` 启动应用。触发排序并停在断点后，用 `bt` 查看调用栈、`frame variable` 查看变量、`continue` 继续运行，最后用 `quit` 退出。
+
+## 目录约定
+
+Xcode 工程使用文件夹同步，放入下列目录的源码会随对应目标构建。Swift Package 依赖由 Xcode 按工程配置解析。
+
+| 工程路径 | 用途 |
+| --- | --- |
+| [Folio/App/](Folio/App/) | 应用入口、生命周期、主窗口场景和命令注册 |
+| [Folio/Features/](Folio/Features/) | 按功能组织 SwiftUI 视图、状态和业务操作 |
+| [Folio/Platform/](Folio/Platform/) | 按职责组织 AppKit 组件、菜单、拖放、剪贴板和终端等系统集成 |
+| `Folio/Resources/` | 资源目录与主题色 |
+| [FolioTests/](FolioTests/) | 按功能组织单元测试 |
+| [FolioUITests/](FolioUITests/) | 按功能组织 UI 测试，跨功能场景放在 [Acceptance/](FolioUITests/Acceptance/) |
+| [FolioUITests/Support/](FolioUITests/Support/) | 共用的测试环境、窗口操作和设置导航 |
+| [FolioUITests/Fixtures/](FolioUITests/Fixtures/) | UI 测试包中的音视频素材，预览单元测试也直接读取这些文件 |
+
+[Browser](Folio/Features/Browser/) 保留 `BrowserState.swift` 和 `BrowserView.swift` 作为入口，列表、其他视图和排序分别放在 `List/`、`Views/` 和 `Sorting/`。[Operations](Folio/Features/Operations/) 按调度、传输、压缩、恢复等职责划分。[Settings](Folio/Features/Settings/) 按设置类别组织，[Preview](Folio/Features/Preview/) 按预览内容类型组织。
