@@ -9,8 +9,12 @@ struct PreviewImageAnalysis {
         var hex: String { String(format: "#%02X%02X%02X", red, green, blue) }
     }
 
-    private let pixels: vImage.PixelBuffer<vImage.Interleaved8x4>
+    private var pixels: vImage.PixelBuffer<vImage.Interleaved8x4>?
     let red, green, blue: [UInt]
+
+    /// Retain the three small histograms for this preview, but only keep the full buffer while sampling.
+    var canSample: Bool { pixels != nil }
+    mutating func discardPixels() { pixels = nil }
 
     @concurrent
     static func analyze(_ image: CGImage) async throws -> sending Self {
@@ -33,7 +37,7 @@ struct PreviewImageAnalysis {
 
     /// Both point and displayed bounds are in the scroll viewport's coordinates.
     func sample(at point: CGPoint, in frame: CGRect, turns: Int) -> Sample? {
-        guard (0..<4).contains(turns), frame.contains(point),
+        guard let pixels, (0..<4).contains(turns), frame.contains(point),
               frame.width.isFinite, frame.height.isFinite, !frame.isEmpty else { return nil }
         let swap = !turns.isMultiple(of: 2)
         let width = swap ? pixels.height : pixels.width

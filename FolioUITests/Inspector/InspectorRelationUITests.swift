@@ -16,6 +16,18 @@ final class InspectorRelationUITests: XCTestCase {
         try fixture.start()
         let app = fixture.launch()
         defer { app.terminate() }
+
+        // External moves are tracked only in observed directories. Keep the
+        // destination open behind the inspector window until its event arrives.
+        let destination = app.windows["Fixture"].outlineRows.staticTexts["Archive"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 8))
+        destination.doubleClick()
+        let observer = app.windows["Archive"]
+        XCTAssertTrue(observer.waitForExistence(timeout: 6))
+        app.menuBars.menuBarItems["Folio"].click()
+        app.menuBars.menuItems["允许多个主窗口"].click()
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(app.windows["Fixture"].waitForExistence(timeout: 6))
         let window = app.windows.firstMatch
         let originRow = window.outlineRows.staticTexts["Origin.txt"]
         XCTAssertTrue(originRow.waitForExistence(timeout: 8), window.debugDescription)
@@ -27,6 +39,13 @@ final class InspectorRelationUITests: XCTestCase {
         add.click()
         let name = window.textFields["inspectorRelationFieldName"]
         XCTAssertTrue(name.waitForExistence(timeout: 4))
+        name.click()
+        name.typeText("Discard")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(name.waitForNonExistence(timeout: 4))
+        add.click()
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        XCTAssertFalse(window.buttons["inspectorRelationSaveField"].isEnabled)
         name.click()
         name.typeText("Source link")
         window.buttons["inspectorRelationSaveField"].click()
@@ -43,6 +62,9 @@ final class InspectorRelationUITests: XCTestCase {
 
         try FileManager.default.moveItem(at: target, to: moved)
         try Data("replacement".utf8).write(to: target)
+        XCTAssertTrue(observer.outlineRows.staticTexts["Moved target.txt"].waitForExistence(timeout: 7))
+        XCTAssertTrue(window.outlineRows.containing(.staticText, identifier: "Origin.txt").firstMatch.isSelected)
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
         open.click()
         let movedRow = window.outlineRows.containing(.staticText, identifier: "Moved target.txt").firstMatch
         XCTAssertTrue(movedRow.waitForExistence(timeout: 7), window.debugDescription)

@@ -145,9 +145,9 @@ extension OperationHistoryUITests {
         app.menuBars.menuBarItems["File"].click()
         app.menuBars.menuItems["操作历史…"].click()
         let policy = app.buttons["history.policy"]
-        XCTAssertTrue(policy.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(policy.wait(for: \.isEnabled, toEqual: true, timeout: 6), app.debugDescription)
         policy.click()
-        XCTAssertTrue(app.popUpButtons["history.retention"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.popUpButtons["history.retention"].wait(for: \.isEnabled, toEqual: true, timeout: 6), app.debugDescription)
         captureWindow(window, named: "T154 当前目录默认轻量历史")
         app.popUpButtons["history.retention"].click()
         app.menuItems["7 天"].click()
@@ -185,6 +185,53 @@ extension OperationHistoryUITests {
 }
 
 extension OperationHistoryUITests {
+    func testReopeningPolicyDropsUnsavedEditsAndKeepsTheHistoryFilter() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try Data().write(to: fixture.directory.appending(path: "Notes.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.outlineRows.staticTexts["Notes.txt"].waitForExistence(timeout: 8))
+        app.menuBars.menuBarItems["File"].click()
+        app.menuBars.menuItems["操作历史…"].click()
+        let filter = app.textFields["history.filter"]
+        XCTAssertTrue(filter.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        filter.click()
+        filter.typeText("Notes")
+        let open = app.buttons["history.policy"]
+        let picker = app.popUpButtons["history.retention"]
+        let panel = app.popovers.firstMatch
+        XCTAssertTrue(open.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        open.click()
+        XCTAssertTrue(picker.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        let height = panel.frame.height
+        XCTAssertGreaterThan(height, 0)
+        picker.click()
+        app.menuItems["30 天"].click()
+        panel.buttons["取消"].click()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(filter.value as? String, "Notes")
+
+        XCTAssertTrue(open.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        open.click()
+        XCTAssertTrue(picker.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertEqual(picker.value as? String, "不单独启用")
+        XCTAssertEqual(panel.frame.height, height, accuracy: 1)
+        picker.click()
+        app.menuItems["7 天"].click()
+        app.buttons["history.savePolicy"].click()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(open.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        open.click()
+        XCTAssertTrue(picker.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertEqual(picker.value as? String, "7 天")
+        XCTAssertEqual(panel.frame.height, height, accuracy: 1)
+        panel.buttons["取消"].click()
+        XCTAssertEqual(filter.value as? String, "Notes")
+    }
+
     func testSafetyRestoreOnlyWritesAfterConfirmationAndKeepsTrashCopy() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
@@ -201,10 +248,10 @@ extension OperationHistoryUITests {
         app.menuBars.menuBarItems["File"].click()
         app.menuBars.menuItems["操作历史…"].click()
         let policy = app.buttons["history.policy"]
-        XCTAssertTrue(policy.waitForExistence(timeout: 6))
+        XCTAssertTrue(policy.wait(for: \.isEnabled, toEqual: true, timeout: 6))
         policy.click()
         let retention = app.popUpButtons["history.retention"]
-        XCTAssertTrue(retention.waitForExistence(timeout: 5))
+        XCTAssertTrue(retention.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         retention.click()
         app.menuItems["7 天"].click()
         app.buttons["history.savePolicy"].click()

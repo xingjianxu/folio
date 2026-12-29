@@ -61,6 +61,18 @@ struct PreviewImageAnalysisTests {
         #expect(analysis.sample(at: frame.origin, in: frame, turns: 5) == nil)
     }
 
+    @Test func closingPickerKeepsOnlyTheHistogramUntilThePreviewChanges() async throws {
+        var analysis = try await PreviewImageAnalysis.analyze(swatches())
+        let bins = [analysis.red, analysis.green, analysis.blue]
+        let bounds = CGRect(x: 0, y: 0, width: 3, height: 2)
+        #expect(analysis.canSample)
+        #expect(analysis.sample(at: .zero, in: bounds, turns: 0)?.hex == "#FF0000")
+        analysis.discardPixels()
+        #expect(!analysis.canSample)
+        #expect(analysis.sample(at: .zero, in: bounds, turns: 0) == nil)
+        #expect([analysis.red, analysis.green, analysis.blue] == bins)
+    }
+
     @Test func transparentImageHasNoHistogramPeaks() async throws {
         let image = try swatches()
         let clear = try #require(image.cropping(to: CGRect(x: 0, y: 1, width: 1, height: 1)))

@@ -42,9 +42,11 @@ struct InspectorRelationDefinitionButton: View {
     @State private var title = ""
     @State private var error: String?
     @State private var saving = false
+    @State private var presentation = 0
 
     var body: some View {
         Button("添加关联字段", systemImage: "link.badge.plus") {
+            presentation += 1
             title = ""
             error = nil
             showing = true
@@ -80,12 +82,14 @@ struct InspectorRelationDefinitionButton: View {
         guard !saving, !label.isEmpty else { return }
         saving = true
         error = nil
-        Task {
+        Task { [opening = presentation, draft = title] in
             defer { saving = false }
             do {
                 try await create(scope, label)
+                guard opening == presentation, draft == title else { return }
                 showing = false
             } catch {
+                guard opening == presentation, draft == title else { return }
                 self.error = relationErrorText(error)
             }
         }

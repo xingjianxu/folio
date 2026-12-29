@@ -31,6 +31,12 @@ struct ImagePreviewView<StatusBar: View>: View {
     @State private var analysis: PreviewImageAnalysis?
     @State private var analysisFailed = false
 
+    private enum AnalysisMode { case idle, histogram, sampling }
+    private var analysisMode: AnalysisMode {
+        if picking { return .sampling }
+        return showInfo ? .histogram : .idle
+    }
+
     private enum Backdrop: String, CaseIterable {
         case checkerboard = "棋盘格", white = "白色", black = "黑色"
     }
@@ -52,16 +58,21 @@ struct ImagePreviewView<StatusBar: View>: View {
                 }
             }
         }
-        .task(id: showInfo || picking) {
+        .task(id: analysisMode) {
+            // LocalFilePreview scopes this state to one loader generation.
             analysisFailed = false
-            guard showInfo || picking else {
-                analysis = nil
-                return
+            if !picking {
+                analysis?.discardPixels()
+                guard showInfo, analysis == nil else { return }
             }
-            let result = try? await PreviewImageAnalysis.analyze(image.bitmap)
-            guard !Task.isCancelled else { return }
-            analysis = result
-            analysisFailed = result == nil
+            do {
+                var result = try await PreviewImageAnalysis.analyze(image.bitmap)
+                try Task.checkCancellation()
+                if !picking { result.discardPixels() }
+                analysis = result
+            } catch {
+                if !Task.isCancelled { analysisFailed = true }
+            }
         }
     }
 
@@ -82,7 +93,7 @@ struct ImagePreviewView<StatusBar: View>: View {
                     }
                     .monospaced()
                     .accessibilityIdentifier("previewColorSample")
-                } else if analysis == nil {
+                } else if analysis?.canSample != true {
                     analysisStatus
                 } else {
                     Text("移到预览图上取色 · sRGB").foregroundStyle(.secondary)
@@ -205,11 +216,14 @@ struct ImagePreviewView<StatusBar: View>: View {
             }
             Divider()
             Text("预览直方图 · sRGB").font(.headline)
-            if let analysis {
-                ImageHistogram(analysis: analysis)
-            } else {
-                analysisStatus
+            Group {
+                if let analysis {
+                    ImageHistogram(analysis: analysis)
+                } else {
+                    analysisStatus
+                }
             }
+            .frame(height: 132)
             Divider()
             if image.camera.isEmpty {
                 Text("无相机信息").foregroundStyle(.secondary)

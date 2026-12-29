@@ -252,11 +252,26 @@ private struct HistoryRow: View {
 private struct DirectoryPolicy: View {
     let actions: FileOperations
     let directory: FolioLocation
+    private struct Request: Equatable {
+        let id = UUID()
+        var days: UInt32?
+    }
+
+    @State private var request = Request()
     @State private var policy: FolioDirectoryHistory?
-    @State private var days: UInt32 = 0
+    @State private var days: UInt32?
     @State private var failure: String?
-    @State private var busy = false
+    @State private var busy = true
     @Environment(\.dismiss) private var dismiss
+
+    private var message: String {
+        if let failure { return failure }
+        if let policy, !policy.inheritedFrom.isEmpty {
+            let path = String(decoding: policy.inheritedFrom, as: UTF8.self)
+            return "继承自 \(path)，保留 \(policy.retentionMillis / 86_400_000) 天"
+        }
+        return "更改仅影响今后的操作。"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -264,45 +279,51 @@ private struct DirectoryPolicy: View {
             Text(directory.address.jobPath).lineLimit(2).truncationMode(.middle)
                 .textSelection(.enabled)
                 .help(directory.address.jobPath)
-            Text("默认只记录操作。在此目录及其子目录覆盖、删除或编辑文件前，尽量保存旧内容。更改仅影响今后的操作。")
+            Text("默认只记录操作。在此目录及其子目录覆盖、删除或编辑文件前，尽量保存旧内容。")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let policy {
-                if !policy.inheritedFrom.isEmpty {
-                    Text("继承自 \(String(decoding: policy.inheritedFrom, as: UTF8.self))，保留 \(policy.retentionMillis / 86_400_000) 天")
-                        .font(.callout).lineLimit(2).truncationMode(.middle)
+            Picker("旧内容保留期", selection: $days) {
+                if days == nil {
+                    Text(busy ? "正在读取…" : "未能读取").tag(nil as UInt32?)
                 }
-                Picker("旧内容保留期", selection: $days) {
-                    Text("不单独启用").tag(UInt32(0))
-                    ForEach([UInt32(7), 30, 90, 365], id: \.self) { day in Text("\(day) 天").tag(day) }
+                Text("不单独启用").tag(Optional(UInt32(0)))
+                ForEach([UInt32(7), 30, 90, 365], id: \.self) { day in
+                    Text("\(day) 天").tag(Optional(day))
                 }
-                .accessibilityIdentifier("history.retention")
             }
-            if let failure { Text(failure).foregroundStyle(.red) }
+            .disabled(busy || days == nil)
+            .accessibilityIdentifier("history.retention")
+            Text(message)
+                .font(.callout).foregroundStyle(failure == nil ? Color.secondary : .red)
+                .lineLimit(2, reservesSpace: true).truncationMode(.middle).help(message)
             HStack {
                 if busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("取消") { dismiss() }
-                Button("保存") { Task { await update(days) } }
-                    .disabled(policy == nil)
-                    .accessibilityIdentifier("history.savePolicy")
+                    .disabled(busy && request.days != nil)
+                Button("保存") {
+                    busy = true
+                    request = Request(days: days)
+                }
+                .disabled(busy || days == nil)
+                .accessibilityIdentifier("history.savePolicy")
             }
         }
         .frame(width: 320)
         .padding()
-        .disabled(busy)
-        .task { await update(nil) }
-    }
-
-    private func update(_ value: UInt32?) async {
-        guard !busy else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            let current = try await actions.historyPolicy(directory, days: value)
-            policy = current
-            days = current.inheritedFrom.isEmpty ? UInt32(clamping: current.retentionMillis / 86_400_000) : 0
-            if value != nil { dismiss() }
-        } catch { failure = error.localizedDescription }
+        .interactiveDismissDisabled(busy && request.days != nil)
+        .task(id: request) {
+            failure = nil
+            do {
+                let current = try await actions.historyPolicy(directory, days: request.days)
+                try Task.checkCancellation()
+                policy = current
+                days = current.inheritedFrom.isEmpty ? UInt32(clamping: current.retentionMillis / 86_400_000) : 0
+                if request.days != nil { dismiss() }
+            } catch {
+                if !Task.isCancelled { failure = error.localizedDescription }
+            }
+            if !Task.isCancelled { busy = false }
+        }
     }
 }

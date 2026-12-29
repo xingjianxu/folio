@@ -26,30 +26,7 @@ struct ArchiveSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Label(operation.title, systemImage: operation.creates ? "archivebox" : "doc.zipper")
                 .font(.headline)
-            if let preview {
-                preview
-            } else if !inspectionFailed {
-                options
-                    .disabled(sending)
-                if operation.needsTarget { target.disabled(sending) }
-                if locked || settings.encrypt {
-                    SecureField("密码", text: $password)
-                        .accessibilityIdentifier("archivePassword")
-                        .disabled(sending)
-                    if settings.encrypt {
-                        SecureField("确认密码", text: $confirmation)
-                            .accessibilityIdentifier("archivePasswordConfirmation")
-                            .disabled(sending)
-                        if !confirmation.isEmpty && !password.utf8.elementsEqual(confirmation.utf8) {
-                            Text("两次输入的密码不一致").font(.caption).foregroundStyle(.red)
-                        }
-                    }
-                }
-            }
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary).font(.callout)
-            }
+            contents
             HStack {
                 if checking || sending { ProgressView().controlSize(.small) }
                 Spacer()
@@ -81,6 +58,46 @@ struct ArchiveSheet: View {
             settings.hideNames = false
         }
         .onDisappear { password = ""; confirmation = "" }
+    }
+
+    private var previewHeight: CGFloat? {
+        if case .preview = operation { return 226 }
+        return nil
+    }
+
+    private var contents: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let preview {
+                preview
+            } else if !inspectionFailed {
+                options
+                    .disabled(sending)
+                if operation.needsTarget { target.disabled(sending) }
+                if case .extract = operation, !locked {
+                    Text(checking ? "正在检查是否需要密码…" : "无需密码")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .frame(height: 22)
+                } else if locked || settings.encrypt {
+                    SecureField("密码", text: $password)
+                        .frame(height: 22)
+                        .accessibilityIdentifier("archivePassword")
+                        .disabled(sending)
+                    if settings.encrypt {
+                        SecureField("确认密码", text: $confirmation)
+                            .accessibilityIdentifier("archivePasswordConfirmation")
+                            .disabled(sending)
+                        if !confirmation.isEmpty && !password.utf8.elementsEqual(confirmation.utf8) {
+                            Text("两次输入的密码不一致").font(.caption).foregroundStyle(.red)
+                        }
+                    }
+                }
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary).font(.callout)
+            }
+        }
+        .frame(height: previewHeight, alignment: .topLeading)
     }
 
     @ViewBuilder private var options: some View {
@@ -201,11 +218,15 @@ struct ArchiveSheet: View {
                 guard entry.sizeBytes <= 3 * 1024 * 1024 else {
                     throw ActionFailure.rejected("仅预览 3 MiB 以内的文件，请提取后打开。")
                 }
-                locked = try await plan.localFiles.actions.inspectArchive(entry).requiresPassword
+                let inspection = try await plan.localFiles.actions.inspectArchive(entry)
+                try Task.checkCancellation()
+                locked = inspection.requiresPassword
                 if !locked { try await showPreview(entry) }
             case .extract(let members, let root):
                 for member in root.map({ [$0] }) ?? members {
-                    if try await plan.localFiles.actions.inspectArchive(member).requiresPassword {
+                    let inspection = try await plan.localFiles.actions.inspectArchive(member)
+                    try Task.checkCancellation()
+                    if inspection.requiresPassword {
                         locked = true
                         break
                     }
@@ -214,6 +235,7 @@ struct ArchiveSheet: View {
             }
             checking = false
         } catch {
+            guard !Task.isCancelled else { return }
             checking = false
             self.error = error.localizedDescription
             inspectionFailed = true
@@ -278,7 +300,6 @@ private struct ArchivePreview: View {
                 #endif
             }
         }
-        .frame(height: 226)
     }
 }
 
