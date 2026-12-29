@@ -65,7 +65,7 @@ struct ContextMenuLayoutTests {
 
     @Test func builtInActionsAndConditionalDynamicGroups() throws {
         let commands: [ContextAction: BrowserCommand] = [
-            .open: .open, .rename: .name(.rename), .collect: .collect, .delete: .delete,
+            .open: .open, .rename: .name(.rename), .collect: .collect, .toggleItemPin: .toggleItemPin, .delete: .delete,
             .copy: .transfer(.copy), .move: .transfer(.move), .link: .transfer(.createSymlink),
             .newFolder: .name(.newFolder), .newFile: .name(.newFile), .hiddenItems: .toggleHiddenItems,
             .reverseSort: .reverseSort, .selectAll: .selectAll, .back: .back, .forward: .forward, .parent: .parent
@@ -144,6 +144,26 @@ struct ContextMenuLayoutTests {
         settings[.result].rows.removeLast()
         #expect(throws: SettingsError.self) { try store.update([.contextMenus: .contextMenus(settings)]) }
         #expect(store.document == before)
+    }
+
+    @Test func legacyFileLayoutsGainPinWithoutResettingCustomization() throws {
+        for scope in [MenuScope.file, .image, .directory, .archive, .multiple] {
+            var settings = ContextMenuSettings()
+            var old = ContextMenuLayout(scope)
+            old.rows.removeAll { $0.action == .toggleItemPin }
+            old.rows.reverse()
+            old.rows[0].display = .hidden
+            old.rows[1].group = .organize
+            old.services = false
+            settings[scope] = old
+            let restored = try #require(ContextMenuSettings(fields: settings.fields))
+            let index = try #require(old.rows.firstIndex { $0.action == .collect })
+            old.rows.insert(.init(action: .toggleItemPin), at: index)
+            #expect(restored[scope] == old)
+            #expect(ContextMenuSettings(fields: restored.fields) == restored)
+            settings[scope].rows.removeLast()
+            #expect(ContextMenuSettings(fields: settings.fields) == nil)
+        }
     }
 }
 #endif

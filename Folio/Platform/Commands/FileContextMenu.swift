@@ -7,6 +7,7 @@ import SwiftUI
 struct FileContextMenu: NSViewRepresentable {
     let browser: BrowserState
     var viewport: BrowserViewport?
+    var gridItems: [(item: BrowserItem, frame: CGRect)]?
     var preview: ((BrowserItem.ID) -> Void)?
     @Environment(PaneDropSurface.self) private var surface: PaneDropSurface?
     @Environment(PaneLayout.self) private var layout: PaneLayout?
@@ -18,7 +19,7 @@ struct FileContextMenu: NSViewRepresentable {
     // on that table (including an archive list) into its own background menu.
     func acceptsHit(in table: NSTableView?) -> Bool {
         guard browser.archive == nil else { return false }
-        guard let viewport else { return table == nil }
+        guard gridItems == nil, let viewport else { return table == nil }
         return table != nil && viewport.table === table
     }
 
@@ -57,6 +58,7 @@ struct FileContextMenu: NSViewRepresentable {
             // Empty folders can extend beneath SwiftUI's sidebar and overlays.
             guard source.acceptsHit(in: table),
                   source.favorites?.pointerInside.isEmpty != false else { return event }
+            if !secondary, source.gridItems != nil { return event }
             if !secondary, let outline {
                 outline.prepareClick(at: outline.row(at: outline.convert(event.locationInWindow, from: nil)))
                 if source.browser.selectionMode != .professional, source.browser.resultSelection == nil {
@@ -67,7 +69,12 @@ struct FileContextMenu: NSViewRepresentable {
                 return event
             }
             var item: BrowserItem?
-            if let table {
+            if let gridItems = source.gridItems {
+                var point = view.convert(event.locationInWindow, from: nil)
+                if !view.isFlipped { point.y = view.bounds.height - point.y }
+                guard let hit = gridItems.first(where: { $0.frame.contains(point) }) else { return event }
+                item = hit.item
+            } else if let table {
                 let point = table.convert(event.locationInWindow, from: nil)
                 let index = table.row(at: point)
                 guard let display = (table as? BrowserOutline)?.source, display.browser === source.browser,
@@ -236,14 +243,20 @@ struct FileMenu {
         }
         guard let command = action.command else { return [] }
         let label = command.result(in: context.layout)
+        let pinAction = command == .toggleItemPin ? ItemPinAction(in: browser, items: target.items) : nil
+        guard command != .toggleItemPin || pinAction != nil else { return [] }
         let title = switch command {
         case .open where target.menuScope == .directory: "打开文件夹"
         case .delete: target.deletionTitle
         case .toggleHiddenItems: action.title
         case .name, .transfer: label.title + "…"
-        default: label.title
+        default: pinAction?.title ?? label.title
         }
-        let item = ActionItem(title, enabled: target.allows(command)) { target.perform(command) }
+        let item = ActionItem(title, enabled: target.allows(command)) {
+            // A pin changed in another window must not reverse the displayed action.
+            if let pinAction, ItemPinAction(in: browser, items: target.items)?.pin != pinAction.pin { return }
+            target.perform(command)
+        }
         let profile = SettingsStore.shared.active
         if profile[.menuShortcuts] == .flag(true), let shortcut = profile.shortcut(for: command) {
             item.keyEquivalent = String(shortcut.key.character)
@@ -253,7 +266,7 @@ struct FileMenu {
             if shortcut.modifiers.contains(.shift) { flags.insert(.shift) }
             item.keyEquivalentModifierMask = flags
         }
-        item.image = NSImage(systemSymbolName: label.symbol, accessibilityDescription: nil)
+        item.image = NSImage(systemSymbolName: pinAction?.symbol ?? label.symbol, accessibilityDescription: nil)
         if action == .hiddenItems { item.state = browser.showsHiddenItems ? .on : .off }
         return [item]
     }

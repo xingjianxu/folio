@@ -107,4 +107,54 @@ struct LocalCollectionTests {
         #expect(browser.currentLocation == directory.location)
         #expect(browser.inspectorProjectScope == nil)
     }
+
+    @Test func pinningManualMembersIsAtomicAndKeepsCollectionOrder() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.txt", "C.txt"]) { browser, _ in
+            let files = try #require(browser.localFiles)
+            let service = files.collections
+            let library = files.context.information
+            let context = CommandContext(browser: browser)
+            let id = try await service.create(name: "Manual and dynamic")
+            let items = browser.visibleItems.filter { $0.kind == .file }
+            let references = try items.map { try SavedResource(#require($0.resource)) }
+            try await service.add([references[1], references[0]], to: id)
+            let all = try await service.create(name: "All")
+            try await service.add(references, to: all)
+            try await service.setRule(#"{"version":1,"predicate":{"op":"name","mode":"contains","value":".txt"}}"#, for: id)
+            #expect(browser.openCollection(id: id))
+            await browser.loadPending()
+            let members = try await service.get(id).members
+            #expect(members.map(\.origin) == [.both, .both, .dynamic])
+            let command = BrowserCommand.toggleItemPin
+            browser.select(Set(items.map(\.id)))
+            #expect(!command.isAvailable(in: context))
+            browser.select([items[2].id])
+            #expect(!command.isAvailable(in: context))
+            browser.select([items[0].id, items[1].id])
+            for pinned in [true, false] {
+                #expect(command.isAvailable(in: context))
+                command.perform(in: context)
+                #expect(!command.isAvailable(in: context))
+                let limit = ContinuousClock.now + .seconds(3)
+                while browser.savingCollectionPins && ContinuousClock.now < limit {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                #expect(browser.pinError == nil && !browser.savingCollectionPins)
+                #expect(browser.isPinned(items[0].id) == pinned && browser.isPinned(items[1].id) == pinned)
+                #expect(try await service.get(id).members.map(\.pinned) == [pinned, pinned, false])
+                #expect(browser.sortedItems.map(\.name) == ["B.txt", "A.txt", "C.txt"])
+            }
+            try await service.changeMember(members[1].folioID, in: id, to: .remove)
+            await #expect(throws: InformationError.self) {
+                try await library.setPinned(true, members: Array(members.prefix(2)), in: id)
+            }
+            #expect(await library.pinnedMembers(in: id).isEmpty)
+            #expect(BrowserCommand.sortBy(.manual).isAvailable(in: context))
+            browser.setPrimarySort(.manual, direction: .desc)
+            #expect(browser.goBack())
+            await browser.loadPending()
+            #expect(browser.sortSpec.isDefault)
+            #expect(browser.sortedItems.filter { $0.kind == .file }.map(\.name) == ["A.txt", "B.txt", "C.txt"])
+        }
+    }
 }

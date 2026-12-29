@@ -169,6 +169,7 @@ enum ShortcutCatalog {
                          .terminal, .newTerminal, .dock, .layout, .saveLayout])
         append("视图", [.preview, .namedView, .flat, .zoomIn, .zoomOut, .resetZoom])
         append("位置与导航", [.recent, .refresh, .trash])
+        add("toggleItemPin", .toggleItemPin, "文件操作")
         append("文件操作", [.chooseApplication, .copyFolder, .clipboardCopy, .paste, .moveHere])
         append("暂存与任务", [.chooseShelf, .copyShelf, .moveShelf, .inbox, .jobs])
         append("窗口与标签", [.settings, .taskGroup, .leaveTaskGroup, .createTaskGroup])

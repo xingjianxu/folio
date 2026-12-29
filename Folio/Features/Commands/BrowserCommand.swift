@@ -44,7 +44,7 @@ enum SortCommandPreset: String, CaseIterable, Hashable {
         case .sizeDesc: ("按大小排序（从大到小）", "internaldrive")
         case .modifiedDesc: ("按修改时间排序（最新优先）", "clock")
         case .createdDesc: ("按创建时间排序（最新优先）", "calendar")
-        case .manual: ("切换到手动顺序", "line.3.horizontal")
+        case .manual: ("按集合成员手动顺序排序", "line.3.horizontal")
         case .random: ("随机快照重排", "shuffle")
         }
     }
@@ -193,7 +193,7 @@ struct CommandContext {
 
 enum BrowserCommand: Hashable {
     case window(WindowAction, String? = nil)
-    case collect, shelfPopover, shelfPanel
+    case toggleItemPin, collect, shelfPopover, shelfPanel
     case back, forward, parent, reverseSort
     case activateSpace(UUID)
     case navigateTag(TagID)
@@ -256,6 +256,8 @@ enum BrowserCommand: Hashable {
 
         guard context.hasDirectory else { return false }
         switch self {
+        case .toggleItemPin:
+            return ItemPinAction(in: browser, items: items) != nil
         case .collect:
             return context.presentation?.shelf != nil && ShelfSession.canCollect(from: browser, items: items)
         case .parent: return context.parent != nil
@@ -270,6 +272,7 @@ enum BrowserCommand: Hashable {
         case .clearSelection: return browser.selectedCount > 0
         case let .select(id): return browser.visibleItems.contains { $0.id == id }
         case .showSortGroupPanel: return !browser.showsRecentFiles
+        case .sortBy(.manual): return browser.canSortAndGroupLocally && browser.collectionID != nil
         case .sortBy, .groupBy, .cycleDirectoryPlacement, .toggleSortNullPlacement, .resetSortSpec:
             return browser.canSortAndGroupLocally
         case .clearGrouping, .collapseAllGroups, .expandAllGroups:
@@ -289,6 +292,8 @@ enum BrowserCommand: Hashable {
         switch self {
         case let .window(action, target):
             context.window?.run(action, target: target, in: context)
+        case .toggleItemPin:
+            ItemPinAction(in: browser)?.perform(in: browser)
         case .collect:
             if let shelf = context.presentation?.shelf {
                 shelf.collect(browser.selectedItems, into: shelf.current.id)

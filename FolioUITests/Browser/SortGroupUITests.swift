@@ -26,6 +26,7 @@ final class SortGroupUITests: XCTestCase {
         let addSort = window.menuButtons["addSortKeyMenu"]
         XCTAssertTrue(addSort.waitForExistence(timeout: 3))
         addSort.click()
+        XCTAssertFalse(app.menuItems["手动顺序"].exists)
         app.menuItems["大小"].click()
 
         let moveUp = window.buttons["sortKeyUp.1"]

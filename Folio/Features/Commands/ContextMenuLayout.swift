@@ -29,7 +29,7 @@ enum MenuScope: String, CaseIterable {
         case .file, .directory, .image, .archive, .multiple:
             var actions: [ContextAction] = [.open, .openWith]
             if self != .multiple { actions.append(.preview) }
-            return actions + [.rename, .copyName, .copyAs, .collect, .copy, .move, .link, .delete]
+            return actions + [.rename, .copyName, .copyAs, .toggleItemPin, .collect, .copy, .move, .link, .delete]
         case .result: return [.copy, .move]
         case .background:
             return [.newFolder, .newFile, .reverseSort, .hiddenItems, .selectAll, .back, .forward, .parent, .copyPath]
@@ -54,11 +54,13 @@ extension ContextMenuTarget {
 }
 
 enum ContextAction: String, CaseIterable {
-    case open, openWith, preview, rename, copyName, copyAs, collect, copy, move, link, delete
+    case open, openWith, preview, rename, copyName, copyAs, toggleItemPin, collect, copy, move, link, delete
     case newFolder, newFile, reverseSort, hiddenItems, selectAll, back, forward, parent, copyPath
     case pin, newGroup, moveToGroup, ungroup, close, copyToHere, navigate
 
-    var command: BrowserCommand? { ToolbarAction(rawValue: rawValue)?.command }
+    var command: BrowserCommand? {
+        self == .toggleItemPin ? .toggleItemPin : ToolbarAction(rawValue: rawValue)?.command
+    }
 
     var title: String {
         switch self {

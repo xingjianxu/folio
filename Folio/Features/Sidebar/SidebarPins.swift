@@ -14,7 +14,7 @@ struct SidebarPins: View {
 
     var body: some View {
         let context = browser.localFiles?.context
-        let directoryPins = browser.manualOrderStore.sidebarPins(for: context?.source)
+        let directoryPins = browser.pinStore.sidebarPins(for: context?.source)
         let pins = SidebarPin.merged(directoryPins + collectionPins)
         VStack(alignment: .leading, spacing: 0) {
             SidebarDisclosure(title: "已置顶", isCollapsed: collapsed, symbol: "pin.fill", count: pins.count) {
@@ -42,9 +42,9 @@ struct SidebarPins: View {
                 }
             }
         }
-        .task(id: ObjectIdentifier(browser.manualOrderStore)) {
+        .task(id: ObjectIdentifier(browser.pinStore)) {
             guard let context else { return }
-            await browser.manualOrderStore.restoreLegacyPins(for: context.source)
+            await browser.pinStore.restoreLegacyPins(for: context.source)
         }
         .task(id: context?.source) {
             collectionPins = []

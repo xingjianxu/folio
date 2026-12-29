@@ -19,9 +19,8 @@ final class SidebarPinsUITests: XCTestCase {
         let files = window.outlineRows.staticTexts
         let cover = files["Cover.txt"]
         XCTAssertTrue(cover.waitForExistence(timeout: 8), window.debugDescription)
-        cover.click()
-        window.menuButtons["manualOrderMenu"].click()
-        app.menuItems["置顶所选"].click()
+        cover.rightClick()
+        app.menuItems["置顶"].click()
         let pin = window.buttons["sidebar.pin.Cover.txt"]
         XCTAssertTrue(pin.waitForExistence(timeout: 4), window.debugDescription)
         XCTAssertEqual(pin.label, "Cover.txt")
@@ -70,8 +69,8 @@ final class SidebarPinsUITests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 8))
         first.click()
         app.typeKey("a", modifierFlags: .command)
-        window.menuButtons["manualOrderMenu"].click()
-        app.menuItems["置顶所选"].click()
+        first.rightClick()
+        app.menuItems["置顶"].click()
         let toggle = window.links["sidebar.pins.showAll"]
         let last = window.buttons["sidebar.pin.File-6.txt"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 4), window.debugDescription)

@@ -503,7 +503,9 @@ struct SortGroupPanelView: View {
             Button("创建时间") { browser.addSortKey(.created, direction: .desc) }
             Button("评分（属性）") { browser.addSortKey(.attribute(id: "rating", label: "评分"), direction: .desc) }
             Divider()
-            Button("手动顺序") { browser.addSortKey(.manual) }
+            if browser.collectionID != nil {
+                Button("手动顺序") { browser.addSortKey(.manual) }
+            }
             Button("随机快照") { browser.addSortKey(.random(seed: SortCollation.generateRandomSeed())) }
         } label: {
             Label("添加条件", systemImage: "plus")

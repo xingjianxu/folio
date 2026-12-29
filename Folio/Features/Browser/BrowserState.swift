@@ -18,14 +18,14 @@ final class BrowserState {
     @Observable fileprivate final class SharedSource {
         var client: (any DirectoryClient)?
         var initialLocation: BrowserLocation?
-        var orders: ManualOrderStore?
-        let fallbackOrders = ManualOrderStore()
+        var pins = DirectoryPinStore()
     }
     private let sharedSource: SharedSource
     private var client: (any DirectoryClient)? { sharedSource.client }
-    var manualOrderStore: ManualOrderStore { sharedSource.orders ?? sharedSource.fallbackOrders }
-    var manualOrderScopeOverride: ManualOrderScope?
+    var pinStore: DirectoryPinStore { sharedSource.pins }
     var observedCollectionPins: (collection: String, members: Set<String>)?
+    var savingCollectionPins = false
+    var pinError: String?
     @MainActor var localFiles: LocalDirectorySource? { client as? LocalDirectorySource }
     @MainActor var sizeClient: (any DirectorySizeClient)? { client as? any DirectorySizeClient }
     let directorySizes = DirectorySizes()
@@ -82,6 +82,9 @@ final class BrowserState {
         listing = DirectoryListing(next)
         if previous != next?.location {
             observedCollectionPins = nil
+            if next?.location.collectionID == nil, sortSpec.keys.contains(where: { $0.key == .manual }) {
+                sortSpec = sortSpec.forDirectory
+            }
             // Retire the old archive before a shortcut can open a new one.
             archive = nil
             outlineSelectionStale = false
@@ -223,24 +226,16 @@ final class BrowserState {
         }
     }
 
-    init(source: any BrowserDirectorySource, initialLocation: BrowserLocation,
-         manualOrderStore: ManualOrderStore? = nil,
-         manualOrderScope: ManualOrderScope? = nil) {
+    init(source: any BrowserDirectorySource, initialLocation: BrowserLocation) {
         self.source = source
         sharedSource = SharedSource()
-        sharedSource.orders = manualOrderStore
-        self.manualOrderScopeOverride = manualOrderScope
         navigate(to: initialLocation)
     }
 
-    init(client: (any DirectoryClient)?,
-         manualOrderStore: ManualOrderStore? = nil,
-         manualOrderScope: ManualOrderScope? = nil) {
+    init(client: (any DirectoryClient)?) {
         self.source = nil
         sharedSource = SharedSource()
         sharedSource.client = client
-        sharedSource.orders = manualOrderStore
-        self.manualOrderScopeOverride = manualOrderScope
         enqueue(Request(location: nil, move: .visit))
     }
 
@@ -292,15 +287,8 @@ final class BrowserState {
         self.init(source: SampleDirectorySource(rootItems: rootItems), initialLocation: initialLocation)
     }
 
-    convenience init(items: [BrowserItem],
-                     manualOrderStore: ManualOrderStore? = nil,
-                     manualOrderScope: ManualOrderScope? = nil) {
-        self.init(
-            source: SampleDirectorySource(rootItems: items),
-            initialLocation: SampleDirectorySource.root,
-            manualOrderStore: manualOrderStore,
-            manualOrderScope: manualOrderScope
-        )
+    convenience init(items: [BrowserItem]) {
+        self.init(source: SampleDirectorySource(rootItems: items), initialLocation: SampleDirectorySource.root)
     }
 
     var currentLocation: BrowserLocation? { listing.location }
@@ -343,21 +331,20 @@ final class BrowserState {
                 guard !sortSpec.isDefault else { return directory.items }
                 return sortSpec.apply(to: directory.items, manualOrder: manualOrder)
             }
-            let ordered: [BrowserItem]
-            if directorySizes.order != .name {
-                ordered = directorySizes.sorted(directory.items)
-            } else if !sortSpec.isDefault || manualOrderMode == .manual {
-                ordered = sortSpec.apply(to: directory.items, manualOrder: manualOrder)
-            } else {
-                ordered = directory.items
-            }
-            return manualOrderSnapshot.apply(to: ordered)
+            if directorySizes.order != .name { return directorySizes.sorted(directory.items) }
+            return sortSpec.isDefault ? directory.items : sortSpec.apply(to: directory.items)
         }
         let items = directory?.items ?? []
         let filtered = showsHiddenItems && tagFilterKeys == nil ? items : items.filter {
             (showsHiddenItems || !$0.isHidden) && matchesTag($0)
         }
-        return manualOrderSnapshot.apply(to: sortSpec.apply(to: filtered, manualOrder: manualOrder))
+        return sortSpec.apply(to: filtered)
+    }
+
+    // A collection's manual direction must not leak into the first directory page.
+    private func ascendingOrder(at location: BrowserLocation?) -> Bool {
+        guard location?.collectionID == nil, sortSpec.primaryKey?.key == .manual else { return isAscending }
+        return sortSpec.forDirectory.primaryKey?.direction == .asc
     }
 
     private func syncPrimaryDirection() {
@@ -397,9 +384,6 @@ final class BrowserState {
 
     func reverseSortOrder() {
         directorySizes.order = .name
-        if manualOrderMode == .manual {
-            restoreAutomaticSort(clearPins: false)
-        }
         if sortSpec.keys.isEmpty {
             sortSpec.keys = [.desc(.name())]
         } else {
@@ -832,13 +816,13 @@ final class BrowserState {
         }
         let saved = restoring
         var query = DirectoryQuery(
-            location: request.location, ascending: isAscending,
+            location: request.location, ascending: ascendingOrder(at: request.location),
             text: request.location == currentLocation ? filterQuery : "", locate: isQuickFind,
             excludeHidden: !(pendingVisibility ?? showsHiddenItems), options: filterOptions
         )
         if let saved {
             query = DirectoryQuery(
-                location: saved.location, ascending: isAscending, text: saved.filter, locate: saved.quickFind,
+                location: saved.location, ascending: ascendingOrder(at: saved.location), text: saved.filter, locate: saved.quickFind,
                 excludeHidden: !(pendingVisibility ?? saved.showsHidden), options: saved.options,
                 startRow: max(0, saved.selection.row), selectionRows: saved.selection.hints
             )
@@ -862,8 +846,8 @@ final class BrowserState {
             context: .shared
         )
         if self.client == nil { sharedSource.client = client }
-        if sharedSource.orders == nil, let localFiles {
-            sharedSource.orders = localFiles.context.manualOrders
+        if let localFiles, sharedSource.pins !== localFiles.context.directoryPins {
+            sharedSource.pins = localFiles.context.directoryPins
         }
         let output = request.origin ?? pendingOutput
         func readDirectory() async throws -> BrowserDirectory {
@@ -1255,6 +1239,8 @@ extension BrowserState {
     @discardableResult
     func applyViewConfiguration(_ configuration: FileViewConfiguration, for source: FileViewSource) -> Bool {
         guard viewSource == source, requestID == nil else { return false }
+        var configuration = configuration
+        if collectionID == nil { configuration.sort = configuration.sort.forDirectory }
         listFocusRequest = UUID()
         viewKind = configuration.kind
         iconSize = configuration.iconSize
@@ -1364,7 +1350,7 @@ extension BrowserState {
     func visitLinkedDirectory(_ location: BrowserLocation, whileCurrent: () -> Bool) async throws {
         guard let client, requestID == nil else { throw CancellationError() }
         let query = DirectoryQuery(
-            location: location, ascending: isAscending, text: "", locate: isQuickFind,
+            location: location, ascending: ascendingOrder(at: location), text: "", locate: isQuickFind,
             excludeHidden: !showsHiddenItems, options: filterOptions, visibility: visibility
         )
         let subscription = subscriptionID
@@ -1383,55 +1369,14 @@ extension BrowserState {
 }
 
 extension BrowserState {
-    var manualOrderScope: ManualOrderScope? {
-        guard currentLocation?.collectionID == nil, !showsRecentFiles else { return nil }
-        if let manualOrderScopeOverride { return manualOrderScopeOverride }
-        guard let location = currentLocation else { return nil }
-        if let localFiles = location.fileLocation {
-            let pathBytes = localFiles.address.local.path
-            let path = String(decoding: pathBytes, as: UTF8.self)
-            return ManualOrderScope.normalizedDirectory(
-                instanceID: localFiles.source.instanceID,
-                sourceID: localFiles.source.sourceID,
-                path: path
-            )
-        }
-        return ManualOrderScope.normalizedDirectory(
-            instanceID: "sample",
-            sourceID: "sample",
-            path: location.id
-        )
-    }
-
-    var manualOrderSnapshot: ManualOrderSnapshot {
-        guard let scope = manualOrderScope else { return ManualOrderSnapshot() }
-        return manualOrderStore.snapshot(for: scope)
-    }
-
-    var manualOrderMode: ManualOrderMode {
-        manualOrderSnapshot.mode
-    }
-
-    var pinnedCount: Int {
-        manualOrderSnapshot.pinnedCount
-    }
-
-    var hasPinnedItems: Bool {
-        manualOrderSnapshot.hasPinnedItems
-    }
-
-    var canReorderManually: Bool {
-        currentLocation != nil && listing.version == nil && flatOptions == nil
-            && filterQuery.isEmpty && manualOrderScope != nil
-    }
-
     func manualOrder(for itemID: BrowserItem.ID) -> Int64? {
-        directory?.collectionItems[itemID]?.order ?? manualOrderSnapshot.manualOrder(for: itemID)
+        directory?.collectionItems[itemID]?.order
     }
 
     func isPinned(_ itemID: BrowserItem.ID) -> Bool {
         guard let member = directory?.collectionItems[itemID]?.reference else {
-            return manualOrderSnapshot.isPinned(itemID)
+            guard let scope = pinScope else { return false }
+            return pinStore.snapshot(for: scope).isPinned(itemID)
         }
         return isPinned(member)
     }
@@ -1441,86 +1386,6 @@ extension BrowserState {
             return observedCollectionPins.members.contains(member.folioID)
         }
         return member.pinned
-    }
-
-    func setPinned(_ pinned: Bool, for itemID: BrowserItem.ID) {
-        setPinned(pinned, for: [itemID])
-    }
-
-    func setPinned(_ pinned: Bool, for ids: Set<BrowserItem.ID>) {
-        guard !ids.isEmpty, let scope = manualOrderScope else { return }
-        var snapshot = manualOrderStore.snapshot(for: scope)
-        if pinned {
-            let items = directory?.window == nil ? directory?.items ?? [] : selectedItems
-            for item in items where ids.contains(item.id) {
-                let reference = item.resource.flatMap { try? SavedResource($0) }
-                guard !isLive || reference != nil else { continue }
-                snapshot.setPinned(true, for: item.id, pin: .init(name: item.name, resource: reference))
-            }
-        } else {
-            for id in ids { snapshot.setPinned(false, for: id) }
-        }
-        manualOrderStore.save(snapshot, for: scope)
-    }
-
-    func togglePin(_ itemID: BrowserItem.ID) {
-        setPinned(!isPinned(itemID), for: itemID)
-    }
-
-    /// Persist a manual row order for the current scope. Never moves files on disk.
-    func reorderItems(_ orderedIDs: [BrowserItem.ID]) {
-        guard let scope = manualOrderScope else { return }
-        var snapshot = manualOrderStore.snapshot(for: scope)
-        snapshot.reorder(orderedIDs)
-        manualOrderStore.save(snapshot, for: scope)
-    }
-
-    /// Reorder rows from a drag/move gesture. Never moves files on disk.
-    func moveItems(fromOffsets source: IndexSet, toOffset destination: Int) {
-        guard canReorderManually else { return }
-        var ids = sortedItems.map(\.id)
-        let moving = source.sorted().compactMap { ids.indices.contains($0) ? ids[$0] : nil }
-        guard !moving.isEmpty else { return }
-        let removedBefore = source.filter { $0 < destination }.count
-        for index in source.sorted(by: >) where ids.indices.contains(index) {
-            ids.remove(at: index)
-        }
-        let insertAt = max(0, min(ids.count, destination - removedBefore))
-        ids.insert(contentsOf: moving, at: insertAt)
-        reorderItems(ids)
-    }
-
-    /// Move a single item up (`-1`) or down (`+1`).
-    /// Never moves files on disk.
-    @discardableResult
-    func moveItem(_ itemID: BrowserItem.ID, by delta: Int) -> Bool {
-        guard canReorderManually, delta != 0 else { return false }
-        let items = sortedItems
-        guard let currentIndex = items.firstIndex(where: { $0.id == itemID }) else { return false }
-        let targetIndex = currentIndex + delta
-        guard items.indices.contains(targetIndex) else {
-            return false
-        }
-        var ids = items.map(\.id)
-        ids.swapAt(currentIndex, targetIndex)
-        reorderItems(ids)
-        return true
-    }
-
-    /// Remove only one item's manual order/pin entry without shifting neighbor order values.
-    func removeManualOrderEntry(for itemID: BrowserItem.ID) {
-        guard let scope = manualOrderScope else { return }
-        var snapshot = manualOrderStore.snapshot(for: scope)
-        snapshot.removeEntry(for: itemID)
-        manualOrderStore.save(snapshot, for: scope)
-    }
-
-    /// Switch back to automatic sort mode. Preserves sidebar pins unless `clearPins` is true.
-    func restoreAutomaticSort(clearPins: Bool = false) {
-        guard let scope = manualOrderScope else { return }
-        var snapshot = manualOrderStore.snapshot(for: scope)
-        snapshot.restoreAutomaticSort(clearPins: clearPins)
-        manualOrderStore.save(snapshot, for: scope)
     }
 }
 
