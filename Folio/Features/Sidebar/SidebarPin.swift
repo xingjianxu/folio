@@ -69,6 +69,19 @@ struct SidebarPin: Identifiable, Sendable {
     }
 
     @MainActor
+    func matchesUnpin(in browser: BrowserState) -> Bool {
+        // The sidebar can remove several origins at once. A shortcut affects only the active one.
+        guard origins.count == 1, browser.selectedCount == 1, let item = browser.selectedItems.first,
+              ItemPinAction(in: browser)?.pin == false else { return false }
+        switch origins[0] {
+        case let .directory(scope, id):
+            return browser.pinScope == scope && item.id == id
+        case let .collection(album, member):
+            return browser.collectionID == album && browser.directory?.collectionItems[item.id]?.reference.folioID == member
+        }
+    }
+
+    @MainActor
     func unpin(in browser: BrowserState) async throws {
         for origin in origins {
             switch origin {

@@ -21,6 +21,7 @@
 
 - 从 [FolioApp.swift](Folio/App/FolioApp.swift) 查看应用入口，按 [README 的目录约定](README.md#目录约定)选择目标。新增功能与对应测试使用相同的功能子目录名。
 - 业务直接调用应用内的 Swift 方法，可使用系统框架和随 Xcode 构建的进程内库。菜单与工具栏共用当前窗口的业务操作，参考 [BrowserCommands.swift](Folio/Platform/Commands/BrowserCommands.swift) 和 [BrowserView.swift](Folio/Features/Browser/BrowserView.swift)。
+- 新增或修改右键菜单及子菜单时，按[工具栏与菜单](docs/design-system.md#工具栏与菜单)核对每项操作。复用 [MenuShortcuts](Folio/Features/Commands/MenuShortcuts.swift) 和当前窗口的按键规则。只有按键可用且操作、对象、参数及结果与点击一致时才显示提示。验证应显示和应隐藏的场景，覆盖改绑和关闭提示，不能为显示提示改变按键行为。
 
 ## 验证规则
 

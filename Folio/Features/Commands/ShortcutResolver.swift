@@ -24,6 +24,12 @@ struct ShortcutBinding: Equatable {
         return keys[0].modifiers.contains(.command) || ShortcutPreset.terminal.contains { $0.keys == keys }
     }
 
+    @MainActor
+    func supportsMode(in browser: BrowserState) -> Bool {
+        browser.selectionMode != .professional || isTerminalShortcut ||
+            (scope != .system && keys.count == 1 && keys[0].modifiers.contains(.command))
+    }
+
     func conflicts(with other: Self) -> Bool {
         // File and directory focus are disjoint. A system key also applies in the browser.
         if (scope == .file && other.scope == .directory) || (scope == .directory && other.scope == .file) {
@@ -39,6 +45,13 @@ struct ShortcutBinding: Equatable {
         case .file: context.browser.focusedItem.map { $0.kind != .directory } ?? false
         case .directory: context.browser.focusedItem?.kind == .directory
         }
+    }
+}
+
+extension CommandContext {
+    var allowsShortcutInput: Bool {
+        (focus == .browser || focus == .terminal) && presentation?.showsCenter != true &&
+            presentation?.search == nil && spaces?.edit == nil
     }
 }
 
@@ -94,9 +107,7 @@ final class ShortcutResolver {
         let browser = context.browser
         let professional = browser.selectionMode == .professional
         let terminalFocus = context.focus == .terminal
-        guard !composing, context.focus == .browser || terminalFocus,
-              context.presentation?.showsCenter != true, context.presentation?.search == nil,
-              context.spaces?.edit == nil else {
+        guard !composing, context.allowsShortcutInput else {
             cancel()
             return false
         }
@@ -124,7 +135,7 @@ final class ShortcutResolver {
         }
         cancel()
         guard let binding = candidates.first(where: { $0.command.isAvailable(in: context) }) else { return false }
-        if professional && (binding.scope == .system || binding.keys != [key]) { return false }
+        guard binding.supportsMode(in: browser) else { return false }
         if binding.keys == next {
             binding.command.perform(in: context)
         } else {

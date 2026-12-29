@@ -36,7 +36,11 @@ struct BreadcrumbMenu: NSViewRepresentable {
             let menu = NSMenu()
             menu.autoenablesItems = false
             menu.addActions(from: SettingsStore.shared.active.contextMenus[.path]) { action in
-                buttons.items(action).map { ActionItem($0.title, enabled: $0.enabled, handler: $0.perform) }
+                buttons.items(action).map {
+                    let item = ActionItem($0.title, enabled: $0.enabled, handler: $0.perform)
+                    item.applyShortcut($0.shortcut)
+                    return item
+                }
             }
             NSMenu.popUpContextMenu(menu, with: event, for: host)
             return nil

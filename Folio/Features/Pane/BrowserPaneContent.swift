@@ -4,6 +4,7 @@ struct BrowserPaneContent: View {
     let pane: PaneState
     let layout: PaneLayout
     @State private var compactActions = false
+    @FocusState private var browserFocused: Bool
     @Environment(\.folioTheme) private var theme
     @Environment(SpaceSwitcher.self) private var spaces: SpaceSwitcher?
     #if os(macOS)
@@ -61,6 +62,7 @@ struct BrowserPaneContent: View {
                 Divider()
             }
             BrowserView(browser: browser)
+                .focused($browserFocused)
                 .onKeyPress(.escape) {
                     guard layout.activePane === pane, pane.selectedTab.peek === browser,
                           browser.filterQuery.isEmpty, browser.archive == nil else { return .ignored }
@@ -152,7 +154,10 @@ struct BrowserPaneContent: View {
         .tint(mode == .standard ? Color.secondary : Color.accentColor)
         .help(mode.title + " · 点击切换到" + next.title + "，右键选择模式")
         .accessibilityIdentifier("checkboxSelection")
-        .contextMenu { SelectionModePicker(pane: pane) }
+        .contextMenu {
+            // Choosing a mode also returns focus to the browser. A keyboard command leaves focus alone.
+            SelectionModePicker(pane: pane, shortcuts: browserFocused ? .current : nil)
+        }
     }
 
     private var newTabButton: some View {

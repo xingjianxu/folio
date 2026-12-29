@@ -218,24 +218,43 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
         }
     }
 
-    private func actions(for item: Item) -> some View {
-        ContextMenuButtons(scope: .tab) { action in
+    func actions(for item: Item, shortcuts: MenuShortcuts? = .current) -> ContextMenuButtons {
+        // Location and task tabs share this strip, but keyboard actions target different lists.
+        func hint(_ location: WindowAction, _ task: WindowAction, group: TabGroup? = nil) -> MenuShortcut? {
+            guard let shortcuts, list.selectedTab === item else { return nil }
+            let target = group?.id.uuidString
+            if list === shortcuts.context.layout?.activePane {
+                return shortcuts.hint(for: .window(location, target))
+            }
+            if list === shortcuts.context.window?.session.workspace {
+                return shortcuts.hint(for: .window(task, target))
+            }
+            return nil
+        }
+
+        return ContextMenuButtons(scope: .tab) { action in
             switch action {
             case .pin:
-                return [.init(item.isPinned ? "取消固定" : "固定标签") { list.togglePin(item.id) }]
+                return [.init(item.isPinned ? "取消固定" : "固定标签", shortcut: hint(.pinTab, .pinTask)) {
+                    list.togglePin(item.id)
+                }]
             case .newGroup:
-                return [.init(action.title) {
+                return [.init(action.title, shortcut: hint(.createGroup, .createTaskGroup)) {
                     groupName = ""
                     groupingID = item.id
                 }]
             case .moveToGroup:
                 return list.groups.map { group in
-                    .init("移到「\(group.name)」", enabled: item.group != group) { list.setGroup(group, for: item.id) }
+                    .init("移到「\(group.name)」", enabled: item.group != group,
+                          shortcut: hint(.group, .taskGroup, group: group)) { list.setGroup(group, for: item.id) }
                 }
             case .ungroup where item.group != nil:
-                return [.init(action.title) { list.setGroup(nil, for: item.id) }]
+                return [.init(action.title, shortcut: hint(.leaveGroup, .leaveTaskGroup)) {
+                    list.setGroup(nil, for: item.id)
+                }]
             case .close:
-                return [.init(action.title, enabled: !item.isPinned && list.tabs.count > 1) { list.closeTab(item.id) }]
+                return [.init(action.title, enabled: !item.isPinned && list.tabs.count > 1,
+                              shortcut: hint(.closeTab, .closeTask)) { list.closeTab(item.id) }]
             default: return []
             }
         }

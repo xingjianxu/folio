@@ -2,6 +2,13 @@
 import SwiftUI
 import Carbon.HIToolbox
 
+extension BrowserState {
+    func reservesSpace(_ key: KeyboardShortcut) -> Bool {
+        key == KeyboardShortcut(.space, modifiers: []) &&
+            (selectionMode == .professional || (!filterQuery.isEmpty && filterOptions.acceptsSpaces))
+    }
+}
+
 /// Keep partial chords local to their window. Native menu equivalents still go to AppKit.
 struct ShortcutInput: NSViewRepresentable {
     let commands: CommandContext
@@ -86,6 +93,11 @@ struct ShortcutInput: NSViewRepresentable {
             return source.commands.acceptsCommands || source.commands.browser.archive != nil
         }
 
+        var menuShortcuts: MenuShortcuts? {
+            guard let source, window?.isKeyWindow == true, acceptsKeys else { return nil }
+            return MenuShortcuts(context: source.commands, profile: source.profile)
+        }
+
         func receive(_ key: KeyboardShortcut, repeated: Bool = false) -> Bool {
             if let window, let source, window.attachedSheet == nil, !window.isSheet,
                let terminal = window.firstResponder as? TerminalScreen {
@@ -97,9 +109,7 @@ struct ShortcutInput: NSViewRepresentable {
                 cancel()
                 return false
             }
-            let browser = source.commands.browser
-            if key == KeyboardShortcut(.space, modifiers: []),
-               browser.selectionMode == .professional || (!browser.filterQuery.isEmpty && browser.filterOptions.acceptsSpaces) {
+            if source.commands.browser.reservesSpace(key) {
                 cancel()
                 return false
             }
