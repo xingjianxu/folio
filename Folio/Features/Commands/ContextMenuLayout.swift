@@ -29,7 +29,7 @@ enum MenuScope: String, CaseIterable {
         case .file, .directory, .image, .archive, .multiple:
             var actions: [ContextAction] = [.open, .openWith]
             if self != .multiple { actions.append(.preview) }
-            return actions + [.rename, .copyName, .copyAs, .toggleItemPin, .collect, .copy, .move, .link, .delete]
+            return actions + [.rename, .copyName, .copyAs, .toggleItemPin, .collect, .compressFiles, .copy, .move, .link, .delete]
         case .result: return [.copy, .move]
         case .background:
             return [.newFolder, .newFile, .reverseSort, .hiddenItems, .selectAll, .back, .forward, .parent, .copyPath]
@@ -54,7 +54,7 @@ extension ContextMenuTarget {
 }
 
 enum ContextAction: String, CaseIterable {
-    case open, openWith, preview, rename, copyName, copyAs, toggleItemPin, collect, copy, move, link, delete
+    case open, openWith, preview, rename, copyName, copyAs, toggleItemPin, collect, compressFiles, copy, move, link, delete
     case newFolder, newFile, reverseSort, hiddenItems, selectAll, back, forward, parent, copyPath
     case pin, newGroup, moveToGroup, ungroup, close, copyToHere, navigate
 
@@ -66,6 +66,7 @@ enum ContextAction: String, CaseIterable {
         switch self {
         case .openWith: "打开方式"
         case .preview: "快速查看"
+        case .compressFiles: "压缩"
         case .copyName: "复制名称"
         case .copyAs: "复制为"
         case .copyPath: "复制完整路径"

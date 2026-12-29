@@ -15,7 +15,7 @@ enum WindowAction: Hashable {
     case newLink, taskGroup, leaveTaskGroup, createTaskGroup, toggleTag, clearTag, descendants
     case settings, inbox, jobs, recent, trash, chooseApplication, copyFolder, flat, refresh, zoomIn, zoomOut, resetZoom
     case chooseShelf, copyShelf, moveShelf
-    case openArchive, zip, compress, compressShelf, closeArchive, archiveParent, extract, extractAll
+    case openArchive, zip, sevenZip, compress, compressShelf, closeArchive, archiveParent, extract, extractAll
     case renameMember, removeMembers, previewMember, addMembers
     case editCopy, setModeDefault, peek, promoteTab, promotePane, closePeek
 
@@ -103,6 +103,7 @@ enum WindowAction: Hashable {
         case .moveShelf: "移动暂存区到…"
         case .openArchive: "作为压缩包打开"
         case .zip: "快速压缩为 ZIP"
+        case .sevenZip: "快速压缩为 7z"
         case .compress: "自定义压缩"
         case .compressShelf: "压缩暂存区"
         case .closeArchive: "关闭压缩包"
@@ -174,7 +175,7 @@ enum ShortcutCatalog {
         append("暂存与任务", [.chooseShelf, .copyShelf, .moveShelf, .inbox, .jobs])
         append("窗口与标签", [.settings, .taskGroup, .leaveTaskGroup, .createTaskGroup])
         append("文件标签", [.toggleTag, .clearTag, .descendants])
-        append("压缩包", [.openArchive, .zip, .compress, .compressShelf, .closeArchive, .archiveParent, .extract,
+        append("压缩包", [.openArchive, .zip, .sevenZip, .compress, .compressShelf, .closeArchive, .archiveParent, .extract,
                        .extractAll, .renameMember, .removeMembers, .previewMember, .addMembers])
         append("复制格式", [.copyPreset, .editCopy])
         append("选择", [.setModeDefault])

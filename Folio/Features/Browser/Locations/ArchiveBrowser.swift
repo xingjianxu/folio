@@ -17,6 +17,10 @@ struct ArchiveCommands: View {
                 browser.performArchive(.zip, layout: layout, shelf: shelf)
             }
             .disabled(selection.isEmpty || browser.resultSelection != nil)
+            Button("快速压缩为 7z") {
+                browser.performArchive(.sevenZip, layout: layout, shelf: shelf)
+            }
+            .disabled(selection.isEmpty || browser.resultSelection != nil)
             Button("自定义压缩…") { browser.prepareArchive(.create(selection), layout: layout) }
                 .disabled(selection.isEmpty || browser.resultSelection != nil)
             if let shelf {
@@ -35,6 +39,7 @@ struct ArchiveBrowser: View {
     @Environment(PaneLayout.self) private var layout: PaneLayout?
     @Environment(ShelfSession.self) private var shelf: ShelfSession?
     @State private var details: FolioArchiveInspection?
+    @State private var headerPassword = ""
 
     var body: some View {
         let filterRequest = session.filterRequest
@@ -43,7 +48,17 @@ struct ArchiveBrowser: View {
             Divider()
             if let error = session.error {
                 Label(error, systemImage: "exclamationmark.triangle").padding(10)
-                Button("重新打开") { run { try await session.open(session.file) } }
+                if session.needsPassword {
+                    SecureField("压缩包密码", text: $headerPassword)
+                        .accessibilityIdentifier("archiveHeaderPassword")
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 260)
+                        .onSubmit { unlock() }
+                    Button("解锁") { unlock() }
+                        .disabled(session.busy || headerPassword.isEmpty)
+                } else {
+                    Button("重新打开") { run { try await session.open(session.file) } }
+                }
                 Spacer()
             } else {
                 ScrollViewReader { proxy in
@@ -86,6 +101,12 @@ struct ArchiveBrowser: View {
         }
     }
 
+    private func unlock() {
+        let password = headerPassword
+        headerPassword = ""
+        run { try await session.open(session.file, password: password) }
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
@@ -102,9 +123,30 @@ struct ArchiveBrowser: View {
                 }
             }
             .labelStyle(.iconOnly)
-            TextField("过滤当前目录", text: $session.filter)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("archiveFilter")
+            HStack {
+                TextField("过滤当前目录", text: $session.filter)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("archiveFilter")
+                if session.root?.format == "ZIP" || (session.root == nil && session.error != nil
+                    && session.file.archiveSuffix?.hasPrefix("zip") == true) {
+                    Picker("文件名编码", selection: Binding(get: { session.root?.encodingChoice ?? .automatic }, set: { choice in
+                        run {
+                            if session.root == nil { try await session.open(session.file, encoding: choice) }
+                            else { try await session.changeEncoding(choice) }
+                        }
+                    })) {
+                        ForEach(ArchiveEncoding.allCases, id: \.self) { choice in
+                            Text(choice == .automatic && session.root != nil
+                                 ? "自动检测（\(session.root?.encoding ?? "")）" : choice.title).tag(choice)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(session.busy)
+                    .accessibilityIdentifier("archiveEncoding")
+                    .help("切换未标注的文件名编码并返回当前压缩包根目录")
+                }
+            }
         }
         .padding(8)
     }
@@ -273,23 +315,28 @@ struct ArchiveBrowser: View {
 }
 
 extension BrowserState {
+    @MainActor func quickArchive(_ items: [BrowserItem], format: ArchiveFormat, layout: PaneLayout?) {
+        do {
+            let plan = try ArchivePlan(.create(items), browser: self, layout: layout)
+            let folder = plan.fixed ?? plan.origin
+            Task {
+                do {
+                    var settings = plan.operation.defaults
+                    settings.select(format)
+                    let job = try await plan.submit(settings, destination: folder)
+                    trackArchive(plan, job: job, destination: folder)
+                } catch { archiveError = error.localizedDescription }
+            }
+        } catch { archiveError = error.localizedDescription }
+    }
+
     @MainActor func performArchive(_ action: WindowAction, layout: PaneLayout, shelf: ShelfSession?) {
-        let browser = self
         let selection = selectedItems
         switch action {
         case .openArchive:
             if let file = selection.first?.resource { openArchive(file) }
-        case .zip:
-            do {
-                let plan = try ArchivePlan(.create(selection), browser: browser, layout: layout)
-                let folder = plan.fixed ?? plan.origin
-                Task {
-                    do {
-                        let job = try await plan.submit(plan.operation.defaults, destination: folder)
-                        browser.trackArchive(plan, job: job, destination: folder)
-                    } catch { browser.archiveError = error.localizedDescription }
-                }
-            } catch { browser.archiveError = error.localizedDescription }
+        case .zip, .sevenZip:
+            quickArchive(selection, format: action == .sevenZip ? .seven : .zip, layout: layout)
         case .compress: prepareArchive(.create(selection), layout: layout)
         case .compressShelf:
             if let shelf { prepareArchive(.shelf(shelf.current), layout: layout, shelf: shelf) }

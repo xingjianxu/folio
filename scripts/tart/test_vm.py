@@ -71,7 +71,7 @@ class PoolTests(unittest.TestCase):
             self.a.start('guest')
         command = launch.call_args.args[0]
         shares = [command[i + 1] for i, arg in enumerate(command) if arg == '--dir']
-        expected = ['Folio.xcodeproj', 'Folio', 'FolioTests', 'FolioUITests']
+        expected = ['Folio.xcodeproj', 'Folio', 'FolioTests', 'FolioUITests', 'ThirdParty']
         self.assertCountEqual(shares, [f'{name}:{vm.REPO / name}:ro' for name in expected])
         with patch.object(vm.sub, 'run') as ps:
             ps.return_value.stdout = ' '.join(command)

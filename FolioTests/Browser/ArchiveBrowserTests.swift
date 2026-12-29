@@ -395,3 +395,124 @@ extension ArchiveBrowserTests {
         }
     }
 }
+
+extension ArchiveBrowserTests {
+    @Test(arguments: [ArchiveEncoding.gb, .big5])
+    func windowsZIPSelectionAndExtraction(_ expected: ArchiveEncoding) async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["Windows.zip"]) { browser, root in
+            let local = try #require(browser.localFiles)
+            let url = root.appending(path: "Windows.zip")
+            let fixture = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appending(path: "Operations/ArchiveFixtures/" + (expected == .gb ? "gbk.zip" : "big5.zip"))
+            let original = try Data(contentsOf: fixture)
+            try original.write(to: url)
+            let file = try LocalFiles.resource(at: url, source: local.context.source)
+            let session = ArchiveSession(localFiles: local, file: file)
+            try await session.open(file)
+            #expect(session.root?.encoding == expected.rawValue)
+            let first = try #require(session.entries.first { $0.displayName == "中文.txt" })
+            try await session.changeEncoding(.oem)
+            #expect(session.root?.encoding == "CP437")
+            #expect(!session.entries.contains { $0.displayName == "中文.txt" })
+            #expect(session.entries.contains { $0.displayName == "通用.txt" })
+            #expect(session.entries.contains { $0.displayName == "编码标记.txt" })
+            // A second pane's original selection must still resolve.
+            #expect(try await local.actions.inspectArchive(first, preview: true).content == Data("Folio0".utf8))
+            await #expect(throws: ActionFailure.self) { try await session.changeEncoding(.utf8) }
+            #expect(session.root?.encoding == "CP437")
+            try await session.changeEncoding(expected)
+            let corrected = try #require(session.entries.first { $0.displayName == "中文.txt" })
+            let info = try await local.actions.inspectArchive(corrected, preview: true)
+            #expect(info.encoding == expected.rawValue && info.content == Data("Folio0".utf8))
+            let plan = try ArchivePlan(.extract([corrected], root: nil), browser: browser)
+            let job = try await plan.submit(.init(), destination: plan.origin)
+            try await plan.follow(job, destination: plan.origin)
+            #expect(try Data(contentsOf: root.appending(path: "中文.txt")) == info.content)
+            #expect(try Data(contentsOf: url) == original)
+        }
+    }
+
+    @Test func editingLegacyZIPPreservesOriginalNames() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["legacy.zip"]) { browser, root in
+            let local = try #require(browser.localFiles)
+            let url = root.appending(path: "legacy.zip")
+            let fixture = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appending(path: "Operations/ArchiveFixtures/gbk.zip")
+            try Data(contentsOf: fixture).write(to: url)
+            let file = try LocalFiles.resource(at: url, source: local.context.source)
+            browser.openArchive(file)
+            let session = try #require(browser.archive)
+            try await session.open(file, encoding: .oem)
+            let remove = try #require(session.entries.first { $0.displayName == "通用.txt" })
+            let plan = try ArchivePlan(.remove([remove]), browser: browser)
+            let started = try await plan.submit(.init(), destination: nil)
+            try await plan.follow(started, destination: nil)
+            #expect(session.root?.encodingChoice == .oem)
+            #expect(!session.entries.contains { $0.displayName == "通用.txt" })
+            #expect(!session.entries.contains { $0.displayName == "中文.txt" })
+            try await session.changeEncoding(.gb)
+            let restored = try #require(session.entries.first { $0.displayName == "中文.txt" })
+            #expect(try await local.actions.inspectArchive(restored, preview: true).content == Data("Folio0".utf8))
+            #expect(try ArchiveReader(url).read("中文.txt", limit: 128) == Data("Folio0".utf8))
+        }
+    }
+
+    @Test func hiddenSevenZipHeadersAndVolumes() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["秘密.txt"]) { browser, root in
+            let data = Data(repeating: 38, count: 153000)
+            try data.write(to: root.appending(path: "秘密.txt"))
+            let password = "档案-123"
+            let settings = ArchiveSettings(name: "分卷.7z", level: 0, volumeKiB: 64, encrypt: true,
+                                           format: .seven, hideNames: true)
+            let output = try await create(browser, names: ["秘密.txt"], settings: settings, password: password)
+            let local = try #require(browser.localFiles)
+            browser.navigate(to: output.transferLocation)
+            await browser.loadPending()
+            let part = try #require(browser.visibleItems.first { $0.name == "分卷.7z.001" }?.resource)
+            let session = ArchiveSession(localFiles: local, file: part)
+            await #expect(throws: ArchiveReader.PasswordRequired.self) { try await session.open(part) }
+            #expect(session.needsPassword && session.entries.isEmpty)
+            await #expect(throws: (any Error).self) { try await session.open(part, password: "wrong") }
+            try await session.open(part, password: password)
+            #expect(!session.needsPassword && !session.canEdit)
+            let entry = try #require(session.entries.first)
+            #expect(entry.displayName == "秘密.txt")
+            #expect(try await local.actions.inspectArchive(entry, preview: true, password: password).content == data)
+            await #expect(throws: ArchiveReader.PasswordRequired.self) { try await local.actions.inspectArchive(part) }
+            try FileManager.default.removeItem(at: root.appending(path: "分卷.7z.parts/分卷.7z.002"))
+            await #expect(throws: ActionFailure.self) { try await session.open(part, password: password) }
+        }
+    }
+
+    @Test func folderCompressionHonorsSelectedFormat() async throws {
+        try await LocalBrowserFixture.withBrowser(files: []) { browser, root in
+            var settings = ArchiveSettings(name: "资料.zip", perDirectory: true, volumeKiB: 64, encrypt: true)
+            settings.select(.xz)
+            #expect(settings.name == "资料.tar.xz" && !settings.encrypt && settings.volumeKiB == 0)
+            let output = try await create(browser, names: ["subfolder"], settings: settings)
+            #expect(output.displayName == "subfolder.tar.xz")
+            let reader = try ArchiveReader(root.appending(path: output.displayName))
+            #expect(try reader.next()?.directory == true)
+        }
+    }
+
+    @Test func nestedEncodingChangePreservesOuterSelection() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["inside.zip"]) { browser, root in
+            let fixture = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appending(path: "Operations/ArchiveFixtures/gbk.zip")
+            try Data(contentsOf: fixture).write(to: root.appending(path: "inside.zip"))
+            let outer = try await create(browser, names: ["inside.zip"], settings: .init(name: "outer.7z", format: .seven))
+            let session = ArchiveSession(localFiles: try #require(browser.localFiles), file: outer)
+            try await session.open(outer)
+            let inner = try #require(session.entries.first)
+            try await session.enter(inner)
+            try await session.enter(#require(session.entries.first { $0.displayName == "项目计划" }))
+            try await session.changeEncoding(.oem)
+            #expect(session.path.count == 2 && session.root?.encoding == "CP437" && !session.canEdit)
+            try await session.changeEncoding(.automatic)
+            #expect(session.entries.contains { $0.displayName == "中文.txt" })
+            try await session.back()
+            #expect(session.selected == [inner] && session.root?.format == "7z")
+        }
+    }
+}

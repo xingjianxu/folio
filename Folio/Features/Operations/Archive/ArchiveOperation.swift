@@ -8,7 +8,7 @@ extension FolioResource {
         return source
     }
 
-    static let archiveSuffixes = ["tar.gz", "tar.bz2", "tar.xz", "tar.zst", "zip.001", "zip", "tar",
+    static let archiveSuffixes = ["tar.gz", "tar.bz2", "tar.xz", "tar.zst", "zip.001", "7z.001", "zip", "tar",
                                   "tgz", "tbz2", "txz", "tzst", "7z", "rar"]
 
     var archiveSuffix: String? {
@@ -28,6 +28,30 @@ struct ArchiveSettings {
     var volumeKiB = 0
     var encrypt = false
     var smart = true
+    var format: ArchiveFormat = .zip
+    var method: String?
+    var hideNames = false
+
+    mutating func select(_ newFormat: ArchiveFormat) {
+        guard newFormat != format else { return }
+        if name.lowercased().hasSuffix("." + format.rawValue) {
+            name.removeLast(format.rawValue.count + 1)
+        }
+        format = newFormat
+        name = outputName
+        method = nil
+        hideNames = false
+        if !format.supportsEncryption {
+            encrypt = false
+            volumeKiB = 0
+        }
+        if !format.supportsEncryption && level == 0 { level = 6 }
+    }
+
+    var outputName: String {
+        let suffix = "." + format.rawValue
+        return name.isEmpty || name.lowercased().hasSuffix(suffix) ? name : name + suffix
+    }
 }
 
 /// An archive action never reads the current selection after opening its sheet.
@@ -43,7 +67,7 @@ enum ArchiveOperation {
 
     var title: String {
         switch self {
-        case .create, .shelf: "压缩为 ZIP"
+        case .create, .shelf: "创建压缩包"
         case .extract(let members, let root): root == nil ? "提取所选 \(members.count) 项" : "解压全部"
         case .add: "添加到压缩包"
         case .rename: "重命名成员"
@@ -141,6 +165,13 @@ struct ArchivePlan: Identifiable {
             } else { throw DirectoryFailure(.invalidRequest) }
             request.kind = .createArchive
             request.sources = try items.map { try $0.actionSource() }
+            request.archiveOptions.format = settings.format
+            request.archiveOptions.method = settings.method
+            request.archiveOptions.hideNames = settings.hideNames
+            if settings.encrypt && settings.format == .zip &&
+                (password.utf8.count > 99 || !password.utf8.allSatisfy({ (32...126).contains($0) })) {
+                throw ActionFailure.rejected("ZIP 密码请使用 99 个以内的可打印 ASCII 字符。中文密码可使用 7z 格式。")
+            }
             request.archiveOptions.level = UInt32(clamping: settings.level)
             request.archiveOptions.perDirectory = settings.perDirectory
             request.archiveOptions.encrypted = settings.encrypt
@@ -150,7 +181,7 @@ struct ArchivePlan: Identifiable {
                 throw ActionFailure.rejected("请检查密码和分卷大小。分卷至少为 64 KiB。")
             }
             request.archiveOptions.volumeBytes = UInt64(settings.volumeKiB) * 1024
-            if !settings.perDirectory { request.name = settings.name }
+            if !settings.perDirectory { request.name = settings.outputName }
         case .extract(let members, let root):
             request.kind = .copy
             if let root, operation.groups(settings) {
@@ -210,7 +241,7 @@ struct ArchivePlan: Identifiable {
             if target == nil { browser.archive = nil }
             pane.locateArchiveOutput(first.output, in: destination)
         } else if let session, browser.archive === session {
-            try await session.open(first.output)
+            try await session.open(first.output, encoding: session.path.first?.root.encodingChoice ?? .automatic)
             browser.reveal(first.output, in: origin.transferLocation)
         }
     }

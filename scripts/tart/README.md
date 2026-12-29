@@ -37,7 +37,7 @@
 
 - `test-host` 生成 `.xctestproducts`，只挂载只读测试包目录。客机用 Xcode 的 `xcodebuild test-without-building` 和 XCTest 执行测试，**两台客机均保留完整 Xcode**。两端在退出时清理临时测试包。
 - 主仓库的 UI 编译缓存位于 `~/VMs/<实例>/DerivedData/`。链接工作区使用各自的 `.build/tart/<实例>/`，随工作区删除。普通构建的 `DerivedData/` 另存于各工作区根目录。
-- `test-guest` 分别只读挂载 `Folio.xcodeproj/`、`Folio/`、`FolioTests/` 和 `FolioUITests/`，同步至客机 `~/FolioBuild/project/`。仓库根目录、Git 数据和构建缓存不共享。客机编译需要可用的 Xcode 和已缓存或可解析的 Swift Package 依赖。日常验证使用 `test-host`。切换模式或更换客机编译的源码路径会重启所选实例。
+- `test-guest` 分别只读挂载 `Folio.xcodeproj/`、`Folio/`、`FolioTests/`、`FolioUITests/` 和 `ThirdParty/`，同步至客机 `~/FolioBuild/project/`。仓库根目录、Git 数据和构建缓存不共享。客机编译需要可用的 Xcode 和已缓存或可解析的 Swift Package 依赖。日常验证使用 `test-host`。切换模式或更换客机编译的源码路径会重启所选实例。
 - 终端显示实际用例、通过数、总数、失败数、跳过数和错误信息。核对用例范围和退出码。未匹配、额外执行、零用例、跳过或失败均不算通过。脚本不生成 HTML、JSON、逐轮日志或截图文件。Xcode 的临时结果包只在客机中读取，校验数据经标准输出传回，退出时清理结果包，失败时也不保留。
 - 每次测试持锁后，脚本清理该实例 `results/` 下可识别的旧版报告。客机执行前清理上次异常中断遗留的临时目录和旧结果包。旧工作区如继续运行旧版脚本，仍会写入报告。
 - `logs/` 保存虚拟机运行日志，`tmp/` 保存锁、进程标识、计时令牌和临时测试包。不要在运行期间删除这些文件。

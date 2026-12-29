@@ -53,6 +53,10 @@ struct ContextMenuSettings: Equatable {
                let index = layout.rows.firstIndex(where: { $0.action == .collect }) {
                 layout.rows.insert(.init(action: .toggleItemPin), at: index)
             }
+            if scope.actions.contains(.compressFiles), !layout.rows.contains(where: { $0.action == .compressFiles }),
+               let index = layout.rows.firstIndex(where: { $0.action == .collect }) {
+                layout.rows.insert(.init(action: .compressFiles), at: index + 1)
+            }
             guard layout.isValid(for: scope) else { return nil }
             self[scope] = layout
         }
