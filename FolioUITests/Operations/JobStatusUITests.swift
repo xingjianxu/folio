@@ -448,6 +448,37 @@ final class JobStatusUITests: XCTestCase {
         }
     }
 
+    func testMenuBarClearsMessagesInPlaceAndKeepsConflict() throws {
+        try withWaitingCopy(arguments: ["--test-menu-bar"]) { app, _, state in
+            let original = state.identifier
+            app.typeKey(.escape, modifierFlags: [])
+            let badge = app.buttons["inboxButton"].firstMatch
+            XCTAssertTrue(badge.wait(for: \.label, toEqual: "消息中心，1 条未读", timeout: 7))
+            let item = app.statusItems.firstMatch
+            item.click()
+            let inbox = app.buttons["menu.inbox"]
+            let clear = app.buttons["menu.inbox.clear"]
+            let message = app.buttons["menu.message.1"]
+            XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
+            XCTAssertTrue(clear.isEnabled)
+            XCTAssertGreaterThanOrEqual(clear.frame.minX, inbox.frame.maxX)
+            clear.click()
+            XCTAssertTrue(message.waitForNonExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(inbox.exists && clear.exists)
+            XCTAssertFalse(clear.isEnabled)
+            XCTAssertFalse(app.windows["消息中心"].exists)
+            XCTAssertTrue(item.wait(for: \.label, toEqual: "Folio，0 条未读", timeout: 5))
+            XCTAssertTrue(badge.wait(for: \.label, toEqual: "消息中心，0 条未读", timeout: 5))
+            inbox.click()
+            let window = app.windows["消息中心"]
+            XCTAssertTrue(window.staticTexts["暂无消息"].waitForExistence(timeout: 5), app.debugDescription)
+            window.buttons[XCUIIdentifierCloseWindow].click()
+            app.buttons["jobStatus"].firstMatch.click()
+            XCTAssertTrue(app.staticTexts[original].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["keepBoth.0"].exists)
+        }
+    }
+
     func testMenuBarOpensUnreadConflict() throws {
         try withWaitingCopy(arguments: ["--test-menu-bar"]) { app, _, state in
             let original = state.identifier

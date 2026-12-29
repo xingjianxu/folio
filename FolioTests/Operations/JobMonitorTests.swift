@@ -656,6 +656,74 @@ extension JobMonitorTests {
 }
 
 extension JobMonitorTests {
+    @Test func menuClearSpansPagesAndPreservesNewArrivalsOutsideTheWindowFilter() async throws {
+        try await withFiles { source, directory, _ in
+            var dockCount: UInt64?
+            var menuCount: UInt64?
+            let inbox = JobInbox(source: source, badge: { dockCount = $0 }, notify: { _ in })
+            let feed = MenuBarFeed(inbox: inbox) { menuCount = $0 }
+            var completed: [FolioJobSummary] = []
+            for index in 1...50 {
+                let job = try await source.actions.submit(.createFile(name: "File-\(index)", in: directory.location))
+                completed.append(try await source.actions.watch(job.summary).summary)
+            }
+            let conflict = try await source.actions.submit(.createFile(name: "Draft.txt", in: directory.location))
+            let waiting = try await source.actions.watch(conflict.summary) { $0.summary.state != .waiting }
+            await inbox.refresh()
+            try #require(inbox.page.hasMore)
+            let first = try #require(inbox.page.messages.first)
+            await inbox.markOpened(MessageLink(first))
+            await inbox.filter(.conflict, unreadOnly: true)
+            try #require(inbox.page.messages.isEmpty)
+            await feed.refresh()
+            let newest = try #require(feed.snapshot?.messages.first)
+            #expect(newest.isRead)
+            #expect(feed.snapshot?.messages.count == 3)
+            #expect(menuCount == 50)
+
+            let next = try await source.actions.submit(.createFile(name: "Later", in: directory.location))
+            let done = try await source.actions.watch(next.summary)
+            await feed.clearMessages(through: newest)
+            #expect(feed.snapshot?.messages.map(\.job) == [done.summary])
+            #expect(menuCount == 1 && dockCount == 1)
+            #expect(inbox.category == .conflict && inbox.unreadOnly && inbox.page.messages.isEmpty)
+            #expect(try await source.actions.job(waiting.summary) == waiting)
+            let history = try await source.actions.history().map(\.job.summary)
+            #expect(completed.allSatisfy { history.contains($0) })
+
+            let remaining = try #require(feed.snapshot?.messages.first)
+            await inbox.markOpened(MessageLink(remaining))
+            await feed.refresh()
+            #expect(menuCount == 0 && feed.canClear)
+            await feed.clearMessages(through: remaining)
+            #expect(!feed.canClear && feed.snapshot?.messages.isEmpty == true)
+            #expect(menuCount == 0 && dockCount == 0)
+            await inbox.filter(.all, unreadOnly: false)
+            #expect(inbox.page.messages.isEmpty)
+        }
+    }
+
+    @Test func menuClearRejectsForeignInstanceWithoutResettingBadges() async throws {
+        try await withFiles { source, directory, _ in
+            var menuCount: UInt64?
+            let inbox = JobInbox(source: source, badge: { _ in }, notify: { _ in })
+            let feed = MenuBarFeed(inbox: inbox) { menuCount = $0 }
+            let job = try await source.actions.submit(.createFile(name: "New", in: directory.location))
+            _ = try await source.actions.watch(job.summary)
+            await feed.refresh()
+            let message = try #require(feed.snapshot?.messages.first)
+            var foreign = message
+            foreign.job.instanceID = "foreign"
+            await feed.clearMessages(through: foreign)
+            #expect(feed.clearError != nil && inbox.editError == nil)
+            #expect(menuCount == 1 && inbox.page.unreadCount == 1)
+            #expect(feed.snapshot?.messages == [message] && feed.canClear)
+            await feed.clearMessages(through: message)
+            #expect(feed.clearError == nil && !feed.canClear)
+            #expect(menuCount == 0 && inbox.page.unreadCount == 0)
+        }
+    }
+
     @Test func menuMessageResolvesOutsideTheFilterAndRejectsClearedOrMismatchedIDs() async throws {
         try await withFiles { source, directory, _ in
             let inbox = JobInbox(source: source, badge: { _ in }, notify: { _ in })

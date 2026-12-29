@@ -60,23 +60,56 @@ struct MenuBarSnapshot {
 final class MenuBarFeed {
     private(set) var snapshot: MenuBarSnapshot?
     private(set) var readFailed = false
+    private(set) var clearError: String?
+    private let inbox: JobInbox
+    private let badge: (UInt64) -> Void
+    private var clearing = false
+    private var generation = 0
 
-    func run(badge: (UInt64) -> Void) async {
-        let context = FolioContext.shared
-        let operations = context.operations
+    init(inbox: JobInbox, badge: @escaping (UInt64) -> Void) {
+        self.inbox = inbox
+        self.badge = badge
+    }
+
+    var canClear: Bool {
+        !clearing && !inbox.writing && !readFailed && snapshot?.messages.isEmpty == false
+    }
+
+    func clearMessages(through newest: FolioJobMessage) async {
+        guard canClear else { return }
+        clearing = true
+        defer { clearing = false }
+        clearError = nil
+        let request = MessageEdit(instanceID: newest.job.instanceID, operation: .clear, scope: .throughID(newest.id))
+        await inbox.apply(request) { clearError = $0 }
+        await refresh()
+    }
+
+    func run() async {
         while !Task.isCancelled {
-            do {
-                let page = try await operations.listMessages(.with { $0.instanceID = context.instanceID })
-                let jobs = try await operations.listJobs(activeOnly: true)
-                let queue = try await operations.queue()
-                snapshot = try MenuBarSnapshot(instance: context.instanceID, jobs: jobs, queue: queue,
-                                               page: page, previous: snapshot)
-                readFailed = false
-                badge(page.unreadCount)
-            } catch {
-                readFailed = true
-            }
+            if !clearing { await refresh() }
             try? await Task.sleep(for: snapshot?.jobs.isEmpty == false ? .seconds(1) : .seconds(2))
+        }
+    }
+
+    func refresh() async {
+        // A poll started before a clear must not restore the previous unread count.
+        generation += 1
+        let token = generation
+        let context = inbox.source.context
+        let operations = context.operations
+        do {
+            let page = try await operations.listMessages(.with { $0.instanceID = context.instanceID })
+            let jobs = try await operations.listJobs(activeOnly: true)
+            let queue = try await operations.queue()
+            guard generation == token else { return }
+            snapshot = try MenuBarSnapshot(instance: context.instanceID, jobs: jobs, queue: queue,
+                                           page: page, previous: snapshot)
+            readFailed = false
+            if page.messages.isEmpty { clearError = nil }
+            badge(page.unreadCount)
+        } catch {
+            if generation == token { readFailed = true }
         }
     }
 }
