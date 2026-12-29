@@ -8,7 +8,7 @@ struct SpaceSwitcherTests {
     private var url: URL { root.appending(path: "windows.json") }
 
     private func context(_ spaces: SpaceSwitcher) -> CommandContext {
-        CommandContext(layout: spaces.session.workspace.selectedTab.layout,
+        CommandContext(layout: spaces.session.workspace.layout,
                        presentation: CommandPresentation(), spaces: spaces)
     }
 
@@ -23,13 +23,13 @@ struct SpaceSwitcherTests {
         var studio = SpaceConfiguration(name: "Studio")
         try store.addSpace(studio, activatingIn: a)
         #expect(a.space == studio && b.space == home)
-        let browser = a.workspace.selectedTab.browser
+        let browser = a.workspace.browser
         browser.reverseSortOrder()
         browser.select(["notes"], focus: "notes")
         let command = try #require(CommandResult.search(" @ stu ", in: context(second)).first)
         #expect(command.id == .activateSpace(studio.id))
         command.id.perform(in: context(second))
-        let other = b.workspace.selectedTab.browser
+        let other = b.workspace.browser
         #expect(a.space == b.space && b.space == studio)
         #expect(!browser.isAscending && other.isAscending && other.selectedIDs.isEmpty)
         other.navigate(to: SampleDirectorySource.cover)
@@ -42,15 +42,15 @@ struct SpaceSwitcherTests {
         #expect(a.space == studio && b.space == studio)
         #expect(first.matches("@shared") == [studio])
         #expect(second.matches("@studio") == [])
-        #expect(a.workspace.selectedTab.browser === browser)
-        #expect(b.workspace.selectedTab.browser === other)
+        #expect(a.workspace.browser === browser)
+        #expect(b.workspace.browser === other)
         #expect(browser.selectedIDs == ["notes"] && browser.currentLocation == SampleDirectorySource.root)
         #expect(other.currentLocation == SampleDirectorySource.cover)
         first.activate(home.id)
         #expect(b.space == studio && other.isAscending && other.canGoBack)
         first.activate(studio.id)
-        #expect(!a.workspace.selectedTab.browser.isAscending && other.isAscending)
-        #expect(a.workspace.selectedTab.browser.selectedIDs == ["notes"])
+        #expect(!a.workspace.browser.isAscending && other.isAscending)
+        #expect(a.workspace.browser.selectedIDs == ["notes"])
     }
 
     @Test func singleWindowActivationSurvivesClosing() throws {

@@ -43,7 +43,7 @@ struct ToolbarLayoutTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appending(path: "toolbars.json")
         let session = WindowSession()
-        let paneID = session.workspace.selectedTab.activePane.id
+        let paneID = session.workspace.activePane.id
         let scope = ToolbarStore.Scope(space: session.space.id, pane: paneID)
         let store = ToolbarStore(url: file)
         var menu = ToolbarEntry(.menu, actions: [.reverseSort, .switchPane])
@@ -58,7 +58,7 @@ struct ToolbarLayoutTests {
         try store.save(local, for: scope)
         let reopened = ToolbarStore(url: file)
         let restored = session.snapshot.restore()
-        let restoredID = restored.selectedTab.activePane.id
+        let restoredID = restored.activePane.id
         #expect(reopened.resolved(.init(space: scope.space, pane: restoredID)) == local)
         #expect(reopened.resolved(.init(space: scope.space, pane: UUID())) == layout)
         #expect(reopened.resolved(.init(space: UUID(), pane: paneID)) == nil)

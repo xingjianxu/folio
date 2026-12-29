@@ -2,8 +2,8 @@ import XCTest
 
 final class PaneLayoutUITests: XCTestCase {
     @MainActor
-    func testResizeRestoreTaskAndCollapseToActivePane() {
-        let app = launchFolio()
+    func testResizeRestoreSpaceAndCollapseToActivePane() {
+        let app = launchFolio(arguments: ["--test-workspaces"])
         let window = app.windows.firstMatch
         let split = window.toolbars.buttons["toggleSplitPane"]
         XCTAssertTrue(split.waitForExistence(timeout: 5), window.debugDescription)
@@ -26,18 +26,14 @@ final class PaneLayoutUITests: XCTestCase {
         XCTAssertGreaterThan(dragged, initial + 35)
         captureWindow(window, named: "T016 拖动分隔线")
 
-        window.buttons["newTaskTab"].click()
-        expandTaskTabs(in: window)
+        createSpace("Studio", in: app)
         XCTAssertTrue(divider.waitForNonExistence(timeout: 3))
         XCTAssertFalse(cover.exists)
-        let tabs = window.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH 'taskTab.' AND NOT identifier BEGINSWITH 'taskTab.close.'"
-        ))
-        tabs.element(boundBy: 0).click()
+        returnToDefaultSpace(in: window)
         XCTAssertTrue(cover.waitForExistence(timeout: 3))
         XCTAssertTrue(report.exists)
         XCTAssertEqual(divider.frame.midX, dragged, accuracy: 2)
-        captureWindow(window, named: "T016 切换上层任务后恢复双栏及比例")
+        captureWindow(window, named: "T016 切换工作空间后恢复双栏及比例")
 
         cover.click()
         XCTAssertEqual(window.buttons["sidebar.cover"].value as? String, "已选中")

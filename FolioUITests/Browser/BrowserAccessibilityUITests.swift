@@ -51,8 +51,8 @@ final class BrowserAccessibilityUITests: XCTestCase {
     }
 
     @MainActor
-    func testRestoreRightListFocusWhenReturningToSplitTask() {
-        let app = launchFolio(location: "album")
+    func testRestoreRightListFocusWhenReturningToSplitSpace() {
+        let app = launchFolio(location: "album", arguments: ["--test-workspaces"])
         let window = app.windows.firstMatch
         let split = window.buttons["toggleSplitPane"]
         XCTAssertTrue(split.waitForExistence(timeout: 5))
@@ -66,13 +66,8 @@ final class BrowserAccessibilityUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 3), window.debugDescription)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(title.waitForNonExistence(timeout: 3))
-        window.buttons["newTaskTab"].click()
-        expandTaskTabs(in: window)
-        let first = window.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH 'taskTab.' AND NOT identifier BEGINSWITH 'taskTab.close.'"
-        )).firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 3))
-        first.click()
+        createSpace("Studio", in: app)
+        returnToDefaultSpace(in: window)
         XCTAssertTrue(window.staticTexts["paneTarget"].waitForExistence(timeout: 3))
         let role = window.menuButtons["paneDirection"]
         XCTAssertEqual(role.title, "源面板")
@@ -81,7 +76,7 @@ final class BrowserAccessibilityUITests: XCTestCase {
         XCTAssertEqual(window.staticTexts["paneTarget"].value as? String, "/示例文件")
         let paths = window.buttons.matching(identifier: "editPath").allElementsBoundByIndex
         XCTAssertEqual(paths.compactMap { $0.value as? String }, ["/设计项目/画册"])
-        captureWindow(window, named: "T028 任务恢复到右栏旅行照片")
+        captureWindow(window, named: "T028 工作空间恢复到右栏旅行照片")
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(title.waitForExistence(timeout: 3), window.debugDescription)
         XCTAssertEqual(title.value as? String, "旅行照片.jpg")

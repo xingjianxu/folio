@@ -10,7 +10,7 @@ struct ComplexSessionTests {
         let store = try WindowSessionStore(url: url)
         let session = store.open(UUID(), multiple: false) { _ in }
         let original = session.space
-        let layout = session.workspace.selectedTab.layout
+        let layout = session.workspace.layout
         let a = layout.activePane
         let b = try #require(layout.split(a, along: .horizontal))
         let c = try #require(layout.split(b, along: .vertical))
@@ -34,13 +34,13 @@ struct ComplexSessionTests {
         for panel in [inspector, jobs] { layout.setFloating(true, for: panel) }
         let other = SpaceConfiguration(name: "Other")
         try store.addSpace(other, activatingIn: session)
-        #expect(session.workspace.selectedTab.layout.floatingTools.isEmpty)
+        #expect(session.workspace.layout.floatingTools.isEmpty)
         store.terminate()
 
         let next = try WindowSessionStore(url: url)
         let window = next.open(UUID(), multiple: false) { _ in }
         try next.activate(original.id, in: window)
-        let restored = window.workspace.selectedTab.layout
+        let restored = window.workspace.layout
         #expect(restored.panes.map(\.id) == [a.id, b.id, c.id, d.id])
         #expect(restored.activePane.id == c.id)
         #expect(restored.previousPane?.id == b.id)
@@ -85,13 +85,11 @@ struct ComplexSessionTests {
             #""tree":{"leaf":{"_0":{"id":"\#(lock)","tool":{"terminal":{}}}}}"#
         ] {
             let data = """
-            {"activeSpaceID":"\(space)","jobs":[],"scenes":["\(space)",{"entries":[{"pinned":true,
-            "content":{\(content),"lockedTargetID":"\(lock)"}}],"selected":0}]}
+            {"activeSpaceID":"\(space)","jobs":[],"scenes":["\(space)",{\(content),"lockedTargetID":"\(lock)"}]}
             """
             let window = try JSONDecoder().decode(SavedWindow.self, from: Data(data.utf8))
-            let task = window.restore().selectedTab
-            let layout = task.layout
-            #expect(task.isPinned)
+            let workspace = window.restore()
+            let layout = workspace.layout
             #expect(!layout.activePane.selectedTab.isPinned)
             #expect(layout.root.leaves.count == 1)
             #expect(layout.activePane.browser.currentLocation == SampleDirectorySource.root)
@@ -105,7 +103,7 @@ struct ComplexSessionTests {
         let space = UUID(), target = UUID(), source = UUID(), group = UUID()
         let tabs = #"{"entries":[{"pinned":false,"content":null}],"selected":0}"#
         let data = """
-        {"activeSpaceID":"\(space)","jobs":[],"scenes":["\(space)",{"entries":[{"pinned":false,"content":{
+        {"activeSpaceID":"\(space)","jobs":[],"scenes":["\(space)",{
             "active":"\(source)","target":"\(target)","lockedTargetID":"\(target)",
             "tree":{"split":{"_0":{"axis":"horizontal","ratio":0.6},
               "first":{"leaf":{"_0":{"id":"\(target)","tabs":\(tabs)}}},
@@ -114,10 +112,10 @@ struct ComplexSessionTests {
                   "second":{"leaf":{"_0":{"id":"\(UUID())","tool":{"inspector":{}},
                     "follow":{"group":{"_0":"\(group)"}}}}}}}
             }}
-        }}],"selected":0}]}
+        }]}
         """
         let window = try JSONDecoder().decode(SavedWindow.self, from: Data(data.utf8))
-        let layout = window.restore().selectedTab.layout
+        let layout = window.restore().layout
         #expect(layout.activePane.id == source)
         #expect(layout.lockedTargetID == target)
         #expect(layout.targetPane == nil && layout.lockedTargetProblem != nil)

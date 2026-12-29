@@ -21,7 +21,7 @@ struct TagSessionTests {
         let session = TagSession(repository: InMemoryTagRepository.sampleFixture())
         let tag = try #require(session.suggestions(for: "#design").first?.tag)
         let window = WindowSession()
-        let layout = window.workspace.selectedTab.layout
+        let layout = window.workspace.layout
         let pane = PaneState(browser: browser)
         layout.restore(.leaf(.browser(pane)), active: pane.id, target: nil)
         var context = CommandContext(layout: layout, presentation: CommandPresentation(), tags: session)

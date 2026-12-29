@@ -2,53 +2,49 @@ import Testing
 @testable import Folio
 
 struct TabOrganizationTests {
-    @Test func sortingSameNameTasksMovesGroupsWithoutChangingSelection() throws {
-        let workspace = WorkspaceState()
-        let first = workspace.selectedTab
-        let second = workspace.addTab()
-        let third = workspace.addTab()
-        let fourth = workspace.addTab()
+    @Test func sortingSameNameTabsMovesGroupsWithoutChangingSelection() throws {
+        let pane = PaneState()
+        let first = pane.selectedTab
+        let second = pane.addTab()
+        let third = pane.addTab()
+        let fourth = pane.addTab()
         #expect(first.browser.directory?.name == second.browser.directory?.name)
-        workspace.createGroup(named: " A ", for: first.id)
+        pane.createGroup(named: " A ", for: first.id)
         let a = try #require(first.group)
         #expect(a.name == "A")
-        workspace.setGroup(a, for: third.id)
-        workspace.createGroup(named: "B", for: second.id)
+        pane.setGroup(a, for: third.id)
+        pane.createGroup(named: "B", for: second.id)
         let b = try #require(second.group)
-        workspace.setGroup(b, for: fourth.id)
-        #expect(workspace.tabs.map(\.id) == [first.id, third.id, second.id, fourth.id])
+        pane.setGroup(b, for: fourth.id)
+        #expect(pane.tabs.map(\.id) == [first.id, third.id, second.id, fourth.id])
 
-        fourth.layout.toggleSplit()
-        fourth.isInspectorPresented = true
-        #expect(workspace.moveTab(fourth.id, onto: second.id))
-        #expect(workspace.tabs.map(\.id) == [first.id, third.id, fourth.id, second.id])
-        #expect(workspace.moveTab(first.id, onto: fourth.id))
-        #expect(workspace.tabs.map(\.id) == [fourth.id, second.id, first.id, third.id])
-        #expect(workspace.moveTab(third.id, onto: second.id))
-        #expect(workspace.tabs.map(\.id) == [first.id, third.id, fourth.id, second.id])
-        #expect(workspace.tabs.map(\.group) == [a, a, b, b])
-        #expect(workspace.selectedTab === fourth)
-        #expect(workspace.selectedTab.layout.right != nil)
-        #expect(workspace.selectedTab.isInspectorPresented)
+        #expect(pane.moveTab(fourth.id, onto: second.id))
+        #expect(pane.tabs.map(\.id) == [first.id, third.id, fourth.id, second.id])
+        #expect(pane.moveTab(first.id, onto: fourth.id))
+        #expect(pane.tabs.map(\.id) == [fourth.id, second.id, first.id, third.id])
+        #expect(pane.moveTab(third.id, onto: second.id))
+        #expect(pane.tabs.map(\.id) == [first.id, third.id, fourth.id, second.id])
+        #expect(pane.tabs.map(\.group) == [a, a, b, b])
+        #expect(pane.selectedTab === fourth)
     }
 
-    @Test func pinnedTaskSurvivesOrdinaryAndLastTabClose() {
-        let workspace = WorkspaceState()
-        let first = workspace.selectedTab
-        let pinned = workspace.addTab()
-        workspace.togglePin(pinned.id)
-        #expect(workspace.tabs.first === pinned)
-        #expect(!workspace.moveTab(first.id, onto: pinned.id))
-        workspace.selectTab(first.id)
-        workspace.closeTab(pinned.id)
-        #expect(workspace.selectedTab === first)
-        workspace.closeTab(first.id)
-        workspace.closeTab(pinned.id)
-        #expect(workspace.tabs.map(\.id) == [pinned.id])
-        #expect(workspace.selectedTab === pinned)
-        workspace.togglePin(pinned.id)
-        workspace.closeTab(pinned.id)
-        #expect(workspace.selectedTab !== pinned)
+    @Test func pinnedTabSurvivesOrdinaryAndLastTabClose() {
+        let pane = PaneState()
+        let first = pane.selectedTab
+        let pinned = pane.addTab()
+        pane.togglePin(pinned.id)
+        #expect(pane.tabs.first === pinned)
+        #expect(!pane.moveTab(first.id, onto: pinned.id))
+        pane.selectTab(first.id)
+        pane.closeTab(pinned.id)
+        #expect(pane.selectedTab === first)
+        pane.closeTab(first.id)
+        pane.closeTab(pinned.id)
+        #expect(pane.tabs.map(\.id) == [pinned.id])
+        #expect(pane.selectedTab === pinned)
+        pane.togglePin(pinned.id)
+        pane.closeTab(pinned.id)
+        #expect(pane.selectedTab === pinned)
     }
 
     @Test func sameNameLocationsAreScopedToTheirPaneAndKeepBrowserState() throws {

@@ -2,8 +2,8 @@ import XCTest
 
 final class WorkspaceAcceptanceUITests: XCTestCase {
     @MainActor
-    func testTaskRestoresBothSelectionsAndKeyboardPreviewInFilteredLocation() throws {
-        let app = launchFolio(location: "album", arguments: ["-FolioTestWindowSizes"])
+    func testSpaceRestoresBothSelectionsAndKeyboardPreviewInFilteredLocation() throws {
+        let app = launchFolio(location: "album", arguments: ["-FolioTestWindowSizes", "--test-workspaces"])
         let window = app.windows.firstMatch
         defer { resizeWindow(window, toWidth: 720) }
         XCTAssertTrue(window.buttons["sidebar.root"].waitForExistence(timeout: 5))
@@ -48,22 +48,17 @@ final class WorkspaceAcceptanceUITests: XCTestCase {
         }
 
         previewAndReturn()
-        window.buttons["newTaskTab"].click()
-        expandTaskTabs(in: window)
+        createSpace("Studio", in: app)
         window.buttons["sidebar.cover"].click()
         window.outlineRows.staticTexts["封面草稿.pdf"].click()
         XCTAssertFalse(window.staticTexts["filterQuery"].exists)
         XCTAssertFalse(window.staticTexts["paneTarget"].exists)
-        let tasks = window.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH 'taskTab.' AND NOT identifier BEGINSWITH 'taskTab.close.'"
-        ))
-        XCTAssertEqual(tasks.count, 2)
-        tasks.firstMatch.click()
+        returnToDefaultSpace(in: window)
         let target = window.staticTexts["paneTarget"]
         XCTAssertTrue(target.waitForExistence(timeout: 3))
         XCTAssertEqual(target.value as? String, "/示例文件")
         XCTAssertEqual(window.menuButtons["paneDirection"].value as? String, "/设计项目/画册")
-        XCTAssertEqual(window.buttons[albumID].value as? String, "已选中")
+        XCTAssertEqual(locations.element(boundBy: 2).value as? String, "已选中")
         XCTAssertEqual(window.staticTexts["filterQuery"].value as? String, "lxzp")
         let left = window.outlines["目标面板文件列表"]
         let right = window.outlines["源面板文件列表"]
@@ -72,8 +67,8 @@ final class WorkspaceAcceptanceUITests: XCTestCase {
         XCTAssertEqual(right.outlineRows.count, 1)
         XCTAssertTrue(right.outlineRows.firstMatch.isSelected)
         XCTAssertTrue(right.staticTexts["旅行照片.jpg"].exists)
-        captureWindow(window, named: "T029 返回任务后双栏选区与右栏过滤")
-        // No click in either file list after switching tasks. Space must reach the restored row.
+        captureWindow(window, named: "T029 返回工作空间后双栏选区与右栏过滤")
+        // No click in either file list after switching spaces. Space must reach the restored row.
         previewAndReturn()
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(project.waitForExistence(timeout: 3))

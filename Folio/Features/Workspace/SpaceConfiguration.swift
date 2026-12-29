@@ -22,6 +22,13 @@ struct SpaceConfiguration: Codable, Identifiable, Equatable {
         }
         set { shortcut = newValue }
     }
+    var group: TabGroup?
+    private var pinned: Bool?
+    var isPinned: Bool {
+        get { pinned == true }
+        set { pinned = newValue ? true : nil }
+    }
+
     var favoriteScope: FavoriteScope
     private var selectionMode: BrowserSelectionMode?
     var defaultSelection: BrowserSelectionMode {

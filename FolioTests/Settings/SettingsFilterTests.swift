@@ -10,7 +10,7 @@ struct SettingsFilterTests {
         let sections = filter.sections(in: store.active)
         #expect(sections.map(\.group) == SettingGroup.allCases)
         #expect(Set(sections.flatMap(\.keys)) == Set(SettingKey.allCases))
-        filter.query = "  输入  关闭当前位置标签 "
+        filter.query = "  输入  关闭当前标签页 "
         #expect(filter.sections(in: store.active).flatMap(\.keys) == [.shortcuts])
         try store.update([.chordTimeout: .integer(750)])
         filter.query = "750"

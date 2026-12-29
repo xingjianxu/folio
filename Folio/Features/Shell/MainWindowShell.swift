@@ -6,7 +6,6 @@ struct MainWindowShell: View {
     @State private var commandFocus = BrowserCommandFocus.browser
     @State private var pathEdit: PathEdit?
     @State private var editingToolbar = false
-    @State private var expandsTaskTabs = false
     @State private var savingLayout = false
     @State private var removingLayout: LayoutPreset?
     #if os(macOS)
@@ -33,9 +32,7 @@ struct MainWindowShell: View {
         .modifier(FolioThemeModifier())
         .onReceive(NotificationCenter.default.publisher(for: .folioEditSaved)) { notification in
             guard let workspace = session?.workspace, let edit = notification.object as? FolioJobItemResult else { return }
-            for tab in workspace.tabs {
-                for case .tool(let pane) in tab.layout.root.leaves { pane.refreshPreview(after: edit) }
-            }
+            for case .tool(let pane) in workspace.layout.root.leaves { pane.refreshPreview(after: edit) }
         }
         .onAppear {
             guard session == nil else { return }
@@ -62,21 +59,20 @@ struct MainWindowShell: View {
         let workspace = session.workspace
         let jobs = session.jobs
         @Bindable var commands = commands
-        let task = workspace.selectedTab
-        let context = makeContext(session, task: task)
-        let scope = ToolbarStore.Scope(space: session.space.id, pane: task.activePane.id)
-        let presented = layout.showsInspector(for: task)
+        let context = makeContext(session, workspace: workspace)
+        let scope = ToolbarStore.Scope(space: session.space.id, pane: workspace.activePane.id)
+        let presented = layout.showsInspector(for: workspace)
         let inspector = Binding(
             get: { presented },
             set: { newValue in
-                // Ignore late writes from a previous task or presentation.
-                guard session.workspace === workspace, workspace.selectedTab === task,
-                      layout.showsInspector(for: task) == presented else { return }
-                layout.setInspector(newValue, for: task)
+                // Ignore late writes from a previous workspace or presentation.
+                guard session.workspace === workspace,
+                      layout.showsInspector(for: workspace) == presented else { return }
+                layout.setInspector(newValue, for: workspace)
             }
         )
-        let browser = task.browser
-        let toolbarContext = CommandContext(layout: task.layout, presentation: commands,
+        let browser = workspace.browser
+        let toolbarContext = CommandContext(layout: workspace.layout, presentation: commands,
                                             focus: pathEdit == nil ? commandFocus : .text, spaces: spaces)
         let toolbar = ToolbarStore.shared.resolved(scope)
         let tools = WorkspaceTools(layout: toolbar, scope: scope, context: toolbarContext,
@@ -84,14 +80,14 @@ struct MainWindowShell: View {
 
         let shell = ZStack {
             if layout.width.floatsSidebar {
-                detail(session, task: task, tools: tools)
+                detail(session, workspace: workspace, tools: tools)
             } else {
                 NavigationSplitView(columnVisibility: $columns) {
                     SidebarView(browser: browser, tree: tree, space: session.space)
                         .navigationSplitViewColumnWidth(min: 140, ideal: 168, max: 240)
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { sidebarWidth = $0 }
                 } detail: {
-                    detail(session, task: task, tools: tools)
+                    detail(session, workspace: workspace, tools: tools)
                 }
             }
         }
@@ -123,10 +119,11 @@ struct MainWindowShell: View {
         #if os(macOS)
         .modifier(MenuBarCommands(context: context, favorites: favorites, jobs: jobs, commands: commands))
         .background(ShortcutInput(commands: context, profile: SettingsStore.shared.active))
+        .background(WindowSheetObserver(session: session))
         .background(FileClipboardHost(workspace: workspace, presentation: commands))
-        .background(FloatingToolHost(layout: task.layout, jobs: jobs))
+        .background(FloatingToolHost(layout: workspace.layout, jobs: jobs))
         #endif
-        .modifier(LayoutPresetPresentation(layout: task.layout, spaces: spaces,
+        .modifier(LayoutPresetPresentation(layout: workspace.layout, spaces: spaces,
                                            savingLayout: $savingLayout, removingLayout: $removingLayout))
         .environment(spaces)
         .environment(tags)
@@ -137,6 +134,15 @@ struct MainWindowShell: View {
                 SpaceEditor(spaces: spaces, original: edit.original,
                             draft: edit.original ?? SpaceConfiguration(name: ""))
             }
+        }
+        .alert("新建工作空间组", isPresented: Binding(
+            get: { spaces?.grouping != nil },
+            set: { if !$0 { spaces?.grouping = nil } }
+        ), presenting: spaces?.grouping) { original in
+            TextField("组名", text: Binding(get: { spaces?.groupName ?? "" }, set: { spaces?.groupName = $0 }))
+            Button("取消", role: .cancel) {}
+            Button("创建") { spaces?.createGroup(for: original) }
+                .disabled(spaces?.availableGroupName == nil || spaces?.session.space != original)
         }
         .alert("工作空间", isPresented: Binding(
             get: { spaces?.failure != nil },
@@ -165,7 +171,7 @@ struct MainWindowShell: View {
             .onChange(of: ObjectIdentifier(browser)) { pathEdit = nil }
             .onChange(of: browser.currentLocation) { pathEdit = nil }
             .focusedSceneValue(\.browserCommandFocus, pathEdit == nil ? nil : .text)
-            .focusedSceneValue(task.layout)
+            .focusedSceneValue(workspace.layout)
             .onReceive(NotificationCenter.default.publisher(for: .folioJobSubmitted)) { notification in
                 if let job = notification.object as? FolioJobSnapshot { jobs.submitted(job) }
             }
@@ -199,19 +205,12 @@ struct MainWindowShell: View {
                         }
                     }
                 }
-                if workspace.tabs.count > 1 {
-                    ToolbarItem(placement: .navigation) {
-                        TaskTabMenu(workspace: workspace, expanded: $expandsTaskTabs,
-                                    compact: layout.width.floatsSidebar)
-                    }
-                }
                 MainToolbar(
-                    layout: task.layout, context: toolbarContext, pathEdit: $pathEdit, tags: tags,
+                    layout: workspace.layout, context: toolbarContext, pathEdit: $pathEdit, tags: tags,
                     isInspectorPresented: inspector,
                     savingLayout: $savingLayout, removingLayout: $removingLayout,
                     compact: layout.width != .regular,
-                    availableWidth: windowWidth - (layout.width.floatsSidebar ? 136 : max(136, sidebarWidth))
-                        - (workspace.tabs.count > 1 ? (layout.width.floatsSidebar ? 44 : 68) : 0),
+                    availableWidth: windowWidth - (layout.width.floatsSidebar ? 136 : max(136, sidebarWidth)),
                     controls: toolbar?.usesNativeMain == true ? nil : toolbar?.entries.map { $0.control(in: toolbarContext) },
                     mode: toolbar?.displayMode(profile: SettingsStore.shared.active) ?? .automatic,
                     edit: { editingToolbar = true }, favorites: favorites
@@ -219,11 +218,11 @@ struct MainWindowShell: View {
             }
     }
 
-    private func makeContext(_ session: WindowSession, task: TaskTab) -> CommandContext {
-        var context = CommandContext(layout: task.layout, presentation: commands, spaces: spaces, tags: tags,
+    private func makeContext(_ session: WindowSession, workspace: WorkspaceState) -> CommandContext {
+        var context = CommandContext(layout: workspace.layout, presentation: commands, spaces: spaces, tags: tags,
                                      collections: collections)
         context.window = ShortcutWindow(session: session, favorites: favorites) { action in
-            guard session.workspace.selectedTab === task else { return }
+            guard session.workspace === workspace else { return }
             switch action {
             #if os(macOS)
             case .newWindow:
@@ -232,39 +231,34 @@ struct MainWindowShell: View {
             case .settings: openSettings()
             case .inbox: MacInbox.shared.showList()
             #endif
-            case .inspector: layout.setInspector(!layout.showsInspector(for: task), for: task)
+            case .inspector: layout.setInspector(!layout.showsInspector(for: workspace), for: workspace)
             case .sidebar:
                 if layout.width.floatsSidebar { showsSidebarPopover.toggle() }
                 else { columns = columns == .detailOnly ? .all : .detailOnly }
             case .path:
-                if let current = task.browser.currentLocation {
-                    pathEdit = PathEdit(browser: task.browser, current: current, spaces: spaces, tags: tags)
+                if let current = workspace.browser.currentLocation {
+                    pathEdit = PathEdit(browser: workspace.browser, current: current, spaces: spaces, tags: tags)
                 }
             case .favorites: favorites.showsQuick = true
             case .toolbar: editingToolbar = true
             case .saveLayout: savingLayout = true
-            case .taskBar: expandsTaskTabs.toggle()
-            default: request = ShortcutRequest(action: action, pane: task.activePane)
+            default: request = ShortcutRequest(action: action, pane: workspace.activePane)
             }
         }
         return context
     }
 
-    private func detail(_ session: WindowSession, task: TaskTab, tools: WorkspaceTools) -> some View {
-        let workspace = session.workspace
-        return VStack(spacing: 0) {
-            if task.browser.isLive, let store = FavoriteStore.shared {
-                FavoriteList(browser: task.browser, store: store, space: session.space, placement: .toolbar)
+    private func detail(_ session: WindowSession, workspace: WorkspaceState, tools: WorkspaceTools) -> some View {
+        VStack(spacing: 0) {
+            if workspace.browser.isLive, let store = FavoriteStore.shared {
+                FavoriteList(browser: workspace.browser, store: store, space: session.space, placement: .toolbar)
                     .id(session.space.id)
             }
-            if expandsTaskTabs && workspace.tabs.count > 1 {
-                TaskTabStrip(workspace: workspace)
-            }
-            BottomPanelSplit(panel: session.bottomPanel, layout: task.layout) {
+            BottomPanelSplit(panel: session.bottomPanel, layout: workspace.layout) {
                 VStack(spacing: 0) {
-                    if layout.width == .focusedPane, !task.layout.hasTools,
-                       let target = task.layout.direction.targetPath {
-                        Button(action: task.layout.swapDirection) {
+                    if layout.width == .focusedPane, !workspace.layout.hasTools,
+                       let target = workspace.layout.direction.targetPath {
+                        Button(action: workspace.layout.swapDirection) {
                             Label("目标  \(target)", systemImage: "arrow.left.arrow.right")
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -273,14 +267,14 @@ struct MainWindowShell: View {
                         .padding(.vertical, FolioVisualStyle.Spacing.small)
                         .help("交换源和目标")
                         .accessibilityIdentifier("focusedPaneTarget")
-                        BrowserPaneContent(pane: task.activePane, layout: task.layout)
-                            .id(task.activePane.id)
+                        BrowserPaneContent(pane: workspace.activePane, layout: workspace.layout)
+                            .id(workspace.activePane.id)
                     } else {
-                        PaneLayoutView(layout: task.layout)
+                        PaneLayoutView(layout: workspace.layout)
                     }
                 }
                 .modifier(tools)
-                .environment(task.layout)
+                .environment(workspace.layout)
                 .environment(session.jobs)
                 .environment(commands)
                 .environment(commands.shelf)
@@ -290,11 +284,10 @@ struct MainWindowShell: View {
                 .environment(favorites)
             }
             Divider()
-            BrowserStatusBar(context: tools.context, jobs: session.jobs, panel: session.bottomPanel,
-                             workspace: workspace.tabs.count > 1 && expandsTaskTabs ? nil : workspace)
+            BrowserStatusBar(context: tools.context, jobs: session.jobs, panel: session.bottomPanel)
         }
         .overlay(alignment: .top) {
-            if let pathEdit, pathEdit.browser === task.browser {
+            if let pathEdit, pathEdit.browser === workspace.browser {
                 PathSuggestions(edit: pathEdit) {
                     self.pathEdit = nil
                     pathEdit.browser.listFocusRequest = UUID()

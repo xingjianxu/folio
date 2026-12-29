@@ -18,7 +18,7 @@ final class ComplexSessionUITests: XCTestCase {
         try fixture.start()
         let app = fixture.launch()
         defer { app.terminate() }
-        let window = app.windows.containing(.button, identifier: "newTaskTab").firstMatch
+        let window = app.windows.containing(.button, identifier: "newLocationTab").firstMatch
         let rows = window.outlineRows.staticTexts
         let menu = window.descendants(matching: .any)["paneDirection"]
         let dock = app.buttons["dockToolPane"]

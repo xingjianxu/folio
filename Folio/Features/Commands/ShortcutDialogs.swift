@@ -25,7 +25,7 @@ struct ShortcutRequest: Identifiable {
 
     func current(in context: CommandContext) -> PaneState? {
         guard let pane = context.layout?.activePane, pane.id == paneID, pane.selectedTab.id == tabID,
-              pane.browser === context.browser, context.window?.session.workspace.selectedTab.layout === context.layout
+              pane.browser === context.browser, context.window?.session.workspace.layout === context.layout
         else { return nil }
         if action.acceptsTarget, pane.browser.currentLocation != location || pane.browser.selectedIDs != selection { return nil }
         return pane
@@ -49,27 +49,17 @@ struct ShortcutDialogs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("关闭固定标签“\(request?.name ?? "")”？", isPresented: presented(.closeTab), presenting: request) { item in
+            .alert("关闭固定标签页“\(request?.name ?? "")”？", isPresented: presented(.closeTab), presenting: request) { item in
                 Button("取消", role: .cancel) {}
                 Button("关闭", role: .destructive) { item.confirm(in: context) }
             }
-            .alert("新建标签组", isPresented: presented(.createGroup), presenting: request) { item in
+            .alert("新建标签页组", isPresented: presented(.createGroup), presenting: request) { item in
                 TextField("名称", text: $name)
                 Button("取消", role: .cancel) { name = "" }
                 Button("创建") {
                     if let pane = item.current(in: context) { pane.createGroup(named: name, for: pane.selectedTab.id) }
                     name = ""
                 }.disabled(item.current(in: context)?.availableGroupName(name) == nil)
-            }
-            .alert("新建任务标签组", isPresented: presented(.createTaskGroup), presenting: request) { item in
-                TextField("名称", text: $name)
-                Button("取消", role: .cancel) { name = "" }
-                Button("创建") {
-                    if item.current(in: context) != nil, let workspace = context.window?.session.workspace {
-                        workspace.createGroup(named: name, for: workspace.selectedTab.id)
-                    }
-                    name = ""
-                }.disabled(context.window?.session.workspace.availableGroupName(name) == nil)
             }
             .sheet(isPresented: presented(.newLink)) {
                 if let layout = context.layout, let pane = request?.current(in: context) {

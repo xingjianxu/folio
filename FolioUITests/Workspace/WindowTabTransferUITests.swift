@@ -44,11 +44,11 @@ final class WindowTabTransferUITests: XCTestCase {
         let id = tabs(front, "locationTab").element(boundBy: 1).identifier
         let tab = front.buttons[id]
         captureWindow(front, named: "T078 拖动前画册反序并选中照片")
-        drag(tab, to: destination.buttons["newTaskTab"])
+        drag(tab, to: destination.buttons["editPath"])
         XCTAssertTrue(tab.exists)
         XCTAssertFalse(destination.buttons[id].exists)
         drag(tab, to: destination.buttons.matching(identifier: "newLocationTab").element(boundBy: 0))
-        XCTAssertTrue(destination.buttons[id].waitForExistence(timeout: 4))
+        XCTAssertTrue(destination.buttons[id].waitForExistence(timeout: 4), "移动的标签页应出现在目标窗口")
         XCTAssertEqual(destination.buttons[id].value as? String, "已选中")
         XCTAssertTrue(destination.buttons["breadcrumb.album"].exists)
         XCTAssertEqual(destination.staticTexts[photo].frame.midY < destination.staticTexts[project].frame.midY, photoFirst)
@@ -64,45 +64,30 @@ final class WindowTabTransferUITests: XCTestCase {
         XCTAssertNotEqual(destination.staticTexts[photo].frame.midY < destination.staticTexts[project].frame.midY, photoFirst)
         XCTAssertLessThan(source.staticTexts["Notes.md"].frame.midY, source.staticTexts["Report.pdf"].frame.midY)
     }
+}
 
-    func testMoveSplitTaskAndIgnoreInvalidDropInSingleWindow() {
-        let app = launchFolio(arguments: ["-FolioTestWindowSizes"])
+extension WindowTabTransferUITests {
+    func testExchangeWorkspaceLayoutsBetweenTwoWindows() {
+        let app = launchFolio(arguments: ["-FolioTestWindowSizes", "--test-workspaces"])
         let front = app.windows.firstMatch
-        XCTAssertTrue(front.buttons["newTaskTab"].waitForExistence(timeout: 5))
-        front.buttons["newTaskTab"].click()
-        expandTaskTabs(in: front)
+        XCTAssertTrue(front.buttons["toggleSplitPane"].waitForExistence(timeout: 6))
         front.buttons["toggleSplitPane"].click()
         front.buttons["sidebar.pages"].click()
-        let id = tabs(front, "taskTab").element(boundBy: 1).identifier
-        let source = app.windows[front.identifier]
-        drag(front.buttons[id], to: front.staticTexts["内页草稿.pdf"])
-        app.typeKey("n", modifierFlags: .command)
-        XCTAssertEqual(app.windows.count, 1)
-        XCTAssertEqual(tabs(front, "taskTab").element(boundBy: 1).identifier, id)
-        XCTAssertEqual(front.buttons[id].value as? String, "已选中")
-        captureWindow(front, named: "T078 单窗口无效落点后保留双栏任务")
-
+        XCTAssertTrue(front.staticTexts["内页草稿.pdf"].waitForExistence(timeout: 4))
         openSecondWindow(app)
-        front.buttons["newTaskTab"].click()
-        expandTaskTabs(in: front)
-        let target = tabs(front, "taskTab").element(boundBy: 0)
-        let targetID = target.identifier
-        let destination = app.windows.containing(.button, identifier: targetID).firstMatch
-        drag(source.buttons[id], to: target)
-        XCTAssertTrue(destination.buttons[id].waitForExistence(timeout: 4))
-        XCTAssertEqual(tabs(destination, "taskTab").element(boundBy: 0).identifier, id)
-        XCTAssertEqual(destination.buttons[id].value as? String, "已选中")
-        XCTAssertTrue(destination.staticTexts["内页草稿.pdf"].exists)
-        XCTAssertTrue(destination.staticTexts["Report.pdf"].exists)
-        XCTAssertEqual(app.windows.count, 2)
-        captureWindow(destination, named: "T078 移入任务保留双栏")
-
-        XCTAssertEqual(tabs(source, "taskTab").count, 0)
-        drag(destination.buttons[id], to: source.buttons["newTaskTab"])
-        XCTAssertTrue(source.buttons[id].waitForExistence(timeout: 4))
-        XCTAssertEqual(source.buttons[id].value as? String, "已选中")
-        XCTAssertFalse(destination.buttons[id].exists)
-        XCTAssertTrue(source.staticTexts["内页草稿.pdf"].exists)
-        captureWindow(source, named: "T078 拖回单标签窗口的工具栏新增按钮")
+        let windows = app.windows.allElementsBoundByIndex
+        XCTAssertEqual(windows.count, 2)
+        let source = windows[0]
+        let destination = windows[1]
+        XCTAssertTrue(source.buttons["sidebar.cover"].waitForExistence(timeout: 4))
+        source.buttons["sidebar.cover"].click()
+        XCTAssertTrue(source.staticTexts["封面草稿.pdf"].waitForExistence(timeout: 4))
+        source.workspaceSwitcher.click()
+        app.menuItems["在其他窗口打开当前布局"].firstMatch.hover()
+        app.menuItems.matching(NSPredicate(format: "title BEGINSWITH '交换布局'")).firstMatch.click()
+        XCTAssertTrue(source.staticTexts["内页草稿.pdf"].waitForExistence(timeout: 5), "原窗口应接收完整双栏布局")
+        XCTAssertTrue(source.staticTexts["Report.pdf"].exists)
+        XCTAssertTrue(destination.staticTexts["封面草稿.pdf"].waitForExistence(timeout: 5), "目标窗口应接收单栏布局")
+        XCTAssertFalse(destination.staticTexts["内页草稿.pdf"].exists)
     }
 }

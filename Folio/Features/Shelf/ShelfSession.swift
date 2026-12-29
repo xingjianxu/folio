@@ -73,7 +73,7 @@ final class ShelfSession {
             guard current.id == shelf else { return }
             reveal(duplicate ?? last)
             if duplicate != nil {
-                let layout = window.workspace.selectedTab.layout
+                let layout = window.workspace.layout
                 let visible = layout.root.leaves.contains { leaf in
                     guard case let .tool(tool) = leaf else { return false }
                     return tool.content == .shelf && (tool.isFloating || !layout.isMaximized)

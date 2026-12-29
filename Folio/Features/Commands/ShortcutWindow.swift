@@ -16,7 +16,7 @@ struct ShortcutWindow {
 
     func targets(_ action: WindowAction, in context: CommandContext) -> [Target] {
         let browser = context.browser
-        guard let layout = context.layout, session.workspace.selectedTab.layout === layout,
+        guard let layout = context.layout, session.workspace.layout === layout,
               layout.activePane.browser === browser else { return [] }
         let pane = layout.activePane
         let source = browser.localFiles?.context.source
@@ -78,10 +78,10 @@ struct ShortcutWindow {
             return SavedViewStore.shared.namedViews(for: source).map { view in
                 Target(id: view.id.uuidString, title: view.name) { _ = browser.restoreView(view.id, from: .shared) }
             }
-        case .taskGroup:
-            let workspace = session.workspace
-            return workspace.groups.map { group in
-                Target(id: group.id.uuidString, title: group.name) { workspace.setGroup(group, for: workspace.selectedTab.id) }
+        case .spaceGroup:
+            guard let spaces = context.spaces else { return [] }
+            return spaces.groups.map { group in
+                Target(id: group.id.uuidString, title: group.name) { spaces.setGroup(group) }
             }
         case .group:
             return pane.groups.map { group in
@@ -108,11 +108,10 @@ struct ShortcutWindow {
     }
 
     func canRun(_ action: WindowAction, target: String?, in context: CommandContext) -> Bool {
-        guard let layout = context.layout, session.workspace.selectedTab.layout === layout,
+        guard let layout = context.layout, session.workspace.layout === layout,
               layout.activePane.browser === context.browser else { return false }
         let pane = layout.activePane
         let browser = context.browser
-        let workspace = session.workspace
         if action == .terminal || action == .newTerminal {
             guard context.focus == .browser || context.focus == .terminal,
                   target == nil, browser.isLive, browser.archivePlan == nil else { return false }
@@ -165,12 +164,11 @@ struct ShortcutWindow {
         case .closeTab: return pane.tabs.count > 1
         case .previousTab: return pane.tabs.first !== pane.selectedTab
         case .nextTab: return pane.tabs.last !== pane.selectedTab
-        case .closeTask: return !workspace.selectedTab.isPinned
-        case .previousTask: return workspace.tabs.first !== workspace.selectedTab
-        case .nextTask: return workspace.tabs.last !== workspace.selectedTab
-        case .taskBar: return workspace.tabs.count > 1
         case .leaveGroup: return pane.selectedTab.group != nil
-        case .newSpace, .editSpace, .space: return context.spaces != nil
+        case .previousSpace: return context.spaces?.neighbor(-1) != nil
+        case .nextSpace: return context.spaces?.neighbor(1) != nil
+        case .leaveSpaceGroup: return context.spaces?.session.space.group != nil
+        case .newSpace, .editSpace, .space, .pinSpace, .createSpaceGroup, .spaceGroup: return context.spaces != nil
         case .closePane: return layout.panes.count > 1
         case .maximize: return layout.isSplit
         case .swap, .swapPositions: return layout.targetPane != nil
@@ -182,7 +180,6 @@ struct ShortcutWindow {
             return context.hasDirectory && context.tags != nil && browser.selectionIsCurrent &&
                 browser.selectedCount > 0 && browser.selectedItems.count == browser.selectedCount
         case .clearTag, .descendants: return context.tags?.activeFilter != nil
-        case .leaveTaskGroup: return workspace.selectedTab.group != nil
         case .leaveLink: return pane.link.group != nil
         case .previewPane: return PanePreview(selectionIn: browser) != nil
         case .dock: return !layout.floatingTools.isEmpty
@@ -209,7 +206,6 @@ struct ShortcutWindow {
             targets(action, in: context).first { $0.id == target }?.perform()
             return
         }
-        let workspace = session.workspace
         let pane = layout.activePane
         let tab = pane.selectedTab
         let browser = context.browser
@@ -240,13 +236,12 @@ struct ShortcutWindow {
         case .pinTab: pane.togglePin(tab.id)
         case .clearTag: context.tags?.clearFilter()
         case .descendants: context.tags?.toggleIncludeDescendants()
-        case .leaveTaskGroup: workspace.setGroup(nil, for: workspace.selectedTab.id)
         case .leaveGroup: pane.setGroup(nil, for: tab.id)
-        case .newTask: workspace.addTab()
-        case .closeTask: workspace.closeTab(workspace.selectedTab.id)
-        case .previousTask: workspace.stepTab(by: -1)
-        case .nextTask: workspace.stepTab(by: 1)
-        case .pinTask: workspace.togglePin(workspace.selectedTab.id)
+        case .previousSpace: context.spaces?.step(-1)
+        case .nextSpace: context.spaces?.step(1)
+        case .pinSpace: context.spaces?.togglePin()
+        case .leaveSpaceGroup: context.spaces?.setGroup(nil)
+        case .createSpaceGroup: context.spaces?.beginGrouping()
         case .newSpace: context.spaces?.edit = .init(original: nil)
         case .editSpace: context.spaces?.edit = .init(original: session.space)
         case .splitRight: layout.split(pane, along: .horizontal)

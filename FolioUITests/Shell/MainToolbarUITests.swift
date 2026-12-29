@@ -15,16 +15,14 @@ final class MainToolbarUITests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 7), toolbar.debugDescription)
         defer { resizeWindow(window, toWidth: 720) }
         for width in [900, 720, 640, 520] {
-            if width == 640 { window.buttons["newTaskTab"].click() }
             resizeWindow(window, toWidth: width)
             XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 3), toolbar.debugDescription)
             let inspector = toolbar.buttons["toggleInspector"]
             XCTAssertTrue(inspector.isHittable, toolbar.debugDescription)
             XCTAssertLessThanOrEqual(inspector.frame.maxX, menu.frame.minX + 1, toolbar.debugDescription)
             XCTAssertTrue(toolbar.buttons["editPath"].isHittable, toolbar.debugDescription)
-            if width <= 640 {
-                XCTAssertTrue(toolbar.descendants(matching: .any)["taskSwitcher"].isHittable, toolbar.debugDescription)
-            }
+            XCTAssertFalse(toolbar.descendants(matching: .any)["taskSwitcher"].exists)
+            XCTAssertFalse(window.buttons["newTaskTab"].exists)
             XCTAssertEqual(menu.value as? String, "默认空间")
             menu.click()
             XCTAssertTrue(menu.menuItems["默认空间"].exists, toolbar.debugDescription)

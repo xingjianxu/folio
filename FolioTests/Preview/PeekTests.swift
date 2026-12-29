@@ -6,7 +6,7 @@ import Testing
 struct PeekTests {
     @Test func deepVisitRestoresParentAndInvalidatesCommands() throws {
         let workspace = WorkspaceState()
-        let layout = workspace.selectedTab.layout
+        let layout = workspace.layout
         let pane = layout.activePane
         let tab = pane.selectedTab
         let parent = tab.browser
@@ -29,7 +29,7 @@ struct PeekTests {
         #expect(SpringNavigation.shared.browser(in: pane) === child)
         #expect(pane.tabs.count == 1)
 
-        let restored = SavedWindow(workspace, spaceID: UUID()).restore().selectedTab.activePane
+        let restored = SavedWindow(workspace, spaceID: UUID()).restore().activePane
         #expect(restored.browser.currentLocation == SampleDirectorySource.projects)
         #expect(restored.browser.selectedIDs == ["folder-album"])
         for includeTabs in [true, false] {

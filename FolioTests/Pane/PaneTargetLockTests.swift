@@ -73,7 +73,7 @@ struct PaneTargetLockTests {
 
     @Test func savedLockRestoresByIDAndClosedLockNeverBecomesAnImplicitPicker() throws {
         let workspace = WorkspaceState()
-        let layout = workspace.selectedTab.layout
+        let layout = workspace.layout
         let a = layout.activePane
         a.browser.navigate(to: Sample.album)
         let b = try #require(layout.split(a, along: .horizontal))
@@ -83,7 +83,7 @@ struct PaneTargetLockTests {
 
         func roundTrip() throws -> PaneLayout {
             let bytes = try JSONEncoder().encode(SavedWindow(workspace, spaceID: UUID()))
-            return try JSONDecoder().decode(SavedWindow.self, from: bytes).restore().selectedTab.layout
+            return try JSONDecoder().decode(SavedWindow.self, from: bytes).restore().layout
         }
         let restored = try roundTrip()
         #expect(restored.targetPane?.id == a.id)

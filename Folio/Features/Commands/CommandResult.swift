@@ -77,7 +77,7 @@ extension BrowserCommand {
         case let .name(command): (command.title, command.symbol)
         case .delete: ("删除", "trash")
         case .open: ("打开", "folder")
-        case .openDirectory(.tab): ("在新 Tab 中打开", "plus.square.on.square")
+        case .openDirectory(.tab): ("在新标签页中打开", "plus.square.on.square")
         case .openDirectory(.pane): ("在新面板中打开", "rectangle.split.2x1")
         case let .transfer(kind): (kind.actionTitle(in: layout), kind.symbol)
         case .clearSelection: ("清除选择", "circle")

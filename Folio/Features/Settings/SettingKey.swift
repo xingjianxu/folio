@@ -141,7 +141,7 @@ enum SettingKey: String, CaseIterable, Identifiable {
                 .init("green", "绿色"), .init("teal", "青色")
             ]))
         case .fileTabStyle:
-            .init(.appearance, "文件标签栏样式", .picker(defaultID: "integrated", options: [
+            .init(.appearance, "标签页栏样式", .picker(defaultID: "integrated", options: [
                 .init("integrated", "融合式"), .init("floating", "悬浮式")
             ]))
         case .fontDesign:

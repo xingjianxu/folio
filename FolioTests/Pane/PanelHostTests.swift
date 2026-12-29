@@ -6,7 +6,7 @@ import Testing
 struct PanelHostTests {
     @Test func independentPreviewsSurviveSelectionChangesAndSceneRestore() throws {
         let workspace = WorkspaceState()
-        let layout = workspace.selectedTab.layout
+        let layout = workspace.layout
         let browser = layout.activePane.browser
         #expect(PanePreview(selectionIn: browser) == nil)
         browser.select(["notes"])
@@ -22,7 +22,7 @@ struct PanelHostTests {
         #expect(photo == .sample(SampleDirectorySource.root, "photo-2"))
         #expect(first.id != second.id)
         let data = try JSONEncoder().encode(SavedWindow(workspace, spaceID: UUID()))
-        let restored = try JSONDecoder().decode(SavedWindow.self, from: data).restore().selectedTab.layout
+        let restored = try JSONDecoder().decode(SavedWindow.self, from: data).restore().layout
         guard case let .split(_, .leaf(.browser(source)),
                               .split(_, .leaf(.tool(a)), .leaf(.tool(b)))) = restored.root else {
             Issue.record("lost preview panes")

@@ -205,3 +205,57 @@ final class SpaceSwitcherUITests: XCTestCase {
         captureWindow(window, named: "T111 窄窗口地址栏切换空间后恢复升序")
     }
 }
+
+extension SpaceSwitcherUITests {
+    func testOrganizeWorkspaceAndRestoreInspectorAndTabs() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try Data().write(to: fixture.directory.appending(path: "Sample.txt"))
+        try fixture.start()
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.outlineRows.staticTexts["Sample.txt"].waitForExistence(timeout: 7))
+        resizeWindow(window, toWidth: 900)
+        defer { resizeWindow(window, toWidth: 720) }
+        let menu = window.workspaceSwitcher
+        let add = window.buttons["newLocationTab"]
+        XCTAssertEqual(add.label, "新建标签页")
+        add.click()
+        let tabs = window.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
+        ))
+        XCTAssertEqual(tabs.count, 2)
+        window.buttons["toggleInspector"].click()
+        let inspector = window.staticTexts["windowInspectorTitle"]
+        XCTAssertTrue(inspector.waitForExistence(timeout: 4))
+        createSpace("Studio", in: app)
+        XCTAssertTrue(inspector.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(tabs.count, 1)
+        func organize(_ title: String) {
+            menu.click()
+            app.menuItems["整理当前空间"].firstMatch.hover()
+            app.menuItems[title].firstMatch.click()
+        }
+        organize("固定工作空间")
+        organize("新建工作空间组…")
+        let field = app.textFields["组名"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.click()
+        app.typeText("Art")
+        app.buttons["创建"].firstMatch.click()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+        menu.click()
+        XCTAssertTrue(menu.menuItems["Art · Studio"].exists)
+        menu.menuItems["默认空间"].click()
+        XCTAssertTrue(inspector.waitForExistence(timeout: 4))
+        XCTAssertEqual(tabs.count, 2)
+        menu.click()
+        menu.menuItems["Art · Studio"].click()
+        organize("移出工作空间组")
+        organize("取消固定工作空间")
+        returnToDefaultSpace(in: window)
+        XCTAssertEqual(tabs.count, 2)
+    }
+}

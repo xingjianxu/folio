@@ -73,10 +73,10 @@ struct PeekBar: View {
                 }
                 .help("转为面板")
                 .accessibilityIdentifier("peekToPane")
-                Button("转为位置标签", systemImage: "plus.square.on.square") {
+                Button("转为标签页", systemImage: "plus.square.on.square") {
                     layout.promotePeek(in: pane, to: .tab)
                 }
-                .help("转为位置标签")
+                .help("转为标签页")
                 .accessibilityIdentifier("peekToTab")
             }
             .disabled(!pane.selectedTab.canPromotePeek)

@@ -5,14 +5,14 @@ import Testing
 @MainActor
 struct ContextMenuSurfaceTests {
     private func shortcuts(_ session: WindowSession, profile: SettingsProfile = .init()) throws -> MenuShortcuts {
-        var context = CommandContext(layout: session.workspace.selectedTab.layout, presentation: CommandPresentation())
+        var context = CommandContext(layout: session.workspace.layout, presentation: CommandPresentation())
         context.window = ShortcutWindow(session: session, favorites: FavoritePresentation(), present: { _ in })
         return try #require(MenuShortcuts(context: context, profile: profile))
     }
 
     @Test func closeHintFollowsTheActiveWindowPaneAndTab() throws {
         let session = WindowSession()
-        let layout = session.workspace.selectedTab.layout
+        let layout = session.workspace.layout
         let pane = layout.activePane
         let first = pane.selectedTab
         let second = pane.addTab()
@@ -24,6 +24,14 @@ struct ContextMenuSurfaceTests {
         #expect(try close(first, in: session) == nil)
         #expect(try close(second, in: session) == .single(KeyboardShortcut("w")))
         #expect(try close(second, in: WindowSession()) == nil)
+        var profile = SettingsProfile()
+        let key = KeyboardShortcut("j", modifiers: [.option, .command])
+        try profile.set(.shortcuts(.init(rows: [.init(.window(.closeTab), [key])])), for: .shortcuts)
+        let remapped = try shortcuts(session, profile: profile)
+        #expect(strip.actions(for: second, shortcuts: remapped).items(.close).first?.shortcut == .single(key))
+        try profile.set(.flag(false), for: .menuShortcuts)
+        let hidden = MenuShortcuts(context: remapped.context, profile: profile)
+        #expect(strip.actions(for: second, shortcuts: hidden).items(.close).first?.shortcut == nil)
         layout.split(pane, along: .horizontal)
         #expect(try close(second, in: session) == nil)
         layout.activate(pane)
@@ -34,32 +42,32 @@ struct ContextMenuSurfaceTests {
         #expect(pane.tabs.count == 2)
     }
 
-    @Test func taskGroupShortcutUsesOnlyAnExplicitMatchingTarget() throws {
+    @Test func tabGroupShortcutUsesOnlyAnExplicitMatchingTarget() throws {
         let session = WindowSession()
-        let workspace = session.workspace
-        let first = workspace.selectedTab
-        workspace.createGroup(named: "A", for: first.id)
+        let pane = session.workspace.activePane
+        let first = pane.selectedTab
+        pane.createGroup(named: "A", for: first.id)
         let group = try #require(first.group)
-        let second = workspace.addTab()
-        let strip = TabStrip(list: workspace, title: { _ in "" }, identifier: "test") { _ in EmptyView() }
+        let second = pane.addTab()
+        let strip = TabStrip(list: pane, title: { _ in "" }, identifier: "test") { _ in EmptyView() }
         let key = KeyboardShortcut("j", modifiers: [.option, .command])
-        let chord = ShortcutBinding(.window(.taskGroup, group.id.uuidString), [key, .init("r", modifiers: [])])
+        let chord = ShortcutBinding(.window(.group, group.id.uuidString), [key, .init("r", modifiers: [])])
         let store = SettingsStore(url: nil)
         try store.update([.shortcuts: .shortcuts(.init(rows: [
-            .init(.window(.closeTab), [.init("w")]), .init(.window(.taskGroup), [.init("g")]), chord
+            .init(.window(.closeTab), [.init("w")]), .init(.window(.group), [.init("g")]), chord
         ]))])
         let bindings = try shortcuts(session, profile: store.active)
         let menu = strip.actions(for: second, shortcuts: bindings)
-        #expect(menu.items(.close).first?.shortcut == nil)
+        #expect(menu.items(.close).first?.shortcut == .single(KeyboardShortcut("w")))
         #expect(menu.items(.moveToGroup).first?.shortcut == .sequence(chord.keyTitle))
         #expect(strip.actions(for: first, shortcuts: bindings).items(.moveToGroup).first?.shortcut == nil)
-        workspace.setGroup(group, for: second.id)
+        pane.setGroup(group, for: second.id)
         #expect(menu.items(.moveToGroup).first?.shortcut == nil)
     }
 
     @Test func onlyTheImmediateBreadcrumbParentOffersCommandUp() throws {
         let session = WindowSession()
-        let browser = session.workspace.selectedTab.browser
+        let browser = session.workspace.browser
         let destination = SampleDirectorySource.cover
         try #require(browser.navigate(to: destination))
         let path = BreadcrumbPath(location: destination)

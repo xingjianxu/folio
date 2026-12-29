@@ -9,6 +9,65 @@ final class SpaceSwitcher {
     let session: WindowSession
     var edit: Edit?
     var failure: String?
+    var grouping: SpaceConfiguration?
+    var groupName = ""
+
+    var groups: [TabGroup] {
+        var ids = Set<UUID>()
+        return store.spaces.compactMap(\.group).filter { ids.insert($0.id).inserted }
+    }
+
+    func neighbor(_ step: Int) -> SpaceConfiguration? {
+        guard let index = store.spaces.firstIndex(of: session.space),
+              store.spaces.indices.contains(index + step) else { return nil }
+        return store.spaces[index + step]
+    }
+
+    func step(_ offset: Int) {
+        if let other = neighbor(offset) { activate(other.id) }
+    }
+
+    func move(_ offset: Int) {
+        do { try store.moveSpace(session.space, by: offset) }
+        catch { failure = "无法调整工作空间顺序。" }
+    }
+
+    private func update(_ space: SpaceConfiguration) {
+        do { try store.updateSpace(space) }
+        catch { failure = "无法更新工作空间。请检查窗口配置能否写入。" }
+    }
+
+    func togglePin() {
+        var space = session.space
+        space.isPinned.toggle()
+        update(space)
+    }
+
+    func setGroup(_ group: TabGroup?) {
+        guard group == nil || groups.contains(where: { $0 == group }) else { return }
+        var space = session.space
+        space.group = group
+        update(space)
+    }
+
+    func beginGrouping() {
+        groupName = ""
+        grouping = session.space
+    }
+
+    var availableGroupName: String? {
+        let name = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !groups.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame })
+        else { return nil }
+        return name
+    }
+
+    func createGroup(for original: SpaceConfiguration) {
+        guard original == session.space, let name = availableGroupName else { return }
+        var space = original
+        space.group = TabGroup(name: name)
+        update(space)
+    }
 
     struct Edit: Identifiable {
         let original: SpaceConfiguration?

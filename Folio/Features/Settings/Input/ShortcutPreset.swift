@@ -85,8 +85,28 @@ extension ShortcutBinding {
 
     static func validated(_ fields: [[String: String]]) -> [Self]? {
         guard fields.count <= 256 else { return nil }
-        let rows = fields.compactMap(Self.init(fields:))
-        guard rows.count == fields.count, valid(rows) else { return nil }
+        // Keep unrelated customizations when importing an older profile.
+        // Never reinterpret closing a view as deleting a shared workspace.
+        let replacements = [
+            "window.newTask": "window.newSpace", "window.previousTask": "window.previousSpace",
+            "window.nextTask": "window.nextSpace", "window.pinTask": "window.pinSpace",
+            "window.taskGroup": "window.spaceGroup", "window.leaveTaskGroup": "window.leaveSpaceGroup",
+            "window.createTaskGroup": "window.createSpaceGroup"
+        ]
+        var rows: [Self] = []
+        for var field in fields {
+            guard let id = field["action"] else { return nil }
+            let retired = id == "window.closeTask" || id == "window.taskBar"
+            // Validate retired rows with the same no-target schema before discarding them.
+            field["action"] = retired ? "window.closeTab" : replacements[id] ?? id
+            guard let row = Self(fields: field) else { return nil }
+            if retired {
+                guard valid([row]) else { return nil }
+            } else {
+                rows.append(row)
+            }
+        }
+        guard valid(rows) else { return nil }
         return rows
     }
 

@@ -141,7 +141,7 @@ struct ContextMenuTests {
             }
             browser.select([file.id])
             let stale = try menu(folder)
-            for title in ["在新 Tab 中打开", "在新面板中打开"] {
+            for title in ["在新标签页中打开", "在新面板中打开"] {
                 #expect(stale.item(withTitle: title)?.isEnabled == true)
                 #expect(try menu(file).item(withTitle: title) == nil)
                 #expect(try menu(nil).item(withTitle: title) == nil)
@@ -149,7 +149,7 @@ struct ContextMenuTests {
             #expect(!BrowserCommand.openDirectory(.tab).isAvailable(in: context))
             browser.select([file.id, folder.id])
             #expect(!BrowserCommand.openDirectory(.pane).isAvailable(in: context))
-            for title in ["在新 Tab 中打开", "在新面板中打开"] {
+            for title in ["在新标签页中打开", "在新面板中打开"] {
                 #expect(try menu(folder).item(withTitle: title) == nil)
                 stale.performActionForItem(at: stale.indexOfItem(withTitle: title))
             }

@@ -126,14 +126,14 @@ struct TerminalPanelTests {
 
     @Test func rejectsSamplesAndInvalidDirectoriesAndNeverRestoresAShellFromLayoutData() throws {
         let workspace = WorkspaceState()
-        let layout = workspace.selectedTab.layout
+        let layout = workspace.layout
         let panel = BottomPanel()
         panel.start(in: layout)
         #expect(panel.sessions.isEmpty && panel.tool == nil)
         let legacy = layout.openTool(.shelf)
         let json = String(decoding: try JSONEncoder().encode(SavedWindow(workspace, spaceID: UUID())), as: UTF8.self)
             .replacingOccurrences(of: "\"shelf\"", with: "\"terminal\"")
-        let restored = try JSONDecoder().decode(SavedWindow.self, from: Data(json.utf8)).restore().selectedTab.layout
+        let restored = try JSONDecoder().decode(SavedWindow.self, from: Data(json.utf8)).restore().layout
         #expect(restored.root.leaves.count == 1 && restored.activePane.id == layout.activePane.id)
         #expect(!restored.root.leaves.contains { $0.id == legacy.id })
         let context = FolioContext(dataDirectory: .temporaryDirectory.appending(path: UUID().uuidString))
@@ -257,7 +257,7 @@ extension TerminalPanelTests {
 }
 
 extension TerminalPanelTests {
-    @Test func closingWindowEndsOnlyItsSessionsAcrossTasksAndSpaces() async throws {
+    @Test func closingWindowEndsOnlyItsSessionsAcrossSpaces() async throws {
         try await LocalBrowserFixture.withBrowser(files: []) { browser, root in
             let store = try WindowSessionStore(url: root.appending(path: "windows.json"))
             let id = UUID(), otherID = UUID()
@@ -265,7 +265,7 @@ extension TerminalPanelTests {
             let other = store.open(otherID, multiple: true) { _ in }
             defer { first.bottomPanel.closeAll(); other.bottomPanel.closeAll() }
             let pane = PaneState(browser: browser)
-            let layout = first.workspace.selectedTab.layout
+            let layout = first.workspace.layout
             layout.restore(.leaf(.browser(pane)), active: pane.id, target: nil)
             let panel = first.bottomPanel
             panel.height = 176
@@ -277,11 +277,11 @@ extension TerminalPanelTests {
             let c = try #require(other.bottomPanel.activeTerminal)
             try await wait(a) { a.state == .running && b.state == .running && c.state == .running }
             let original = first.space
-            first.workspace.addTab()
+            first.workspace.activePane.addTab()
             #expect(first.bottomPanel.activeTerminal === b && first.bottomPanel.sessions.count == 2)
             try store.addSpace(SpaceConfiguration(name: "New"), activatingIn: first)
             #expect(first.bottomPanel.activeTerminal === b && first.bottomPanel.height == 176)
-            panel.hide(in: first.workspace.selectedTab.layout)
+            panel.hide(in: first.workspace.layout)
             try store.activate(original.id, in: first)
             #expect(first.bottomPanel.tool == nil && first.bottomPanel.selected === b)
             let saved = try JSONDecoder().decode(SavedWindow.self, from: JSONEncoder().encode(first.snapshot))

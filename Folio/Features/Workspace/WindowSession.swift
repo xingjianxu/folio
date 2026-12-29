@@ -5,7 +5,17 @@ import Observation
 final class WindowSession {
     private(set) var space: SpaceConfiguration
     private(set) var workspace: WorkspaceState
-    @ObservationIgnored private var saved: SavedWindow
+    @ObservationIgnored fileprivate var saved: SavedWindow
+    @ObservationIgnored var hasAttachedSheet: () -> Bool = { false }
+    fileprivate var canMoveLayout: Bool {
+        !hasAttachedSheet() && workspace.layout.panes.allSatisfy { pane in
+            pane.tabs.allSatisfy { tab in
+                let browser = tab.browser
+                return browser.nameEdit == nil && browser.deletion == nil && browser.archivePlan == nil
+            }
+        }
+    }
+
     let jobs = JobMonitor()
     let bottomPanel = BottomPanel()
     private var pending: Set<SavedJob>
@@ -13,7 +23,7 @@ final class WindowSession {
     init(space: SpaceConfiguration = SpaceConfiguration(), saved: SavedWindow? = nil) {
         self.space = space
         let initial = saved?.restore(defaultSelection: space.defaultSelection)
-            ?? WorkspaceState(defaultSelection: space.defaultSelection)
+            ?? WorkspaceState(spaceID: space.id, defaultSelection: space.defaultSelection)
         workspace = initial
         self.saved = saved ?? SavedWindow(initial, spaceID: space.id)
         bottomPanel.height = saved?.bottomPanelHeight
@@ -28,9 +38,9 @@ final class WindowSession {
         return snapshot
     }
 
-    fileprivate func apply(_ snapshot: SavedWindow, space: SpaceConfiguration) {
+    fileprivate func apply(_ snapshot: SavedWindow, space: SpaceConfiguration, reload: Bool) {
         saved = snapshot
-        if self.space.id != space.id {
+        if reload || self.space.id != space.id {
             workspace = snapshot.restore(defaultSelection: space.defaultSelection)
         } else if self.space.defaultSelection != space.defaultSelection {
             workspace.defaultSelection = space.defaultSelection
@@ -59,16 +69,26 @@ final class WindowSession {
 /// A single document keeps both ends of a cross-window tab move together.
 @MainActor @Observable
 final class WindowSessionStore {
-    static let shared: WindowSessionStore? = FolioConfiguration.usesSamples ? nil :
-        try? WindowSessionStore(url: FolioConfiguration.dataDirectory.appending(path: "windows.json"))
+    static let shared: WindowSessionStore? = {
+        #if DEBUG
+        if FolioConfiguration.usesSamples && !ProcessInfo.processInfo.arguments.contains("--test-workspaces") { return nil }
+        #endif
+        return try? WindowSessionStore(url: FolioConfiguration.dataDirectory.appending(path: "windows.json"))
+    }()
 
     private struct Document: Codable {
-        var version = 3
+        var version = 4
         var spaces = [SpaceConfiguration()]
         var showsSingleSpace: Bool?
         var windows: [UUID: SavedWindow] = [:]
 
         private struct Header: Decodable { let version: Int }
+
+        private struct Legacy: Decodable {
+            let spaces: [SpaceConfiguration]
+            let showsSingleSpace: Bool?
+            let windows: [UUID: SavedWindow.Legacy]
+        }
 
         func validate() throws {
             let ids = Set(spaces.map(\.id))
@@ -81,22 +101,33 @@ final class WindowSessionStore {
             }
         }
 
-        static func load(_ data: Data) throws -> Document {
+        static func load(_ data: Data) throws -> (Document, migrated: Bool) {
             let decoder = JSONDecoder()
-            guard try decoder.decode(Header.self, from: data).version == 3 else {
-                throw Failure.unsupportedVersion
+            var document: Document
+            let version = try decoder.decode(Header.self, from: data).version
+            switch version {
+            case 4:
+                document = try decoder.decode(Document.self, from: data)
+            case 3:
+                let old = try decoder.decode(Legacy.self, from: data)
+                let ids = Set(old.spaces.map(\.id))
+                document = Document(spaces: old.spaces, showsSingleSpace: old.showsSingleSpace)
+                for (id, window) in old.windows.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
+                    document.windows[id] = try SavedWindow(migrating: window, spaces: &document.spaces, originalIDs: ids)
+                }
+            default: throw Failure.unsupportedVersion
             }
-            let document = try decoder.decode(Document.self, from: data)
+            document.spaces = document.spaces.organized()
             try document.validate()
-            return document
+            return (document, version == 3)
         }
     }
 
-    enum Failure: Error { case unsupportedVersion, invalidSpace, lastSpace, closedWindow }
+    enum Failure: Error { case unsupportedVersion, invalidSpace, lastSpace, closedWindow, busyWindow }
 
     private let url: URL
     @ObservationIgnored private var windows: [UUID: SavedWindow]
-    @ObservationIgnored private var openWindows: [UUID: WindowSession] = [:]
+    private var openWindows: [UUID: WindowSession] = [:]
     private var terminating = false
     private(set) var spaces: [SpaceConfiguration]
     // Round-trip the legacy field for v1 space backups only. The title bar always shows the switcher.
@@ -105,14 +136,17 @@ final class WindowSessionStore {
     init(url: URL) throws {
         self.url = url
         let document: Document
+        let migrated: Bool
         do {
-            document = try Document.load(Data(contentsOf: url))
+            (document, migrated) = try Document.load(Data(contentsOf: url))
         } catch CocoaError.fileReadNoSuchFile {
-            document = Document()
+            (document, migrated) = (Document(), false)
         }
         windows = document.windows
         spaces = document.spaces
         showsSingleSpace = document.showsSingleSpace ?? false
+        // Publish generated IDs atomically before other stores can reference them.
+        if migrated { try write(document) }
     }
 
     func configurationRestoring(_ imported: [SpaceConfiguration]) -> [SpaceConfiguration] {
@@ -127,6 +161,8 @@ final class WindowSessionStore {
             }) {
                 // Keep the destination ID so its window and favorite membership stays valid.
                 merged[index].name = space.name
+                merged[index].group = space.group
+                merged[index].isPinned = space.isPinned
                 merged[index].color = space.color
                 merged[index].icon = space.icon
                 merged[index].shortcut = space.shortcut
@@ -136,7 +172,7 @@ final class WindowSessionStore {
                 merged.append(space)
             }
         }
-        return merged
+        return merged.organized()
     }
 
     func restoreConfiguration(spaces imported: [SpaceConfiguration], showsSingleSpace: Bool) throws {
@@ -151,14 +187,24 @@ final class WindowSessionStore {
         guard !spaces.contains(where: { $0.id == space.id }) else { throw Failure.invalidSpace }
         let windowID = try session.map(windowID(for:))
         try commit { next in
-            next.spaces.append(space)
+            next.spaces.insertGrouped(space)
             if let windowID { next.windows[windowID]?.activate(space.id) }
         }
     }
 
     func updateSpace(_ space: SpaceConfiguration) throws {
         guard let index = spaces.firstIndex(where: { $0.id == space.id }) else { throw Failure.invalidSpace }
-        try commit { $0.spaces[index] = space }
+        let previous = spaces[index]
+        let joinsGroup = space.group != nil && spaces.contains { $0.group == space.group }
+        try commit { next in
+            if previous.isPinned != space.isPinned ||
+                (previous.group != space.group && (previous.group != nil || joinsGroup)) {
+                next.spaces.remove(at: index)
+                next.spaces.insertGrouped(space)
+            } else {
+                next.spaces[index] = space
+            }
+        }
     }
 
     private func windowID(for session: WindowSession) throws -> UUID {
@@ -175,8 +221,50 @@ final class WindowSessionStore {
         try commit { $0.windows[windowID]?.activate(id) }
     }
 
+    struct Destination: Identifiable {
+        let id: UUID
+        let title: String
+        let layoutID: UUID
+        let exchanges: Bool
+    }
+
+    func destinations(for session: WindowSession) -> [Destination] {
+        let targets = openWindows.filter { $0.value !== session }.sorted { $0.key.uuidString < $1.key.uuidString }
+        return targets.enumerated().map { index, pair in
+            let window = pair.value
+            let folder = window.workspace.browser.tabTitle ?? "Folio"
+            let title = "\(index + 1) · \(window.space.name) · \(folder)"
+            return Destination(id: pair.key, title: title, layoutID: window.workspace.id,
+                               exchanges: window.saved.contains(session.space.id))
+        }
+    }
+
+    func moveLayout(_ layoutID: UUID, from session: WindowSession, to target: Destination) throws {
+        let source = try windowID(for: session)
+        guard source != target.id, session.workspace.id == layoutID,
+              let other = openWindows[target.id], other.workspace.id == target.layoutID else {
+            throw Failure.closedWindow
+        }
+        guard session.canMoveLayout, other.canMoveLayout else { throw Failure.busyWindow }
+        try commit(reloading: [source, target.id]) { document in
+            guard var origin = document.windows[source], var destination = document.windows[target.id] else {
+                throw Failure.closedWindow
+            }
+            origin.moveLayout(to: &destination)
+            document.windows[source] = origin
+            document.windows[target.id] = destination
+        }
+    }
+
+    func moveSpace(_ space: SpaceConfiguration, by step: Int) throws {
+        guard let index = spaces.firstIndex(of: space), [-1, 1].contains(step),
+              spaces.indices.contains(index + step), spaces[index + step].isPinned == space.isPinned
+        else { throw Failure.invalidSpace }
+        try commit { $0.spaces.moveGrouped(from: index, onto: index + step) }
+    }
+
     func removeSpace(_ id: UUID) throws {
-        guard spaces.contains(where: { $0.id == id }) else { throw Failure.invalidSpace }
+        guard spaces.contains(where: { $0.id == id && !$0.isPinned }) else { throw Failure.invalidSpace }
         guard let fallback = spaces.first(where: { $0.id != id }) else { throw Failure.lastSpace }
         try commit { next in
             next.spaces.removeAll { $0.id == id }
@@ -186,9 +274,9 @@ final class WindowSessionStore {
 
     /// Persist changes to configuration and all affected windows together.
     /// If writing fails, keep every live window on its original workspace.
-    private func commit(_ change: (inout Document) -> Void) throws {
+    private func commit(reloading: Set<UUID> = [], _ change: (inout Document) throws -> Void) throws {
         var next = snapshot
-        change(&next)
+        try change(&next)
         try next.validate()
         try write(next)
         windows = next.windows
@@ -197,7 +285,7 @@ final class WindowSessionStore {
         for (id, session) in openWindows {
             guard let saved = windows[id],
                   let space = spaces.first(where: { $0.id == saved.activeSpaceID }) else { continue }
-            session.apply(saved, space: space)
+            session.apply(saved, space: space, reload: reloading.contains(id))
         }
     }
 
@@ -267,5 +355,22 @@ final class WindowSessionStore {
                                                 withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         try data.write(to: url, options: .atomic)
+    }
+}
+
+private extension Array where Element == SpaceConfiguration {
+    /// Snapshots and backups may combine groups from multiple windows.
+    func organized() -> Self {
+        var result = Self()
+        var groups: [TabGroup] = []
+        for var space in self {
+            if let group = space.group {
+                let imported = group.imported(into: groups)
+                if !groups.contains(imported) { groups.append(imported) }
+                space.group = imported
+            }
+            result.insertGrouped(space)
+        }
+        return result
     }
 }

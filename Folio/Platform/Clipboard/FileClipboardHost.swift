@@ -34,7 +34,7 @@ struct FileClipboardHost: NSViewRepresentable {
         var browser: BrowserState? {
             guard let content, !content.presentation.showsCenter, let window, window.isKeyWindow,
                   window.attachedSheet == nil, !(window.firstResponder is NSText) else { return nil }
-            let context = CommandContext(layout: content.workspace.selectedTab.layout,
+            let context = CommandContext(layout: content.workspace.layout,
                                          presentation: content.presentation, focus: content.focus ?? .browser)
             guard context.acceptsCommands, context.hasDirectory, !PaneTransfer.unavailable(context.browser)
             else { return nil }

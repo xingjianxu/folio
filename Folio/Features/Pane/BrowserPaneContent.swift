@@ -161,14 +161,14 @@ struct BrowserPaneContent: View {
     }
 
     private var newTabButton: some View {
-        Button("新建位置标签", systemImage: "plus") {
+        Button("新建标签页", systemImage: "plus") {
             layout.activate(pane)
             pane.addTab()
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
         .tint(.primary)
-        .help(SettingsStore.shared.active.hint("新建位置标签", for: .window(.newTab)))
+        .help(SettingsStore.shared.active.hint("新建标签页", for: .window(.newTab)))
         .frame(width: compactActions ? 22 : 28, height: 28)
         .padding(.trailing, compactActions ? 2 : FolioVisualStyle.Spacing.small)
         .accessibilityIdentifier("newLocationTab")

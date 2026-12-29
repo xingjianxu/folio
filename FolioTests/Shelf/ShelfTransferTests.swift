@@ -9,7 +9,7 @@ struct ShelfTransferTests {
         let store = try ShelfStore(url: root.deletingLastPathComponent().appending(path: "shelves.json"))
         let session = ShelfSession(store: store, window: WindowSession())
         let pane = PaneState(browser: browser)
-        session.window.workspace.selectedTab.layout.restore(.leaf(.browser(pane)), active: pane.id, target: nil)
+        session.window.workspace.layout.restore(.leaf(.browser(pane)), active: pane.id, target: nil)
         return session
     }
 
@@ -138,7 +138,7 @@ struct ShelfTransferTests {
             let localFiles = try #require(browser.localFiles)
             let item = try #require(browser.visibleItems.first { $0.name == "source" })
             let destination = try #require(browser.visibleItems.first { $0.name == "subfolder" }?.resource)
-            let layout = session.window.workspace.selectedTab.layout
+            let layout = session.window.workspace.layout
             let a = layout.activePane
             let b = PaneState(browser: BrowserState(client: localFiles))
             b.browser.navigate(to: destination.transferLocation)

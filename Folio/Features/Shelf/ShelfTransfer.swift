@@ -27,7 +27,7 @@ struct ShelfTransfer: Identifiable, TransferPlan {
     }
 
     static func unavailableReason(in session: ShelfSession) -> String? {
-        let layout = session.window.workspace.selectedTab.layout
+        let layout = session.window.workspace.layout
         let browser = layout.activePane.browser
         let shelf = session.current
         guard !shelf.entries.isEmpty else { return "暂存区为空。" }
@@ -57,7 +57,7 @@ struct ShelfTransfer: Identifiable, TransferPlan {
         files = TransferSources(sources: shelf.entries.map { .reference($0.source, shelfItemName: $0.name) })
         store = session.store
         window = session.window
-        let layout = session.window.workspace.selectedTab.layout
+        let layout = session.window.workspace.layout
         browser = layout.activePane.browser
         target = layout.targetPane?.browser
         fixedDestination = target?.directory?.resource
@@ -65,7 +65,7 @@ struct ShelfTransfer: Identifiable, TransferPlan {
     }
 
     func problem(destination: FolioResource?) -> String? {
-        let layout = window.workspace.selectedTab.layout
+        let layout = window.workspace.layout
         guard layout.activePane.browser === browser, layout.targetPane?.browser === target,
               layout.lockedTargetProblem == nil, !PaneTransfer.unavailable(browser),
               let source = localFiles?.context.source else {

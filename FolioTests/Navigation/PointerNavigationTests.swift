@@ -144,7 +144,7 @@ struct PointerNavigationTests {
     }
 
     @Test func tabStepsStopAtBoundsAndZoomUsesValidMetrics() {
-        let list = WorkspaceState()
+        let list = PaneState()
         let first = list.selectedTab
         let last = list.addTab()
         list.stepTab(by: 1)

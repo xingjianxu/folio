@@ -270,7 +270,7 @@ extension TerminalPanelUITests {
 }
 
 extension TerminalPanelUITests {
-    func testTerminalFollowsWindowAcrossTasksAndSpacesAndClosesWithIt() throws {
+    func testTerminalFollowsWindowAcrossSpacesAndClosesWithIt() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
@@ -291,9 +291,7 @@ extension TerminalPanelUITests {
         app.typeKey(.return, modifierFlags: [])
         let original = front.textViews.matching(NSPredicate(format: "value CONTAINS 'first-window'")).firstMatch
         XCTAssertTrue(original.waitForExistence(timeout: 5), String(describing: screen.value))
-        front.buttons["newTaskTab"].click()
-        XCTAssertTrue(front.descendants(matching: .any)["taskSwitcher"].waitForExistence(timeout: 5))
-        XCTAssertTrue(original.exists, "会话未保留，第 \(#line) 行")
+        file.click() // Browser menu commands are disabled while the terminal has focus.
         createSpace("Studio", in: app)
         XCTAssertTrue(file.waitForExistence(timeout: 8))
         XCTAssertTrue(original.exists, "会话未保留，第 \(#line) 行")

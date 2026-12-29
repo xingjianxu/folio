@@ -65,7 +65,7 @@ struct TabDockTests {
 
     @Test func maximizedSourceKeepsIndependentFocusAndLockedTarget() throws {
         let workspace = WorkspaceState(defaultSelection: .professional)
-        let layout = workspace.selectedTab.layout
+        let layout = workspace.layout
         let target = layout.activePane
         target.browser.navigate(to: SampleDirectorySource.album)
         let source = try #require(layout.split(target, along: .horizontal))
@@ -113,7 +113,7 @@ struct TabDockTests {
         #expect(pane.selectedTab === tab)
     }
 
-    @Test func macRegistryRejectsWrongLevelStaleAndDisallowedWindows() {
+    @Test func macRegistryRejectsStaleAndDisallowedWindows() {
         let policy = MainWindowPolicy(defaults: nil)
         let window = UUID()
         let other = UUID()
@@ -121,14 +121,14 @@ struct TabDockTests {
         let strip = UUID()
         let pane = layout.activePane
         let tab = pane.addTab()
-        let drag = TabDrag(id: tab.id, strip: strip, isLocation: true)
+        let drag = TabDrag(id: tab.id, strip: strip)
         policy.opened(window)
         policy.register(strip, list: pane, in: window)
         #expect(policy.dockingSource(for: drag, in: window, layout: layout) === pane)
         #expect(policy.dockingSource(for: drag, in: window, layout: PaneLayout()) == nil)
         #expect(policy.dockingSource(for: drag, in: other, layout: PaneLayout()) == nil)
-        let task = TabDrag(id: tab.id, strip: strip, isLocation: false)
-        #expect(policy.dockingSource(for: task, in: window, layout: layout) == nil)
+        let stale = TabDrag(id: tab.id, strip: UUID())
+        #expect(policy.dockingSource(for: stale, in: window, layout: layout) == nil)
         policy.setAllowsMultiple(true)
         policy.opened(other)
         #expect(policy.dockingSource(for: drag, in: other, layout: PaneLayout()) === pane)

@@ -4,24 +4,24 @@ import Testing
 
 struct InspectorDetailsTests {
     @Test func sameNameTracksTheActiveDirectoryWithoutChangingDirection() throws {
-        let task = TaskTab()
-        task.browser.select(["notes"])
-        let left = try #require(InspectorDetails(browser: task.browser))
+        let workspace = WorkspaceState()
+        workspace.browser.select(["notes"])
+        let left = try #require(InspectorDetails(browser: workspace.browser))
         #expect(left.name == "Notes.md")
         #expect(left.source == "/示例文件")
         #expect(left.size == Int64(2_400).formatted(.byteCount(style: .file)))
-        task.layout.toggleSplit()
-        task.browser.navigate(to: SampleDirectorySource.projects)
-        #expect(InspectorDetails(browser: task.browser) == nil)
-        task.browser.select(["project-notes"])
-        let right = try #require(InspectorDetails(browser: task.browser))
+        workspace.layout.toggleSplit()
+        workspace.browser.navigate(to: SampleDirectorySource.projects)
+        #expect(InspectorDetails(browser: workspace.browser) == nil)
+        workspace.browser.select(["project-notes"])
+        let right = try #require(InspectorDetails(browser: workspace.browser))
         #expect(right.name == left.name)
         #expect(right.size == Int64(1_280).formatted(.byteCount(style: .file)))
         #expect(right.source == "/设计项目")
         #expect(right.modified != left.modified)
-        #expect(task.layout.direction.sourcePath == right.source)
-        #expect(task.layout.direction.targetPath == left.source)
-        #expect(task.layout.targetPane?.browser.selectedIDs == ["notes"])
+        #expect(workspace.layout.direction.sourcePath == right.source)
+        #expect(workspace.layout.direction.targetPath == left.source)
+        #expect(workspace.layout.targetPane?.browser.selectedIDs == ["notes"])
     }
 
     @Test func mixedPropertiesAndMissingSizesReplaceIndividualDetails() throws {

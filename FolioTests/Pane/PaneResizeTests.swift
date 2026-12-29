@@ -81,7 +81,7 @@ struct PaneResizeTests {
 
     @Test func maximizeIsTemporaryButSizeLockSurvivesSceneRestore() throws {
         let workspace = WorkspaceState()
-        let layout = workspace.selectedTab.layout
+        let layout = workspace.layout
         layout.toggleMaximized()
         #expect(!layout.isMaximized)
         layout.toggleSplit()
@@ -93,7 +93,7 @@ struct PaneResizeTests {
         layout.toggleMaximized()
         let snapshot = SavedWindow(workspace, spaceID: UUID())
         let bytes = try JSONEncoder().encode(snapshot)
-        let restored = try JSONDecoder().decode(SavedWindow.self, from: bytes).restore().selectedTab.layout
+        let restored = try JSONDecoder().decode(SavedWindow.self, from: bytes).restore().layout
         #expect(!restored.isMaximized)
         #expect(restored.panes.map(\.id) == layout.panes.map(\.id))
         #expect(restored.leftWidth(available: 800, ratio: 0.5) == 300)

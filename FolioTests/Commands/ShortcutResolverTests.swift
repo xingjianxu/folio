@@ -158,7 +158,7 @@ extension ShortcutResolverTests {
             let window = WindowSession()
             let panel = window.bottomPanel
             defer { panel.closeAll() }
-            let layout = window.workspace.selectedTab.layout
+            let layout = window.workspace.layout
             let pane = PaneState(browser: browser)
             layout.restore(.leaf(.browser(pane)), active: pane.id, target: nil)
             pane.selectionMode = .professional

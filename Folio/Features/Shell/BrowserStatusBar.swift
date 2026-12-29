@@ -49,7 +49,6 @@ struct BrowserStatusBar: View {
     let context: CommandContext
     let jobs: JobMonitor
     let panel: BottomPanel
-    let workspace: WorkspaceState?
     private var browser: BrowserState { context.browser }
 
     var body: some View {
@@ -81,11 +80,6 @@ struct BrowserStatusBar: View {
                 PaneRoleView(layout: layout, pane: layout.activePane)
                     .menuIndicator(.hidden)
                     .tint(layout.lockedTargetProblem == nil ? .secondary : theme.accent)
-            }
-            if let workspace {
-                NewTaskButton(workspace: workspace)
-                    .buttonStyle(.borderless)
-                    .frame(width: 26)
             }
             if browser.isLive, SettingsStore.shared.active[.statusBarTagRules] == .flag(true) {
                 TagRuleButton(browser: browser)

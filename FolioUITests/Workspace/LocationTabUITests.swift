@@ -10,7 +10,6 @@ final class LocationTabUITests: XCTestCase {
             format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
         ))
         XCTAssertTrue(add.waitForExistence(timeout: 5))
-        window.buttons["newTaskTab"].click()
         XCTAssertEqual(tabs.count, 1)
         add.click()
         XCTAssertEqual(tabs.count, 2)
@@ -20,7 +19,7 @@ final class LocationTabUITests: XCTestCase {
         XCTAssertEqual(first.label, second.label)
         XCTAssertEqual(second.value as? String, "已选中")
         let closeFirst = first.identifier.replacingOccurrences(of: "locationTab.", with: "locationTab.close.")
-        captureWindow(window, named: "T015 两级标签与同名位置")
+        captureWindow(window, named: "T015 同名标签页")
 
         window.buttons["sidebar.cover"].click()
         let cover = window.staticTexts["封面草稿.pdf"]
@@ -43,7 +42,7 @@ final class LocationTabUITests: XCTestCase {
         let originalFrame = first.frame
         XCTAssertFalse(window.buttons[closeFirst].exists)
         first.hover()
-        XCTAssertTrue(window.buttons[closeFirst].waitForExistence(timeout: 3), "悬停第一个位置标签后应出现关闭按钮")
+        XCTAssertTrue(window.buttons[closeFirst].waitForExistence(timeout: 3), "悬停第一个标签页后应出现关闭按钮")
         XCTAssertEqual(first.frame, originalFrame)
         window.buttons[closeFirst].click()
         XCTAssertEqual(tabs.count, 1)

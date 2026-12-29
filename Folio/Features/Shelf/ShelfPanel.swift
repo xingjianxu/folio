@@ -224,7 +224,7 @@ private struct ShelfContents: View {
     }
 
     private var transferActions: some View {
-        let layout = session.window.workspace.selectedTab.layout
+        let layout = session.window.workspace.layout
         let problem = ShelfTransfer.unavailableReason(in: session)
         return VStack(spacing: 5) {
             if let problem {

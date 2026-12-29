@@ -5,19 +5,19 @@ import Testing
 @MainActor
 struct ShortcutWindowTests {
     private func context(_ session: WindowSession, present: @escaping (WindowAction) -> Void = { _ in }) -> CommandContext {
-        var context = CommandContext(layout: session.workspace.selectedTab.layout, presentation: CommandPresentation())
+        var context = CommandContext(layout: session.workspace.layout, presentation: CommandPresentation())
         context.window = ShortcutWindow(session: session, favorites: FavoritePresentation(), present: present)
         return context
     }
 
     @Test func closeOnlyActiveLocationAndNeverEscalate() throws {
         let session = WindowSession()
-        let task = session.workspace.addTab()
-        let left = task.activePane
+        let workspace = session.workspace
+        let left = workspace.activePane
         left.addTab()
-        task.layout.split(left, along: .horizontal)
-        let right = try #require(task.layout.panes.first { $0 !== left })
-        task.layout.activate(right)
+        workspace.layout.split(left, along: .horizontal)
+        let right = try #require(workspace.layout.panes.first { $0 !== left })
+        workspace.layout.activate(right)
         let first = right.selectedTab
         right.addTab()
         var actions = [WindowAction]()
@@ -33,14 +33,14 @@ struct ShortcutWindowTests {
         #expect(actions.isEmpty)
         #expect(press("⇧⌘W"))
         #expect(actions == [.closeWindow])
-        #expect(session.workspace.tabs.count == 2)
-        #expect(task.layout.panes.count == 2)
+        #expect(session.workspace === workspace)
+        #expect(workspace.layout.panes.count == 2)
         #expect(left.tabs.count == 2)
     }
 
     @Test func pinnedConfirmationCannotCloseAnotherTabOrTheLastTab() {
         let session = WindowSession()
-        let pane = session.workspace.selectedTab.activePane
+        let pane = session.workspace.activePane
         let first = pane.selectedTab
         let second = pane.addTab()
         pane.togglePin(second.id)
@@ -63,7 +63,7 @@ struct ShortcutWindowTests {
 
     @Test func targetIdentitySurvivesRenameAndRejectsReplacement() throws {
         let session = WindowSession()
-        let pane = session.workspace.selectedTab.activePane
+        let pane = session.workspace.activePane
         let source = pane.selectedTab
         pane.createGroup(named: "项目", for: source.id)
         let group = try #require(source.group)
@@ -85,7 +85,7 @@ struct ShortcutWindowTests {
 
     @Test func targetPickerRejectsChangedSelectionAndRepeatsDoNotCloseTabs() throws {
         let session = WindowSession()
-        let pane = session.workspace.selectedTab.activePane
+        let pane = session.workspace.activePane
         let browser = pane.browser
         let item = try #require(browser.visibleItems.first)
         let request = ShortcutRequest(action: .copyPreset, pane: pane)

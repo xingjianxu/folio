@@ -40,14 +40,14 @@ struct SavedTabs<Content: Codable>: Codable {
         selected = 0
     }
 
-    init<T>(_ list: TabList<T>, content: (T) -> Content) {
+    init(_ list: TabList, content: (LocationTab) -> Content) {
         entries = list.tabs.map { Entry(pinned: $0.isPinned, group: $0.group, content: content($0)) }
         selected = list.tabs.firstIndex { $0 === list.selectedTab } ?? 0
     }
 
     // Rebuild with fresh drag IDs. Order, selection and group identities
     // survive a restart, even for groups spread across multiple windows.
-    func restore<T>(into list: TabList<T>, apply: (T, Content) -> Void) {
+    func restore(into list: TabList, apply: (LocationTab, Content) -> Void) {
         for (index, entry) in entries.enumerated() {
             let tab = index == 0 ? list.selectedTab : list.addTab()
             tab.isPinned = entry.pinned
@@ -79,7 +79,7 @@ struct SavedTool: Codable {
     }
 }
 
-private struct SavedTask: Codable {
+private struct SavedWorkspace: Codable {
     private struct Group: Codable {
         let name: String
         let tint: PaneLinkGroup.Tint
@@ -126,8 +126,8 @@ private struct SavedTask: Codable {
     private let lockedTargetID: UUID?
     private let inspector: Bool
 
-    init(_ task: TaskTab) {
-        let layout = task.layout
+    init(_ workspace: WorkspaceState) {
+        let layout = workspace.layout
         groups = Dictionary(uniqueKeysWithValues: layout.linkGroups.map {
             ($0.id, Group(name: $0.name, tint: $0.tint, source: $0.source))
         })
@@ -144,7 +144,7 @@ private struct SavedTask: Codable {
         active = layout.activePane.id
         target = layout.previousPane?.id
         lockedTargetID = layout.lockedTargetID
-        inspector = task.isInspectorPresented
+        inspector = workspace.isInspectorPresented
     }
 
     init(from decoder: Decoder) throws {
@@ -178,9 +178,9 @@ private struct SavedTask: Codable {
         }
     }
 
-    func restore(into task: TaskTab, defaultSelection: BrowserSelectionMode) {
-        task.isInspectorPresented = inspector
-        // Each task owns fresh group instances, shared by its members only.
+    func restore(into workspace: WorkspaceState, defaultSelection: BrowserSelectionMode) {
+        workspace.isInspectorPresented = inspector
+        // Each workspace owns fresh group instances, shared by its members only.
         var links: [UUID: PaneLinkGroup] = [:]
         for (id, group) in groups ?? [:] {
             links[id] = PaneLinkGroup(id: id, name: group.name, tint: group.tint, source: group.source)
@@ -208,7 +208,7 @@ private struct SavedTask: Codable {
             }
             return .browser(pane)
         }
-        task.layout.restore(panes, active: active, target: target, lockedTargetID: lockedTargetID)
+        workspace.layout.restore(panes, active: active, target: target, lockedTargetID: lockedTargetID)
     }
 }
 
@@ -216,13 +216,57 @@ private struct SavedTask: Codable {
 struct SavedWindow: Codable {
     var bottomPanelHeight: CGFloat?
     private(set) var activeSpaceID: UUID
-    private var scenes: [UUID: SavedTabs<SavedTask>]
+    private var scenes: [UUID: SavedWorkspace]
     private(set) var jobs: Set<SavedJob>
 
     init(_ workspace: WorkspaceState, spaceID: UUID, jobs: Set<SavedJob> = []) {
         activeSpaceID = spaceID
-        scenes = [spaceID: SavedTabs(workspace, content: SavedTask.init)]
+        scenes = [spaceID: SavedWorkspace(workspace)]
         self.jobs = jobs
+    }
+
+    /// Version 3 stored several layouts per space. Only the selected layout
+    /// keeps the original ID, including its scoped resources and shortcuts.
+    struct Legacy: Decodable {
+        let bottomPanelHeight: CGFloat?
+        let activeSpaceID: UUID
+        fileprivate let scenes: [UUID: SavedTabs<SavedWorkspace>]
+        let jobs: Set<SavedJob>
+    }
+
+    init(migrating old: Legacy, spaces: inout [SpaceConfiguration], originalIDs: Set<UUID>) throws {
+        guard old.scenes[old.activeSpaceID] != nil, originalIDs.isSuperset(of: old.scenes.keys) else {
+            throw WindowSessionStore.Failure.invalidSpace
+        }
+        activeSpaceID = old.activeSpaceID
+        bottomPanelHeight = old.bottomPanelHeight
+        jobs = old.jobs
+        scenes = [:]
+        for index in spaces.indices {
+            let space = spaces[index]
+            guard let layouts = old.scenes[space.id] else { continue }
+            guard layouts.entries.indices.contains(layouts.selected) else { throw WindowSessionStore.Failure.invalidSpace }
+            let current = layouts.entries[layouts.selected]
+            scenes[space.id] = current.content
+            // Multiple windows can share a configuration. Keep any pin and the first group.
+            if current.pinned { spaces[index].isPinned = true }
+            if spaces[index].group == nil { spaces[index].group = current.group }
+            var number = 2
+            for (offset, entry) in layouts.entries.enumerated() where offset != layouts.selected {
+                var name: String
+                repeat {
+                    name = "\(space.name) \(number)"
+                    number += 1
+                } while spaces.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame })
+                var extra = SpaceConfiguration(name: name, color: space.color, icon: space.icon,
+                                               favoriteScope: space.favoriteScope)
+                extra.defaultSelection = space.defaultSelection
+                extra.group = entry.group
+                extra.isPinned = entry.pinned
+                spaces.append(extra)
+                scenes[extra.id] = entry.content
+            }
+        }
     }
 
     func isValid(in spaceIDs: Set<UUID>) -> Bool {
@@ -230,15 +274,24 @@ struct SavedWindow: Codable {
     }
 
     mutating func capture(_ workspace: WorkspaceState, jobs: Set<SavedJob>) {
-        scenes[activeSpaceID] = SavedTabs(workspace, content: SavedTask.init)
+        scenes[activeSpaceID] = SavedWorkspace(workspace)
         self.jobs = jobs
     }
 
     mutating func activate(_ id: UUID) {
         if scenes[id] == nil {
-            scenes[id] = SavedTabs(WorkspaceState(), content: SavedTask.init)
+            scenes[id] = SavedWorkspace(WorkspaceState())
         }
         activeSpaceID = id
+    }
+
+    func contains(_ spaceID: UUID) -> Bool { scenes[spaceID] != nil }
+
+    /// Move only this space's layout. A destination that already used this
+    /// space gives its previous layout back to the source window.
+    mutating func moveLayout(to destination: inout SavedWindow) {
+        destination.activate(activeSpaceID)
+        swap(&scenes[activeSpaceID], &destination.scenes[activeSpaceID])
     }
 
     mutating func remove(_ id: UUID, fallback: UUID) {
@@ -247,10 +300,8 @@ struct SavedWindow: Codable {
     }
 
     func restore(defaultSelection: BrowserSelectionMode = .standard) -> WorkspaceState {
-        let workspace = WorkspaceState(defaultSelection: defaultSelection)
-        scenes[activeSpaceID]?.restore(into: workspace) { task, saved in
-            saved.restore(into: task, defaultSelection: defaultSelection)
-        }
+        let workspace = WorkspaceState(spaceID: activeSpaceID, defaultSelection: defaultSelection)
+        scenes[activeSpaceID]?.restore(into: workspace, defaultSelection: defaultSelection)
         return workspace
     }
 }
