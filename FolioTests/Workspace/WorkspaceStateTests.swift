@@ -107,6 +107,79 @@ struct WorkspaceStateTests {
         #expect(switcher.groups.isEmpty)
     }
 
+    @Test func workspaceGroupsMoveTogetherAcrossGroupsAndRespectPinBoundaries() throws {
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try WindowSessionStore(url: url)
+        let session = store.open(UUID(), multiple: false) { _ in }
+        let switcher = SpaceSwitcher(store: store, session: session)
+        let a = session.space, b = SpaceConfiguration(name: "B")
+        let c = SpaceConfiguration(name: "C"), d = SpaceConfiguration(name: "D")
+        for space in [b, c, d] { try store.addSpace(space) }
+        switcher.groupName = "AC"
+        switcher.createGroup(for: a)
+        let ac = try #require(session.space.group)
+        switcher.activate(c.id)
+        switcher.setGroup(ac)
+        #expect(store.spaces.map(\.id) == [a.id, c.id, b.id, d.id])
+        switcher.activate(b.id)
+        switcher.groupName = "BD"
+        switcher.createGroup(for: b)
+        let bd = try #require(session.space.group)
+        switcher.activate(d.id)
+        switcher.setGroup(bd)
+        switcher.activate(a.id)
+        switcher.move(1)
+        #expect(store.spaces.map(\.id) == [c.id, a.id, b.id, d.id])
+        switcher.move(1)
+        #expect(store.spaces.map(\.id) == [b.id, d.id, c.id, a.id])
+        switcher.activate(c.id)
+        switcher.move(-1)
+        #expect(store.spaces.map(\.id) == [c.id, a.id, b.id, d.id])
+        switcher.togglePin()
+        #expect(throws: WindowSessionStore.Failure.invalidSpace) { try store.moveSpace(session.space, by: 1) }
+        switcher.activate(a.id)
+        switcher.move(1)
+        #expect(store.spaces.map(\.id) == [c.id, b.id, d.id, a.id])
+        switcher.activate(c.id)
+        switcher.togglePin()
+        #expect(store.spaces.map(\.id) == [b.id, d.id, a.id, c.id])
+        #expect(try WindowSessionStore(url: url).spaces == store.spaces)
+    }
+
+    @Test func migratingWindowsKeepsIndependentGroupsWithTheSameNameDistinct() throws {
+        defer { try? FileManager.default.removeItem(at: url) }
+        let home = SpaceConfiguration(name: "设计")
+        let first = TabGroup(name: "作品"), second = TabGroup(name: "作品")
+        let ids = [UUID(), UUID()].sorted { $0.uuidString < $1.uuidString }
+        let encoder = JSONEncoder()
+        func object<T: Encodable>(_ value: T) throws -> Any {
+            try JSONSerialization.jsonObject(with: encoder.encode(value))
+        }
+        func legacyWindow(_ group: TabGroup) throws -> [String: Any] {
+            let saved = try #require(try object(SavedWindow(WorkspaceState(), spaceID: home.id)) as? [String: Any])
+            let scene = try #require((saved["scenes"] as? [Any])?.last)
+            let extra: [String: Any] = ["pinned": false, "content": scene, "group": try object(group)]
+            let entries: [[String: Any]] = [["pinned": false, "content": scene], extra, extra]
+            return [
+                "activeSpaceID": home.id.uuidString, "jobs": [],
+                "scenes": [home.id.uuidString, ["entries": entries, "selected": 0]] as [Any]
+            ]
+        }
+        let windows: [Any] = [ids[1].uuidString, try legacyWindow(second), ids[0].uuidString, try legacyWindow(first)]
+        try JSONSerialization.data(withJSONObject: [
+            "version": 3, "spaces": try object([home]), "windows": windows
+        ]).write(to: url)
+        let store = try WindowSessionStore(url: url)
+        let groups = store.spaces.compactMap(\.group)
+        #expect(groups.map(\.id) == [first.id, first.id, second.id, second.id])
+        #expect(groups.map(\.name) == ["作品", "作品", "作品 2", "作品 2"])
+        let reopened = try WindowSessionStore(url: url)
+        #expect(reopened.spaces == store.spaces)
+        for id in ids {
+            #expect(reopened.open(id, multiple: true) { _ in }.space == home)
+        }
+    }
+
     @Test func shortcutImportKeepsValidBindingsAndRetiresObsoleteActions() throws {
         func binding(_ action: String, _ key: String) -> [String: String] {
             ["action": "window." + action, "scope": "browser", "keys": key]
@@ -143,6 +216,12 @@ extension WorkspaceStateTests {
         let target = try #require(store.destinations(for: first).first)
         #expect(!target.exchanges)
         let id = first.workspace.id
+        second.hasAttachedSheet = { true }
+        #expect(throws: WindowSessionStore.Failure.busyWindow) {
+            try store.moveLayout(id, from: first, to: target)
+        }
+        #expect(first.workspace.id == id && second.workspace.id == target.layoutID)
+        second.hasAttachedSheet = { false }
         try store.moveLayout(id, from: first, to: target)
         #expect(second.workspace.layout.isSplit && second.workspace.isInspectorPresented)
         #expect(second.workspace.browser.currentLocation == SampleDirectorySource.cover)

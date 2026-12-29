@@ -78,6 +78,9 @@ struct SpaceMenu: View {
                 ForEach(destinations) { target in
                     Button((target.exchanges ? "交换布局 · " : "移到 · ") + target.title) {
                         do { try spaces.store.moveLayout(layoutID, from: spaces.session, to: target) }
+                        catch WindowSessionStore.Failure.busyWindow {
+                            spaces.failure = "请先完成两个窗口中的编辑或确认操作，再移动布局。"
+                        }
                         catch { spaces.failure = "无法移动布局。请检查窗口是否已切换或关闭。" }
                     }
                 }

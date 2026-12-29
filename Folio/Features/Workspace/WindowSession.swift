@@ -6,6 +6,16 @@ final class WindowSession {
     private(set) var space: SpaceConfiguration
     private(set) var workspace: WorkspaceState
     @ObservationIgnored fileprivate var saved: SavedWindow
+    @ObservationIgnored var hasAttachedSheet: () -> Bool = { false }
+    fileprivate var canMoveLayout: Bool {
+        !hasAttachedSheet() && workspace.layout.panes.allSatisfy { pane in
+            pane.tabs.allSatisfy { tab in
+                let browser = tab.browser
+                return browser.nameEdit == nil && browser.deletion == nil && browser.archivePlan == nil
+            }
+        }
+    }
+
     let jobs = JobMonitor()
     let bottomPanel = BottomPanel()
     private var pending: Set<SavedJob>
@@ -105,15 +115,15 @@ final class WindowSessionStore {
                 for (id, window) in old.windows.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
                     document.windows[id] = try SavedWindow(migrating: window, spaces: &document.spaces, originalIDs: ids)
                 }
-                document.spaces.sort { $0.isPinned && !$1.isPinned }
             default: throw Failure.unsupportedVersion
             }
+            document.spaces = document.spaces.organized()
             try document.validate()
             return (document, version == 3)
         }
     }
 
-    enum Failure: Error { case unsupportedVersion, invalidSpace, lastSpace, closedWindow }
+    enum Failure: Error { case unsupportedVersion, invalidSpace, lastSpace, closedWindow, busyWindow }
 
     private let url: URL
     @ObservationIgnored private var windows: [UUID: SavedWindow]
@@ -162,7 +172,7 @@ final class WindowSessionStore {
                 merged.append(space)
             }
         }
-        return merged
+        return merged.organized()
     }
 
     func restoreConfiguration(spaces imported: [SpaceConfiguration], showsSingleSpace: Bool) throws {
@@ -177,14 +187,24 @@ final class WindowSessionStore {
         guard !spaces.contains(where: { $0.id == space.id }) else { throw Failure.invalidSpace }
         let windowID = try session.map(windowID(for:))
         try commit { next in
-            next.spaces.append(space)
+            next.spaces.insertGrouped(space)
             if let windowID { next.windows[windowID]?.activate(space.id) }
         }
     }
 
     func updateSpace(_ space: SpaceConfiguration) throws {
         guard let index = spaces.firstIndex(where: { $0.id == space.id }) else { throw Failure.invalidSpace }
-        try commit { $0.spaces[index] = space }
+        let previous = spaces[index]
+        let joinsGroup = space.group != nil && spaces.contains { $0.group == space.group }
+        try commit { next in
+            if previous.isPinned != space.isPinned ||
+                (previous.group != space.group && (previous.group != nil || joinsGroup)) {
+                next.spaces.remove(at: index)
+                next.spaces.insertGrouped(space)
+            } else {
+                next.spaces[index] = space
+            }
+        }
     }
 
     private func windowID(for session: WindowSession) throws -> UUID {
@@ -225,6 +245,7 @@ final class WindowSessionStore {
               let other = openWindows[target.id], other.workspace.id == target.layoutID else {
             throw Failure.closedWindow
         }
+        guard session.canMoveLayout, other.canMoveLayout else { throw Failure.busyWindow }
         try commit(reloading: [source, target.id]) { document in
             guard var origin = document.windows[source], var destination = document.windows[target.id] else {
                 throw Failure.closedWindow
@@ -239,7 +260,7 @@ final class WindowSessionStore {
         guard let index = spaces.firstIndex(of: space), [-1, 1].contains(step),
               spaces.indices.contains(index + step), spaces[index + step].isPinned == space.isPinned
         else { throw Failure.invalidSpace }
-        try commit { $0.spaces.swapAt(index, index + step) }
+        try commit { $0.spaces.moveGrouped(from: index, onto: index + step) }
     }
 
     func removeSpace(_ id: UUID) throws {
@@ -256,7 +277,6 @@ final class WindowSessionStore {
     private func commit(reloading: Set<UUID> = [], _ change: (inout Document) throws -> Void) throws {
         var next = snapshot
         try change(&next)
-        next.spaces.sort { $0.isPinned && !$1.isPinned }
         try next.validate()
         try write(next)
         windows = next.windows
@@ -335,5 +355,22 @@ final class WindowSessionStore {
                                                 withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         try data.write(to: url, options: .atomic)
+    }
+}
+
+private extension Array where Element == SpaceConfiguration {
+    /// Snapshots and backups may combine groups from multiple windows.
+    func organized() -> Self {
+        var result = Self()
+        var groups: [TabGroup] = []
+        for var space in self {
+            if let group = space.group {
+                let imported = group.imported(into: groups)
+                if !groups.contains(imported) { groups.append(imported) }
+                space.group = imported
+            }
+            result.insertGrouped(space)
+        }
+        return result
     }
 }

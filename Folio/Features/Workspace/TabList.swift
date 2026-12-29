@@ -4,6 +4,67 @@ import Observation
 struct TabGroup: Identifiable, Equatable, Codable {
     private(set) var id = UUID()
     var name: String
+
+    // Across windows a name may refer to unrelated groups. Keep the UUID so
+    // additional members rejoin the same group after a name collision.
+    func imported(into existing: [TabGroup]) -> TabGroup {
+        if let match = existing.first(where: { $0.id == id }) { return match }
+        var result = self
+        var suffix = 2
+        while existing.contains(where: { $0.name.localizedCaseInsensitiveCompare(result.name) == .orderedSame }) {
+            result.name = "\(name) \(suffix)"
+            suffix += 1
+        }
+        return result
+    }
+}
+
+protocol GroupedItem: Identifiable<UUID> {
+    var group: TabGroup? { get }
+    var isPinned: Bool { get }
+}
+
+extension LocationTab: GroupedItem {}
+extension SpaceConfiguration: GroupedItem {}
+
+extension Array where Element: GroupedItem {
+    // Groups stay contiguous within each of the pinned and ordinary sections.
+    mutating func insertGrouped(_ item: Element, before targetID: UUID? = nil) {
+        let index: Int
+        if let group = item.group,
+           let last = lastIndex(where: { $0.group == group && $0.isPinned == item.isPinned }) {
+            index = last + 1
+        } else if let target = firstIndex(where: { $0.id == targetID && $0.isPinned == item.isPinned }) {
+            if let group = self[target].group {
+                index = firstIndex { $0.group == group && $0.isPinned == item.isPinned } ?? target
+            } else {
+                index = target
+            }
+        } else if item.isPinned {
+            index = firstIndex { !$0.isPinned } ?? endIndex
+        } else {
+            index = endIndex
+        }
+        insert(item, at: index)
+    }
+
+    /// Reorder members inside a group, or move the entire group past its neighbor.
+    mutating func moveGrouped(from source: Int, onto target: Int) {
+        let withinGroup = self[source].group == self[target].group
+        func block(at index: Int) -> Range<Int> {
+            guard !withinGroup, let group = self[index].group else { return index..<(index + 1) }
+            let pinned = self[index].isPinned
+            let member = { (item: Element) in item.isPinned == pinned && item.group == group }
+            let start = firstIndex(where: member) ?? index
+            let end = lastIndex(where: member) ?? index
+            return start..<(end + 1)
+        }
+        let from = block(at: source)
+        let to = block(at: target)
+        let moving = self[from]
+        removeSubrange(from)
+        insert(contentsOf: moving, at: source < target ? to.upperBound - from.count : to.lowerBound)
+    }
 }
 
 @Observable
@@ -75,24 +136,10 @@ class TabList {
             pin = target.isPinned
         }
         guard let tab = detachTab(id, matchingPin: pin) else { return false }
-        if let group = tab.group { tab.group = destination.importGroup(group) }
+        if let group = tab.group { tab.group = group.imported(into: destination.groups) }
         destination.place(tab, before: targetID)
         destination.selectedTab = tab
         return true
-    }
-
-    // Two windows may have unrelated groups with the same name. Keep the UUID
-    // so additional members from the source rejoin the imported group.
-    private func importGroup(_ group: TabGroup) -> TabGroup {
-        let existing = groups
-        if let match = existing.first(where: { $0.id == group.id }) { return match }
-        var result = group
-        var suffix = 2
-        while existing.contains(where: { $0.name == result.name }) {
-            result.name = "\(group.name) \(suffix)"
-            suffix += 1
-        }
-        return result
     }
 
     func togglePin(_ id: UUID) {
@@ -122,47 +169,18 @@ class TabList {
         place(tab)
     }
 
-    // Groups stay contiguous within each of the pinned and ordinary sections.
     private func place(_ tab: LocationTab, before targetID: UUID? = nil) {
         tabs.removeAll { $0 === tab }
-        let index: Int
-        if let group = tab.group,
-           let last = tabs.lastIndex(where: { $0.group == group && $0.isPinned == tab.isPinned }) {
-            index = last + 1
-        } else if let target = tabs.firstIndex(where: { $0.id == targetID && $0.isPinned == tab.isPinned }) {
-            if let group = tabs[target].group {
-                index = tabs.firstIndex { $0.group == group && $0.isPinned == tab.isPinned } ?? target
-            } else {
-                index = target
-            }
-        } else if tab.isPinned {
-            index = tabs.firstIndex { !$0.isPinned } ?? tabs.endIndex
-        } else {
-            index = tabs.endIndex
-        }
-        tabs.insert(tab, at: index)
+        tabs.insertGrouped(tab, before: targetID)
     }
 
-    /// Reorder individual tabs inside a group, or move the group as a unit past another group.
     @discardableResult
     func moveTab(_ id: UUID, onto targetID: UUID) -> Bool {
         guard id != targetID,
               let source = tabs.firstIndex(where: { $0.id == id }),
               let target = tabs.firstIndex(where: { $0.id == targetID }),
               tabs[source].isPinned == tabs[target].isPinned else { return false }
-        let withinGroup = tabs[source].group == tabs[target].group
-        func block(at index: Int) -> Range<Int> {
-            guard !withinGroup, let group = tabs[index].group else { return index..<(index + 1) }
-            let member = { (tab: LocationTab) in tab.isPinned == self.tabs[index].isPinned && tab.group == group }
-            let start = tabs.firstIndex(where: member) ?? index
-            let end = tabs.lastIndex(where: member) ?? index
-            return start..<(end + 1)
-        }
-        let from = block(at: source)
-        let to = block(at: target)
-        let moving = tabs[from]
-        tabs.removeSubrange(from)
-        tabs.insert(contentsOf: moving, at: source < target ? to.upperBound - from.count : to.lowerBound)
+        tabs.moveGrouped(from: source, onto: target)
         return true
     }
 }
@@ -172,7 +190,7 @@ extension TabList {
     /// pane leaves the layout, so no replacement or focus change is needed.
     func absorb(_ additional: [LocationTab]) {
         for tab in additional {
-            if let group = tab.group { tab.group = importGroup(group) }
+            if let group = tab.group { tab.group = group.imported(into: groups) }
             tab.browser.selectionMode = selectedTab.browser.selectionMode
             place(tab)
         }

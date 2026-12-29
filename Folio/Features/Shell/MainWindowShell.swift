@@ -119,6 +119,7 @@ struct MainWindowShell: View {
         #if os(macOS)
         .modifier(MenuBarCommands(context: context, favorites: favorites, jobs: jobs, commands: commands))
         .background(ShortcutInput(commands: context, profile: SettingsStore.shared.active))
+        .background(WindowSheetObserver(session: session))
         .background(FileClipboardHost(workspace: workspace, presentation: commands))
         .background(FloatingToolHost(layout: workspace.layout, jobs: jobs))
         #endif

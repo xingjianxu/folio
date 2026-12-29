@@ -1,7 +1,7 @@
 #if os(macOS)
 import SwiftUI
 
-/// A tool belongs to the selected task, never a separate browser scene.
+/// A floating tool belongs to the active workspace.
 struct FloatingToolHost: View {
     @Environment(ShelfSession.self) private var shelf: ShelfSession?
     let layout: PaneLayout
@@ -105,7 +105,7 @@ private struct PanelAnchor: NSViewRepresentable {
         }
 
         // The title-bar close button returns the tool to the layout. Switching
-        // tasks removes the native view only and preserves the floating state.
+        // workspaces removes the native view only and preserves the floating state.
         func windowShouldClose(_ sender: NSWindow) -> Bool {
             if let owner { owner.layout.setFloating(false, for: owner.tool) }
             return false

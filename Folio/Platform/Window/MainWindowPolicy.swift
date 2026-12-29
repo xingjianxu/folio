@@ -3,6 +3,17 @@ import Foundation
 import Observation
 import SwiftUI
 
+/// Recheck the actual window when committing a move, even if its sheet
+/// appeared after another window opened the workspace menu.
+struct WindowSheetObserver: NSViewRepresentable {
+    let session: WindowSession
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        session.hasAttachedSheet = { [weak view] in view?.window?.attachedSheet != nil }
+    }
+}
+
 struct TabWindow {
     let id: UUID
     let policy: MainWindowPolicy
