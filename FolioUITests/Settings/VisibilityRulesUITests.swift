@@ -105,7 +105,7 @@ extension VisibilityRulesUITests {
         let rows = window.outlineRows.staticTexts
         XCTAssertTrue(rows["Studio"].waitForExistence(timeout: 7), window.debugDescription)
         XCTAssertFalse(rows["Global"].exists)
-        let menu = window.descendants(matching: .any)["sidebarWorkspace"]
+        let menu = window.workspaceSwitcher
         menu.click()
         menu.menuItems["Work"].click()
         XCTAssertTrue(rows["Local"].waitForExistence(timeout: 5), window.debugDescription)

@@ -99,7 +99,7 @@ final class WindowSessionStore {
     @ObservationIgnored private var openWindows: [UUID: WindowSession] = [:]
     private var terminating = false
     private(set) var spaces: [SpaceConfiguration]
-    // Round-trip the legacy field for v1 space backups only. Profiles now control the sidebar.
+    // Round-trip the legacy field for v1 space backups only. The title bar always shows the switcher.
     private(set) var showsSingleSpace: Bool
 
     init(url: URL) throws {

@@ -14,7 +14,7 @@ final class ToolbarEditorUITests: XCTestCase {
         defer { fixture.cleanUp() }
         for name in ["A.txt", "B.txt"] { try Data().write(to: fixture.directory.appending(path: name)) }
         try fixture.start()
-        let app = fixture.launch()
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
         defer { app.terminate() }
         let window = app.windows.firstMatch
         let toolbar = window.toolbars.firstMatch
@@ -44,6 +44,10 @@ final class ToolbarEditorUITests: XCTestCase {
         sheet.buttons["保存"].click()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 4))
         let reverse = toolbar.buttons["reverseSortOrder"]
+        XCTAssertTrue(window.workspaceSwitcher.isHittable, toolbar.debugDescription)
+        resizeWindow(window, toWidth: 520)
+        XCTAssertTrue(window.workspaceSwitcher.wait(for: \.isHittable, toEqual: true, timeout: 3), toolbar.debugDescription)
+        resizeWindow(window, toWidth: 720)
         XCTAssertLessThan(reverse.frame.midX, toolbar.buttons["goBack"].frame.midX)
         app.terminate()
         app.launch()

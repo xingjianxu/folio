@@ -81,7 +81,7 @@ final class ExtraToolbarUITests: XCTestCase {
         XCTAssertFalse(clear.exists)
         XCTAssertFalse(activity.exists)
         captureWindow(window, named: "T249 新空间多选不继承原工具栏")
-        let menu = window.descendants(matching: .any)["sidebarWorkspace"]
+        let menu = window.workspaceSwitcher
         menu.click()
         menu.menuItems["默认空间"].click()
         XCTAssertTrue(activity.waitForExistence(timeout: 5))

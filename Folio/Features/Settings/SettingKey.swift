@@ -101,7 +101,6 @@ enum SettingKey: String, CaseIterable, Identifiable {
     case alternatingRows = "appearance.alternatingRows"
     case gridLines = "appearance.gridLines"
     case reduceMotion = "appearance.reduceMotion"
-    case sidebarWorkspace = "layout.sidebarWorkspace"
     case sidebarFavorites = "layout.sidebarFavorites"
     case sidebarCollections = "layout.sidebarCollections"
     case sidebarLocations = "layout.sidebarLocations"
@@ -156,7 +155,6 @@ enum SettingKey: String, CaseIterable, Identifiable {
         case .alternatingRows: .init(.appearance, "交替行背景", .toggle(true))
         case .gridLines: .init(.appearance, "列表网格线", .toggle(false))
         case .reduceMotion: .init(.appearance, "减少动态效果", .toggle(false))
-        case .sidebarWorkspace: .init(.layout, "显示工作空间切换器", .toggle(true))
         case .sidebarFavorites: .init(.layout, "显示收藏夹", .toggle(true))
         case .sidebarCollections: .init(.layout, "显示集合", .toggle(true))
         case .sidebarLocations: .init(.layout, "显示位置", .toggle(true))

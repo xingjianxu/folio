@@ -171,17 +171,13 @@ enum SettingsJSON {
                 throw SettingsError.invalid(path + ".appearance.material")
             }
         }
-        if let transparency = fields.removeValue(forKey: "appearance.reduceTransparency") {
-            guard let flag = transparency as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
-                throw SettingsError.invalid(path + ".appearance.reduceTransparency")
+        // Workspace switching moved to the title bar. Neither old visibility flag applies there.
+        for key in ["appearance.reduceTransparency", "layout.showSingleSpace", "layout.sidebarWorkspace"] {
+            if let field = fields.removeValue(forKey: key) {
+                guard let flag = field as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
+                    throw SettingsError.invalid("\(path).\(key)")
+                }
             }
-        }
-        // Keep explicit profile choices when upgrading the single-space switcher setting.
-        if let legacy = fields.removeValue(forKey: "layout.showSingleSpace") {
-            guard let flag = legacy as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
-                throw SettingsError.invalid(path + ".layout.showSingleSpace")
-            }
-            values[.sidebarWorkspace] = .flag(flag.boolValue)
         }
         let legacyDensity = fields.removeValue(forKey: "appearance.density")
         for (name, field) in fields {
