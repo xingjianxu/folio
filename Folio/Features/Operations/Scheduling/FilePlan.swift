@@ -138,9 +138,10 @@ extension FileScheduler {
             guard let root, let first = action.sources.first else { throw DirectoryFailure(.invalidRequest) }
             for input in action.sources { _ = try LocalFiles.resolve(input) }
             let groups = action.archiveOptions.perDirectory ? action.sources : [first]
+            let suffix = "." + action.archiveOptions.format.rawValue
             for item in groups {
-                let defaultName = groups.count == 1 && action.sources.count > 1 ? "Archive.zip" :
-                    try LocalFiles.url(item.address).lastPathComponent + ".zip"
+                let defaultName = groups.count == 1 && action.sources.count > 1 ? "Archive" + suffix :
+                    try LocalFiles.url(item.address).lastPathComponent + suffix
                 var name = action.hasName ? action.name : defaultName
                 if action.archiveOptions.volumeBytes > 0 { name += ".parts" }
                 try append(item, out: root.appending(path: name))

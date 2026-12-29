@@ -38,6 +38,7 @@ struct ContextMenuLayoutTests {
             #expect(!menu.allowsContextMenuPlugIns)
             #expect(menu.items.prefix(3).map(\.title) == ["Note.txt", "快速查看", "打开"])
             #expect(menu.item(withTitle: "打开方式") == nil)
+            #expect(menu.item(withTitle: "压缩")?.submenu?.items.map(\.title) == ["快速压缩为 ZIP", "快速压缩为 7z", "自定义压缩…"])
             #expect(menu.item(withTitle: "更多操作") == nil)
             #expect(menu.item(withTitle: file.deletionTitle)?.isEnabled == true)
             let submenu = try #require(menu.item(withTitle: "整理")?.submenu)
@@ -144,6 +145,15 @@ struct ContextMenuLayoutTests {
         settings[.result].rows.removeLast()
         #expect(throws: SettingsError.self) { try store.update([.contextMenus: .contextMenus(settings)]) }
         #expect(store.document == before)
+    }
+
+    @Test func legacyMenusKeepTheirCustomizationWhenCompressionIsAdded() throws {
+        var settings = ContextMenuSettings()
+        settings[.multiple].rows.removeAll { $0.action == .compressFiles }
+        settings[.multiple].rows[0].display = .hidden
+        let restored = try #require(ContextMenuSettings(fields: settings.fields))
+        #expect(restored[.multiple].rows.first?.display == .hidden)
+        #expect(restored[.multiple].rows.filter { $0.action == .compressFiles }.count == 1)
     }
 
     @Test func legacyFileLayoutsGainPinWithoutResettingCustomization() throws {

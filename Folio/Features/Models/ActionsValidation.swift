@@ -78,7 +78,11 @@ extension FileActionPlan {
             }
         }
         let archive = kind == .createArchive
-        guard !hasArchiveOptions || (archive && archiveOptions.level <= 9 && !(1..<65536).contains(archiveOptions.volumeBytes) && !(archiveOptions.perDirectory && hasName))
+        guard !hasArchiveOptions || (archive && archiveOptions.level <= 9
+              && !(1..<65536).contains(archiveOptions.volumeBytes) && !(archiveOptions.perDirectory && hasName)
+              && (archiveOptions.format.supportsEncryption || (!archiveOptions.encrypted && archiveOptions.volumeBytes == 0))
+              && (archiveOptions.hideNames != true || (archiveOptions.encrypted && archiveOptions.format == .seven))
+              && (archiveOptions.method.map(archiveOptions.format.methods.contains) ?? true))
         else { throw InvalidAction.archiveOptions }
         if archive {
             for source in sources {

@@ -274,3 +274,43 @@ final class ArchiveBrowserUITests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: output.appending(path: "Blue.txt"), encoding: .utf8), "Preview Blue.txt")
     }
 }
+
+extension ArchiveBrowserUITests {
+    func testCreateSevenZipFromContextMenuAndChangeZIPEncoding() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try create(fixture)
+        try Data("Seven".utf8).write(to: fixture.directory.appending(path: "资料.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows.staticTexts
+        let input = rows["资料.txt"]
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.rightClick()
+        window.menuItems["压缩"].hover()
+        window.menuItems["自定义压缩…"].click()
+        let format = app.popUpButtons["archiveFormat"]
+        XCTAssertTrue(format.waitForExistence(timeout: 5), app.debugDescription)
+        format.click()
+        app.menuItems["7z"].click()
+        XCTAssertEqual(app.textFields["archiveFilename"].value as? String, "资料.txt.7z")
+        XCTAssertFalse(app.checkBoxes["archiveEncryptNames"].isEnabled)
+        app.buttons["confirmArchive"].click()
+        XCTAssertTrue(rows["资料.txt.7z"].waitForExistence(timeout: 8), app.debugDescription)
+        rows["资料.txt.7z"].doubleClick()
+        XCTAssertTrue(window.outlines["压缩包成员"].staticTexts["资料.txt"].waitForExistence(timeout: 5))
+        window.buttons["closeArchive"].click()
+        XCTAssertTrue(rows["Sample.zip"].waitForExistence(timeout: 5))
+        rows["Sample.zip"].doubleClick()
+        let picker = window.popUpButtons["archiveEncoding"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
+        picker.click()
+        app.menuItems["CP437"].click()
+        let status = window.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "CP437", "CP437")).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(rows["Notes"].exists)
+    }
+}

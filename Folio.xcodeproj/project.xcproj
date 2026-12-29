@@ -24,13 +24,6 @@
       "version": {
         "version": "1.10.1"
       }
-    },
-    {
-      "kind": "remote",
-      "repository": "https://github.com/facebook/zstd.git",
-      "version": {
-        "version": "1.5.7"
-      }
     }
   ],
   "files": [
@@ -87,6 +80,22 @@
       "product": "Products/Folio.app",
       "product-type": "application",
       "build-phases": [
+        {
+          "kind": "script",
+          "name": "Build 7-Zip",
+          "input-paths": [
+            "$(SRCROOT)/ThirdParty/7zip/build.sh",
+            "$(SRCROOT)/ThirdParty/7zip/7z2606-src.tar.xz",
+            "$(SRCROOT)/ThirdParty/7zip/Bridge.cpp",
+            "$(SRCROOT)/ThirdParty/7zip/Bridge.h",
+            "$(SRCROOT)/ThirdParty/7zip/ZipPath.inc"
+          ],
+          "output-paths": [
+            "$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libFolioArchive.dylib"
+          ],
+          "shell": "/bin/bash",
+          "script": "/bin/bash \"$SRCROOT/ThirdParty/7zip/build.sh\""
+        },
         "compile-sources",
         "frameworks",
         "resources"
@@ -105,13 +114,6 @@
           "build-phase": {
             "build-phase": "frameworks"
           }
-        },
-        {
-          "package": "zstd",
-          "product-name": "libzstd",
-          "build-phase": {
-            "build-phase": "frameworks"
-          }
         }
       ],
       "build-settings": {
@@ -124,8 +126,10 @@
         "PRODUCT_BUNDLE_IDENTIFIER": "$(FOLIO_BUNDLE_IDENTIFIER)",
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "MARKETING_VERSION": "0.4.0",
-        "OTHER_LDFLAGS": "$(inherited) -larchive -lz",
-        "SWIFT_OBJC_BRIDGING_HEADER": "$(SRCROOT)/Folio/Platform/Folio-Bridging-Header.h"
+        "OTHER_LDFLAGS": "$(inherited) -licucore -lz -lFolioArchive",
+        "SWIFT_OBJC_BRIDGING_HEADER": "$(SRCROOT)/Folio/Platform/Folio-Bridging-Header.h",
+        "LIBRARY_SEARCH_PATHS": "$(inherited) \"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)\"",
+        "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/../Frameworks"
       }
     },
     {

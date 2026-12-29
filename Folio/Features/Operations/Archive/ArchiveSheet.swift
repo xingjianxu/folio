@@ -10,6 +10,7 @@ struct ArchiveSheet: View {
     @State private var locked = false
     @State private var inspectionFailed = false
     @State private var password = ""
+    @State private var confirmation = ""
     @State private var error: String?
     @State private var preview: ArchivePreview?
 
@@ -35,6 +36,14 @@ struct ArchiveSheet: View {
                     SecureField("密码", text: $password)
                         .accessibilityIdentifier("archivePassword")
                         .disabled(sending)
+                    if settings.encrypt {
+                        SecureField("确认密码", text: $confirmation)
+                            .accessibilityIdentifier("archivePasswordConfirmation")
+                            .disabled(sending)
+                        if !confirmation.isEmpty && !password.utf8.elementsEqual(confirmation.utf8) {
+                            Text("两次输入的密码不一致").font(.caption).foregroundStyle(.red)
+                        }
+                    }
                 }
             }
             if let error {
@@ -55,6 +64,8 @@ struct ArchiveSheet: View {
                     Button(operation.title) { Task { await submit() } }
                         .keyboardShortcut(.defaultAction)
                         .disabled(checking || sending || (locked || settings.encrypt) && password.isEmpty
+                                  || settings.encrypt && !password.utf8.elementsEqual(confirmation.utf8)
+                                  || operation.creates && !settings.perDirectory && settings.name.isEmpty
                                   || operation.needsTarget && destination == nil)
                         .accessibilityIdentifier("confirmArchive")
                 }
@@ -64,7 +75,12 @@ struct ArchiveSheet: View {
         .padding(18)
         .interactiveDismissDisabled(sending)
         .task { await inspectSelection() }
-        .onDisappear { password = "" }
+        .onChange(of: settings.encrypt) {
+            password = ""
+            confirmation = ""
+            settings.hideNames = false
+        }
+        .onDisappear { password = ""; confirmation = "" }
     }
 
     @ViewBuilder private var options: some View {
@@ -116,20 +132,46 @@ struct ArchiveSheet: View {
                 TextField("文件名", text: $settings.name).accessibilityIdentifier("archiveFilename")
             }
             HStack {
+                Picker("压缩格式", selection: Binding(get: { settings.format }, set: { settings.select($0) })) {
+                    ForEach(ArchiveFormat.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("archiveFormat")
+                if let first = settings.format.methods.first {
+                    Picker("算法", selection: Binding(get: { settings.method ?? first }, set: { settings.method = $0 })) {
+                        ForEach(settings.format.methods, id: \.self) { Text($0).tag($0) }
+                    }
+                    .disabled(settings.format.methods.count == 1 || settings.level == 0)
+                }
+            }
+            HStack {
                 Toggle("每个文件夹单独成包", isOn: $settings.perDirectory)
                 Spacer()
-                Stepper(settings.level == 0 ? "仅存储" : "压缩等级 \(settings.level)", value: $settings.level, in: 0...9)
+                if settings.format != .tar {
+                    Stepper(settings.level == 0 ? "仅存储" : "压缩等级 \(settings.level)", value: $settings.level,
+                            in: (settings.format.supportsEncryption ? 0 : 1)...9)
+                }
             }
-            Toggle("AES-256 加密（文件名仍可见）", isOn: $settings.encrypt)
-                .accessibilityIdentifier("archiveEncrypt")
-                .onChange(of: settings.encrypt) { password = "" }
-            HStack {
-                Text("每卷 KiB")
-                TextField("0", value: $settings.volumeKiB, format: .number.grouping(.never))
-                    .frame(width: 80)
-                Text(settings.volumeKiB == 0 ? "0 表示不分卷" : "整组写入 .parts 文件夹")
-                    .foregroundStyle(.secondary)
+            if settings.format.supportsEncryption {
+                HStack {
+                    Toggle("AES-256 加密", isOn: $settings.encrypt)
+                        .accessibilityIdentifier("archiveEncrypt")
+                    if settings.format == .seven {
+                        Toggle("加密文件名", isOn: $settings.hideNames)
+                            .disabled(!settings.encrypt)
+                            .accessibilityIdentifier("archiveEncryptNames")
+                    } else if settings.encrypt {
+                        Text("文件名仍可见").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    Text("每卷 KiB")
+                    TextField("0", value: $settings.volumeKiB, format: .number.grouping(.never))
+                        .frame(width: 80)
+                    Text(settings.volumeKiB == 0 ? "0 表示不分卷" : "整组写入 .parts 文件夹")
+                        .foregroundStyle(.secondary)
+                }
             }
+            Text("完成后自动校验压缩包").font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -190,6 +232,7 @@ struct ArchiveSheet: View {
         error = nil
         defer {
             password = ""
+            confirmation = ""
             sending = false
         }
         do {

@@ -139,7 +139,7 @@ struct ShortcutWindow {
         switch action {
         case .closeArchive, .archiveParent, .extract, .extractAll, .renameMember, .removeMembers,
              .previewMember, .addMembers: return false
-        case .openArchive, .zip, .compress, .compressShelf:
+        case .openArchive, .zip, .sevenZip, .compress, .compressShelf:
             guard context.hasDirectory, browser.localFiles?.context != nil else { return false }
             if action == .compressShelf { return context.presentation?.shelf?.current.entries.isEmpty == false }
             guard browser.resultSelection == nil, browser.selectionIsCurrent else { return false }
@@ -229,7 +229,7 @@ struct ShortcutWindow {
                 shelf.showsPopover = false
                 shelf.transfer = transfer
             }
-        case .openArchive, .zip, .compress, .compressShelf, .closeArchive, .archiveParent, .extract, .extractAll,
+        case .openArchive, .zip, .sevenZip, .compress, .compressShelf, .closeArchive, .archiveParent, .extract, .extractAll,
              .renameMember, .removeMembers, .previewMember, .addMembers:
             browser.performArchive(action, layout: layout, shelf: context.presentation?.shelf)
         case .newTab: pane.addTab()

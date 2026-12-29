@@ -16,7 +16,7 @@ import uuid
 SCRIPTS = Path(__file__).resolve().parent
 REPO = SCRIPTS.parents[1]
 PROJECT = 'Folio.xcodeproj'
-GUEST_INPUTS = (PROJECT, 'Folio', 'FolioTests', 'FolioUITests')
+GUEST_INPUTS = (PROJECT, 'Folio', 'FolioTests', 'FolioUITests', 'ThirdParty')
 NAMES = ('folio', 'folio-2')
 IDLE_SECONDS = 15 * 60
 TART = 'tart'
