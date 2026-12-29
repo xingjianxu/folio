@@ -6,10 +6,87 @@ import Testing
 
 @MainActor
 struct ContextMenuTests {
-    private func table(_ browser: BrowserState, items: [BrowserItem]? = nil) -> NativeFileTable {
+    private func table(_ browser: BrowserState, items: [BrowserItem]? = nil,
+                       groups: [GroupedBrowserRow]? = nil) -> NativeFileTable {
         NativeFileTable(browser: browser, viewport: BrowserViewport(), listing: browser.listing,
-                        items: items ?? browser.visibleItems, groups: nil, outline: nil, label: "Test",
+                        items: items ?? browser.visibleItems, groups: groups, outline: nil, label: "Test",
                         metrics: .init(rowHeight: 28, spacing: 0)) { _ in AnyView(EmptyView()) }
+    }
+
+    @Test func menuHighlightUsesDisplayedNeighborsAndStopsAtGroupHeaders() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.txt"]) { browser, _ in
+            browser.groupSpec = GroupSpec(levels: [.asc(.kind)])
+            let groups = browser.groupedSnapshot(for: browser.visibleItems).visibleRows(collapsedPaths: [])
+            let display = table(browser, groups: groups)
+            let folder = try #require(browser.visibleItems.first { $0.kind == .directory })
+            let file = try #require(browser.visibleItems.first { $0.kind == .file })
+            browser.select(Set(browser.visibleItems.map(\.id)))
+            let target = try #require(ContextMenuTarget(browser: browser, item: file, layout: nil, presentation: nil))
+            let rows = try #require(FileMenuRows(target))
+            let folderIndex = try #require(display.index(of: .resource(folder.id)))
+            let isolated = try #require(rows.segment(at: folderIndex, in: display))
+            #expect(isolated.starts && isolated.ends && isolated.selected)
+            #expect(rows.segment(at: folderIndex - 1, in: display) == nil)
+            let files = groups.indices.filter { display.item(at: $0)?.kind == .file }
+            try #require(files.count == 2)
+            let first = try #require(rows.segment(at: files[0], in: display))
+            let last = try #require(rows.segment(at: files[1], in: display))
+            #expect(first.starts && !first.ends && !last.starts && last.ends)
+            let blank = try #require(ContextMenuTarget(browser: browser, item: nil, layout: nil, presentation: nil))
+            #expect(FileMenuRows(blank) == nil)
+            browser.retryLoad()
+            await browser.loadPending()
+            #expect(rows.segment(at: folderIndex, in: display) == nil)
+            #expect(rows.segment(at: folderIndex, in: table(browser, groups: groups)) == nil)
+        }
+    }
+
+    @Test func menuHighlightRespectsVirtualExclusionsAndUnloadedRows() async throws {
+        let names = (0...DirectoryWindow.selectionLimit).map { "File-\($0).txt" }
+        try await LocalBrowserFixture.withBrowser(files: names) { browser, _ in
+            browser.useSelectionTool(.all)
+            let first = try #require(browser.item(at: 0))
+            let second = try #require(browser.item(at: 1))
+            browser.updateResult([1], selected: false, focus: first.id)
+            let display = table(browser)
+            let all = try #require(ContextMenuTarget(browser: browser, item: first, layout: nil, presentation: nil))
+            try #require(all.result != nil && all.items.isEmpty)
+            let rows = try #require(FileMenuRows(all))
+            let start = try #require(rows.segment(at: 0, in: display))
+            #expect(start.starts && start.ends && start.selected)
+            #expect(rows.segment(at: 1, in: display) == nil)
+            let next = try #require(rows.segment(at: 2, in: display))
+            #expect(next.starts && !next.ends && next.selected)
+            let missing = try #require((0..<display.count).first { display.item(at: $0) == nil })
+            #expect(rows.segment(at: missing, in: display) == nil)
+            let outside = try #require(ContextMenuTarget(browser: browser, item: second, layout: nil, presentation: nil))
+            let single = try #require(FileMenuRows(outside))
+            #expect(single.segment(at: 0, in: display) == nil)
+            let excluded = try #require(single.segment(at: 1, in: display))
+            #expect(excluded.starts && excluded.ends && !excluded.selected)
+        }
+    }
+
+    @Test func menuBorderFollowsChecksIndependentlyOfNativeFocus() throws {
+        let browser = BrowserState()
+        let items = Array(browser.visibleItems.prefix(3))
+        try #require(items.count == 3)
+        for mode in [BrowserSelectionMode.checkbox, .professional] {
+            browser.selectionMode = mode
+            browser.select([items[0].id, items[1].id], focus: items[1].id)
+            let display = table(browser)
+            let target = try #require(ContextMenuTarget(browser: browser, item: items[0], layout: nil, presentation: nil))
+            let rows = try #require(FileMenuRows(target))
+            #expect(display.selection == IndexSet(integer: 1))
+            #expect(rows.segment(at: 0, in: display)?.borderWidth == 1)
+            #expect(rows.segment(at: 1, in: display)?.borderWidth == 1)
+            browser.focusRow(items[2].id)
+            let other = try #require(ContextMenuTarget(browser: browser, item: items[2], layout: nil, presentation: nil))
+            let single = try #require(FileMenuRows(other))
+            #expect(display.selection == IndexSet(integer: 2))
+            #expect(single.segment(at: 2, in: display)?.borderWidth == 2)
+            #expect(single.segment(at: 0, in: display) == nil)
+        }
     }
 
     @Test func filteredProjectionRightClickRetainsTheDisplayedResource() async throws {

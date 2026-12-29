@@ -182,6 +182,14 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     private var nextID = 0
     private static let animatedRowLimit = 4096
     private static let cell = NSUserInterfaceItemIdentifier("file")
+    var menuRows: FileMenuRows? {
+        didSet {
+            guard let source, menuRows != nil || oldValue != nil else { return }
+            enumerateAvailableRowViews { row, index in
+                (row as? FileMenuRowView)?.segment = self.menuRows?.segment(at: index, in: source)
+            }
+        }
+    }
 
     func configure() {
         let column = NSTableColumn(identifier: Self.cell)
@@ -250,6 +258,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
             enumerateAvailableRowViews { row, index in
                 guard index >= 0, index < next.count,
                       let cell = row.view(atColumn: 0) as? FileCell else { return }
+                (row as? FileMenuRowView)?.segment = self.menuRows?.segment(at: index, in: next)
                 cell.host.rootView = self.root(at: index)
             }
         }
@@ -357,6 +366,15 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
             .environment(\.rowFormatting, source.formatting)
             .environment(\.folioTheme, source.theme)
             .environment(\.folioRowMetrics, source.metrics))
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+        guard let source, let index = position(of: item) else { return nil }
+        let row = makeView(withIdentifier: FileMenuRowView.reuseID, owner: self) as? FileMenuRowView
+            ?? FileMenuRowView()
+        row.identifier = FileMenuRowView.reuseID
+        row.segment = menuRows?.segment(at: index, in: source)
+        return row
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {

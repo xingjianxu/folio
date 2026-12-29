@@ -153,7 +153,12 @@ struct FileContextMenu: NSViewRepresentable {
                                 shortcuts: window?.isKeyWindow == true ? .current : nil,
                                 listHasFocus: source?.listHasFocus == true).makeMenu()
             self.target = menu.allowsContextMenuPlugIns ? target : nil
-            defer { self.target = nil }
+            let outline = source?.gridItems == nil ? source?.viewport?.table as? BrowserOutline : nil
+            outline?.menuRows = FileMenuRows(target)
+            defer {
+                outline?.menuRows = nil
+                self.target = nil
+            }
             NSMenu.popUpContextMenu(menu, with: event, for: self)
         }
 
