@@ -23,6 +23,8 @@ struct FileMenuRows {
         reservesDisclosure = browser.outlineEnabled && (result != nil || target.items.contains { $0.kind == .directory })
     }
 
+    nonisolated static func borderWidth(selected: Bool) -> CGFloat { selected ? 1 : 2 }
+
     struct Segment: Equatable {
         let starts: Bool
         let ends: Bool
@@ -30,7 +32,7 @@ struct FileMenuRows {
         let separatesFocus: Bool
         let horizontalInset: CGFloat
 
-        var borderWidth: CGFloat { selected ? 1 : 2 }
+        var borderWidth: CGFloat { FileMenuRows.borderWidth(selected: selected) }
     }
 
     func segment(at row: Int, in table: NativeFileTable) -> Segment? {

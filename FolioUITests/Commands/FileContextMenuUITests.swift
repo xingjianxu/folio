@@ -28,6 +28,33 @@ final class FileContextMenuUITests: XCTestCase {
                        "\(item.title) 快捷键栏有 \(strokes) 列笔画，截图 \(width) × \(height)", file: file, line: line)
     }
 
+    // Measure visible artwork, excluding the transparent edges of the folder
+    // and the larger hit area of the disclosure button.
+    private func checkDisclosureGaps(_ row: XCUIElement, innerEdge: CGFloat,
+                                     file: StaticString = #filePath, line: UInt = #line) throws {
+        let image = try XCTUnwrap(NSBitmapImageRep(data: row.screenshot().pngRepresentation))
+        let scale = CGFloat(image.pixelsHigh) / row.frame.height
+        let mid = image.pixelsHigh / 2
+        func color(_ x: Int, _ y: Int) throws -> NSColor {
+            try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+        }
+        let background = try color(Int(27 * scale), mid)
+        func visible(_ x: Int, _ y: Int) throws -> Bool {
+            let pixel = try color(x, y)
+            return max(abs(pixel.redComponent - background.redComponent),
+                       abs(pixel.greenComponent - background.greenComponent),
+                       abs(pixel.blueComponent - background.blueComponent)) > 0.15
+        }
+        let band = (mid - Int(5 * scale))..<(mid + Int(5 * scale))
+        let arrow = try (Int(10 * scale)..<Int(26 * scale)).filter { x in
+            try band.contains { try visible(x, $0) }
+        }
+        let icon = try XCTUnwrap((Int(28 * scale)..<Int(38 * scale)).first { try visible($0, mid) })
+        let left = try XCTUnwrap(arrow.first) - Int(innerEdge * scale)
+        let right = try icon - XCTUnwrap(arrow.last) - 1
+        XCTAssertEqual(left, right, accuracy: 1, "展开箭头两侧的可见间距（像素）", file: file, line: line)
+    }
+
     func testMenuOutlinesFilesAndFoldersWithoutReplacingSelection() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
@@ -87,6 +114,7 @@ final class FileContextMenuUITests: XCTestCase {
         let inset = [true, false, true, false, true]
         XCTAssertEqual(try stripe(folder), outlined, "未选中目录")
         XCTAssertEqual(try stripe(folder, leading: true), [true, true, false, false], "目录边框避开展开箭头")
+        try checkDisclosureGaps(folder, innerEdge: 6)
         XCTAssertEqual(try stripe(a), selected, "原选区")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(window.menuItems["打开文件夹"].waitForNonExistence(timeout: 3))
@@ -101,6 +129,7 @@ final class FileContextMenuUITests: XCTestCase {
         folder.rightClick()
         XCTAssertTrue(window.menuItems["打开文件夹"].waitForExistence(timeout: 3))
         XCTAssertEqual(try stripe(folder), inset, "已选中目录")
+        try checkDisclosureGaps(folder, innerEdge: 5)
         let leadingInset = [true, false, false, true]
         XCTAssertEqual(try stripe(folder, leading: true), leadingInset, "选中底色包住展开箭头")
         app.typeKey(.escape, modifierFlags: [])
@@ -129,6 +158,14 @@ final class FileContextMenuUITests: XCTestCase {
         XCTAssertEqual(try stripe(child), outlined, "展开目录中的文件")
         XCTAssertEqual(try stripe(folder), selected, "选区外右键保留原多选")
         app.typeKey(.escape, modifierFlags: [])
+
+        for target in [a, folder] {
+            target.click()
+            folder.rightClick()
+            XCTAssertTrue(window.menuItems["打开文件夹"].waitForExistence(timeout: 3))
+            try checkDisclosureGaps(folder, innerEdge: folder.isSelected ? 5 : 6)
+            app.typeKey(.escape, modifierFlags: [])
+        }
     }
 
     func testDirectoryMenuOpensNewTabAndRightPaneWithoutReplacingSelection() throws {

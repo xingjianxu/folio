@@ -36,6 +36,9 @@ final class FileOutlineUITests: XCTestCase {
         XCTAssertTrue(disclosure.waitForExistence(timeout: 4), window.debugDescription)
         // The icon starts after the gap and the label's leading padding.
         let nameHeader = window.staticTexts["名称"]
+        let left = rows.containing(.staticText, identifier: "Design").firstMatch.frame.minX
+        XCTAssertEqual(disclosure.frame.midX - left, 18, accuracy: 0.5)
+        XCTAssertEqual(nameHeader.frame.minX - left, 31, accuracy: 0.5)
         XCTAssertEqual(nameHeader.frame.minX, disclosure.frame.maxX + 6, accuracy: 1)
         XCTAssertEqual(design.frame.minX, root.frame.minX, accuracy: 1)
         // A click near the moved button's right edge still expands the folder.
@@ -43,7 +46,7 @@ final class FileOutlineUITests: XCTestCase {
         XCTAssertTrue(draft.waitForExistence(timeout: 5), window.debugDescription)
         XCTAssertTrue(selected("root.txt"))
         XCTAssertFalse(selected("Design"))
-        XCTAssertGreaterThan(draft.frame.minX, design.frame.minX)
+        XCTAssertEqual(draft.frame.minX - design.frame.minX, 15, accuracy: 1)
         nested.click()
         let leaf = rows.staticTexts["leaf.txt"]
         XCTAssertTrue(leaf.waitForExistence(timeout: 5))
