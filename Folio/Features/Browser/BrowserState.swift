@@ -1294,7 +1294,7 @@ extension BrowserState {
     }
 
     var tabTitle: String? {
-        directory?.name ?? restoring.map { BreadcrumbPath(location: $0.location).components.last?.name ?? "位置不可用" }
+        directory?.name ?? restoring.map { BreadcrumbPath(location: $0.location).components.last?.displayName ?? "位置不可用" }
     }
 
     var canReturnToStart: Bool { restoring != nil && failedRequest != nil }

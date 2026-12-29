@@ -65,9 +65,9 @@ struct CopyAsSelection {
     func values(_ format: CopyAsFormat) -> [String]? {
         switch format {
         case .name:
-            return items.map(\.name)
+            return items.map(\.fileName)
         case .stem:
-            return items.map { $0.kind == .directory ? $0.name : ($0.name as NSString).deletingPathExtension }
+            return items.map { $0.kind == .directory ? $0.fileName : ($0.name as NSString).deletingPathExtension }
         case .relativePath:
             guard let base, let urls else { return nil }
             let parts = (base as NSString).pathComponents

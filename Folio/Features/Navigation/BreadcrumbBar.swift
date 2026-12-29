@@ -126,12 +126,13 @@ struct BreadcrumbBar: View {
 
     private func component(_ place: BreadcrumbPath.Place, path: BreadcrumbPath, home: Bool, width: CGFloat) -> some View {
         let current = place.location == browser.currentLocation
+        let title = current ? browser.directory?.name ?? place.displayName : place.displayName
         return Button { browser.navigate(to: place.location) } label: {
             Group {
                 if home {
                     Image(systemName: "house.fill")
                 } else {
-                    Text(place.name).lineLimit(1).truncationMode(.middle)
+                    Text(title).lineLimit(1).truncationMode(.middle)
                 }
             }
             .font(.system(size: 13, weight: current ? .semibold : .medium))
@@ -141,7 +142,7 @@ struct BreadcrumbBar: View {
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel(place.name)
+        .accessibilityLabel(title)
         .help(BreadcrumbPath(location: place.location).text)
         #if os(macOS)
         .background {

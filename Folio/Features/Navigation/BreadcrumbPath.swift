@@ -1,5 +1,12 @@
 import Foundation
 
+extension SampleDirectorySource.Place {
+    var displayName: String {
+        guard let path = location.fileLocation?.address.local.path else { return name }
+        return LocalFiles.directoryDisplayName(name, at: String(decoding: path, as: UTF8.self))
+    }
+}
+
 struct BreadcrumbPath {
     typealias Place = SampleDirectorySource.Place
 

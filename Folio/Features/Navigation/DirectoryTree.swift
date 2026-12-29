@@ -32,7 +32,7 @@ final class DirectoryTree {
         roots = locations.compactMap { location in
             guard seen.insert(location).inserted else { return nil }
             return previous.removeValue(forKey: location) ?? Node(
-                location: location, name: BreadcrumbPath(location: location).components.last?.name ?? location.id
+                location: location, name: BreadcrumbPath(location: location).components.last?.displayName ?? location.id
             )
         }
         for removed in previous.values { removed.collapse() }

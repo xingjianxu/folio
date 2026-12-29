@@ -51,7 +51,7 @@ private actor DirectoryWalk {
                 case .directory:
                     let relative = Data(item.address.local.path.dropFirst(LocalFiles.path(of: root).count + (root.path == "/" ? 0 : 1)))
                     if options.excludedDirectories.contains(relative) ||
-                        options.excludedDirectories.contains(Data(item.displayName.utf8)) { continue }
+                        options.excludedDirectories.contains(Data(url.lastPathComponent.utf8)) { continue }
                     folders.append((url, depth + 1))
                     if options.mode == .files { continue }
                     if options.mode == .emptyDirectories {

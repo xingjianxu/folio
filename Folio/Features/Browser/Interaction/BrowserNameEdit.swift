@@ -79,7 +79,7 @@ final class BrowserNameEdit: Identifiable {
         location = directory.location
         self.item = command == .rename ? item : nil
         templateCandidate = command == .rename ? nil : item.flatMap(StaticTemplate.init)
-        name = self.item?.name ?? ""
+        name = self.item?.fileName ?? ""
     }
 
     private func intent(in browser: BrowserState) throws -> FileAction {

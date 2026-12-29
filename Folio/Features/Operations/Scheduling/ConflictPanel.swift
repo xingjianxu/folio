@@ -149,7 +149,7 @@ private struct ConflictEditor: View {
     @State private var name = ""
 
     private var validName: Bool {
-        !["", ".", "..", target.displayName].contains(name) && !name.contains("/") && !name.contains("\0")
+        !["", ".", "..", target.fileName].contains(name) && !name.contains("/") && !name.contains("\0")
     }
 
     var body: some View {
