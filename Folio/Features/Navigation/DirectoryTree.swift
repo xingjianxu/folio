@@ -7,6 +7,12 @@ import Observation
 final class DirectoryTree {
     enum Mode { case followActivePane, independent }
 
+    struct Visibility: Equatable {
+        var showsHiddenItems = false
+        var settings = VisibilitySettings()
+    }
+
+    private(set) var visibility = Visibility()
     private(set) var roots: [Node] = []
     private(set) var mode: Mode = .followActivePane
     private(set) var selectedLocation: BrowserLocation?
@@ -32,12 +38,27 @@ final class DirectoryTree {
         roots = locations.compactMap { location in
             guard seen.insert(location).inserted else { return nil }
             return previous.removeValue(forKey: location) ?? Node(
-                location: location, name: BreadcrumbPath(location: location).components.last?.displayName ?? location.id
+                location: location, name: BreadcrumbPath(location: location).components.last?.displayName ?? location.id,
+                visibility: visibility
             )
         }
         for removed in previous.values { removed.collapse() }
         if let lockedRoot, !previous.isEmpty,
            previous.values.contains(where: { $0.contains(lockedRoot) }) {
+            self.lockedRoot = nil
+        }
+    }
+
+    func applyVisibility(_ next: Visibility, using client: (any DirectoryClient)?) async {
+        guard next != visibility else { return }
+        visibility = next
+        // Invalidate every outstanding read before awaiting the first new snapshot.
+        for root in roots { root.invalidateVisibility(next, preserving: lockedRoot) }
+        for root in roots {
+            guard visibility == next else { return }
+            await root.refreshIfNeeded(using: client)
+        }
+        if visibility == next, let lockedRoot, !roots.contains(where: { $0.contains(lockedRoot) }) {
             self.lockedRoot = nil
         }
     }
@@ -130,7 +151,11 @@ final class DirectoryTree {
         private(set) var warning: String?
         private var requestID: UUID?
         @ObservationIgnored private var loading: Task<Void, Never>?
-        private var loaded = false
+        private var visibility: Visibility
+        private enum Cache { case empty, stale, loaded }
+        private var cache = Cache.empty
+        // Keep state for filtered branches, but never expose them to search or reveal.
+        private var remembered: [BrowserLocation: Node] = [:]
         private let reference: SavedResource?
         var objectID: String? { reference?.reference.id.objectID }
         private let ancestors: Set<String>
@@ -138,7 +163,8 @@ final class DirectoryTree {
         var isLoading: Bool { requestID != nil }
 
         fileprivate init(location: BrowserLocation, name: String, reference: SavedResource? = nil,
-                         ancestors: Set<String> = []) {
+                         ancestors: Set<String> = [], visibility: Visibility = Visibility()) {
+            self.visibility = visibility
             self.location = location
             self.name = name
             self.reference = reference
@@ -173,24 +199,55 @@ final class DirectoryTree {
             for child in children where child.isExpanded { child.invalidateRequests() }
         }
 
+        fileprivate func invalidateVisibility(_ next: Visibility, preserving lock: Node? = nil) {
+            guard location.fileLocation != nil else { return }
+            visibility = next
+            if cache == .loaded || isLoading || isExpanded { cache = .stale }
+            requestID = nil
+            loading?.cancel()
+            loading = nil
+            for child in children where child.cache != .empty || child.isLoading || child.isExpanded || child === lock {
+                child.invalidateVisibility(next, preserving: lock)
+                remembered[child.location] = child
+            }
+            children = []
+        }
+
+        fileprivate func refreshIfNeeded(using client: (any DirectoryClient)?) async {
+            guard cache == .stale else { return }
+            await read(using: client)
+        }
+
         func expand(using client: (any DirectoryClient)? = nil, revealing child: BrowserLocation? = nil) async {
             guard !Task.isCancelled else { return }
             isExpanded = true
             // A fresh pane snapshot may include a directory created since this
             // level was cached. Refresh that level alone when it lacks the path.
-            if loaded {
+            if cache == .loaded {
                 guard let child, !children.contains(where: { $0.location == child }) else { return }
-                loaded = false
+                cache = .empty
             }
+            await read(using: client)
+        }
+
+        private func read(using client: (any DirectoryClient)?) async {
             // A pane switch can need the same ancestor as an in-flight reveal.
             // Share its read, but let each caller independently stop its walk.
             if let loading { return await loading.value }
+            cache = .empty
             let request = UUID()
             requestID = request
             errorMessage = nil
             let task = Task { await load(request, using: client) }
             loading = task
             await task.value
+            guard !task.isCancelled, cache == .loaded else { return }
+            // Refresh only previously loaded levels, without expanding folded branches.
+            let settings = visibility
+            for child in children where child.cache == .stale {
+                guard visibility == settings else { return }
+                await child.refreshIfNeeded(using: client)
+            }
         }
 
         private func load(_ request: UUID, using client: (any DirectoryClient)?) async {
@@ -209,7 +266,8 @@ final class DirectoryTree {
                     children = places.map { Node(location: $0.location, name: $0.name) }
                 } else {
                     guard let client else { throw DirectoryFailure("当前目录不可用。") }
-                    let query = DirectoryQuery(location: location, ascending: true, text: "", locate: false)
+                    let query = DirectoryQuery(location: location, ascending: true, text: "", locate: false,
+                                               excludeHidden: !visibility.showsHiddenItems, visibility: visibility.settings)
                     let directory = try await client.list(query)
                     try checkCurrent(request)
                     guard directory.location == location,
@@ -223,7 +281,8 @@ final class DirectoryTree {
                     lineage.insert(resource.id.objectID)
                     var seen: Set<BrowserLocation> = []
                     var folders: [Node] = []
-                    let previous = Dictionary(uniqueKeysWithValues: children.map { ($0.location, $0) })
+                    var previous = remembered
+                    for child in children { previous[child.location] = child }
                     func append(_ items: [BrowserItem]) {
                         for item in items {
                             // Symlinks are leaves in the directory listing. Also reject
@@ -234,11 +293,12 @@ final class DirectoryTree {
                                   !lineage.contains(resource.id.objectID),
                                   let reference = try? SavedResource(resource),
                                   seen.insert(child).inserted else { continue }
-                            if let old = previous[child], old.reference == reference, old.name == item.name {
+                            if let old = previous.removeValue(forKey: child),
+                               old.reference == reference, old.name == item.name {
                                 folders.append(old)
                             } else {
                                 folders.append(Node(location: child, name: item.name,
-                                                    reference: reference, ancestors: lineage))
+                                                    reference: reference, ancestors: lineage, visibility: visibility))
                             }
                         }
                     }
@@ -255,10 +315,14 @@ final class DirectoryTree {
                             append(block)
                         }
                     }
+                    for folder in folders where folder.visibility != visibility {
+                        folder.invalidateVisibility(visibility)
+                    }
+                    remembered = query.excludeHidden ? previous.filter { $0.value.cache == .stale } : [:]
                     children = folders
                     warning = directory.warning
                 }
-                loaded = true
+                cache = .loaded
             } catch {
                 guard requestID == request else { return }
                 if Task.isCancelled || error is CancellationError {
