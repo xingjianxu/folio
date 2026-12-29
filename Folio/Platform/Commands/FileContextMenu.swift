@@ -195,6 +195,17 @@ struct FileMenu {
             menu.addItem(.sectionHeader(title: items.count == 1 ? first.name : "已选择 \(items.count) 项"))
         }
         let selection = CopyAsSelection(items: items, location: target.context.browser.currentLocation)
+        if target.context.browser.showsRecentFiles, let selection {
+            if items.count == 1, let resource = items.first?.resource {
+                menu.addItem(ActionItem("前往原位置", enabled: target.isCurrent) {
+                    if target.isCurrent { target.context.browser.locateReferencedResource(resource) }
+                })
+            }
+            menu.addItem(ActionItem("复制路径", enabled: target.isCurrent && selection.supports(.path)) {
+                if target.isCurrent { selection.copy(.path) }
+            })
+            menu.addItem(.separator())
+        }
         menu.addActions(from: layout) { menuItems($0, selection: selection) }
         return menu
     }

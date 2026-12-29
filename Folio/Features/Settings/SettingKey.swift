@@ -103,6 +103,7 @@ enum SettingKey: String, CaseIterable, Identifiable {
     case reduceMotion = "appearance.reduceMotion"
     case sidebarFavorites = "layout.sidebarFavorites"
     case sidebarPins = "layout.sidebarPins"
+    case sidebarRecentFiles = "layout.sidebarRecentFiles"
     case sidebarCollections = "layout.sidebarCollections"
     case sidebarLocations = "layout.sidebarLocations"
     case locationItems = "layout.locationItems"
@@ -158,6 +159,7 @@ enum SettingKey: String, CaseIterable, Identifiable {
         case .reduceMotion: .init(.appearance, "减少动态效果", .toggle(false))
         case .sidebarFavorites: .init(.layout, "显示收藏夹", .toggle(true))
         case .sidebarPins: .init(.layout, "显示已置顶", .toggle(true))
+        case .sidebarRecentFiles: .init(.layout, "显示最近使用", .toggle(true))
         case .sidebarCollections: .init(.layout, "显示集合", .toggle(true))
         case .sidebarLocations: .init(.layout, "显示位置", .toggle(true))
         case .locationItems: .init(.layout, "位置项目", .locationItems)

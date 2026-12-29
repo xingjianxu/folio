@@ -46,6 +46,9 @@ struct SidebarView: View {
                     SidebarPins(browser: browser, workspace: space.id)
                         .id(space.id)
                 }
+                if profile[.sidebarRecentFiles] == .flag(true), let context = browser.localFiles?.context {
+                    SidebarRecentFiles(browser: browser, context: context)
+                }
                 if profile[.sidebarCollections] == .flag(true) { collectionList }
                 if profile[.sidebarLocations] == .flag(true) {
                     section(.locations, "位置") { locations }

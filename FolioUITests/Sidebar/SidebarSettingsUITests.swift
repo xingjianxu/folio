@@ -26,6 +26,7 @@ final class SidebarSettingsUITests: XCTestCase {
         let panels = [
             ("layout.sidebarFavorites", "sidebar.section.favorites"),
             ("layout.sidebarPins", "sidebar.section.pins"),
+            ("layout.sidebarRecentFiles", "sidebar.section.recentFiles"),
             ("layout.sidebarCollections", "sidebar.section.collections"),
             ("layout.sidebarLocations", "sidebar.section.locations"),
             ("layout.sidebarTree", "sidebar.section.tree"),

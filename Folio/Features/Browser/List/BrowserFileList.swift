@@ -37,6 +37,7 @@ struct BrowserFileList: View {
     @State private var input: BrowserFilterInput?
     @State private var quickLook: LocalPreview?
     #endif
+    @State private var groupDate = Date.now
     @State private var composition = ""
     @State private var preview: SamplePreview?
     #if os(macOS)
@@ -55,9 +56,7 @@ struct BrowserFileList: View {
         let headerInset = FolioVisualStyle.Spacing.large
         #endif
         GeometryReader { geometry in
-            let groupedSnapshot = (browser.groupSpec.isGrouped && browser.canSortAndGroupLocally)
-                ? browser.groupedSnapshot(for: items)
-                : nil
+            let groupedSnapshot = snapshot
             let plan = listLayout(width: geometry.size.width)
             let grid = BrowserGridLayout(kind: browser.presentedKind,
                                          size: browser.iconSize, width: geometry.size.width)
@@ -100,7 +99,7 @@ struct BrowserFileList: View {
                 .background(theme.bar.style)
                 .accessibilityAddTraits(.isHeader)
                 Divider()
-                if let groupedSnapshot {
+                if let groupedSnapshot, !browser.showsRecentFiles {
                     ActiveGroupBar(browser: browser, snapshot: groupedSnapshot)
                     Divider()
                 }
@@ -357,6 +356,9 @@ struct BrowserFileList: View {
             horizontalOffset = 0
         }
         #endif
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            groupDate = .now
+        }
         .onChange(of: listColumns) { horizontalOffset = 0 }
     }
 
@@ -736,9 +738,16 @@ struct BrowserFileList: View {
         return Text(title)
     }
 
+    private var snapshot: GroupedSnapshot? {
+        if browser.showsRecentFiles { return .recentFiles(items, now: groupDate) }
+        guard browser.groupSpec.isGrouped && browser.canSortAndGroupLocally else { return nil }
+        return browser.groupedSnapshot(for: items)
+    }
+
     // Keep the initial responsive layout. Shift-wheel reveals only the
     // columns hidden at this width, moving header and rows together.
     private var listColumns: [FileListColumn] {
+        if browser.showsRecentFiles { return [] }
         if browser.viewSource == nil { return FileViewConfiguration(columns: browser.viewColumns).listColumns }
         return browser.viewConfiguration.listColumns
     }
@@ -783,7 +792,7 @@ struct BrowserFileList: View {
                             #endif
                         }
                         .foregroundStyle(.primary)
-                        .help(item.name)
+                        .help(item.recentFile?.url.path ?? item.name)
                     }
                     if let tags {
                         ListTagMarks(tags: tags.tags(for: item), showsSymbols: theme.marksSelection)
@@ -799,6 +808,8 @@ struct BrowserFileList: View {
                     style.badgeImage(for: item)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            } else if browser.showsRecentFiles {
+                Text("名称").frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HStack(spacing: FolioVisualStyle.Spacing.small) {
                     sortableColumnHeader(title: "名称", columnID: "name", key: .name(), alignment: .leading)
@@ -832,6 +843,9 @@ struct BrowserFileList: View {
                 }
                 .frame(width: plan.width * 0.43, alignment: .leading)
                 .modifier(rule)
+            }
+            if browser.showsRecentFiles {
+                RecentFileColumns(item: item, width: plan.width, rule: rule)
             }
             ForEach(plan.shown) { column in
                 let trailing = column.id == .standard(.size) || column.id == .standard(.modified)

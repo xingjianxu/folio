@@ -15,6 +15,7 @@ final class FolioContext {
     lazy var operations = FileOperations(context: self)
     lazy var manualOrders = ManualOrderStore(fileURL: dataDirectory.appending(path: "manual-order.json"))
     lazy var information = FileInformation(context: self)
+    lazy var recentFiles = RecentFiles.live()
 
     init(dataDirectory: URL, initialDirectory: URL = .homeDirectory) {
         self.dataDirectory = dataDirectory

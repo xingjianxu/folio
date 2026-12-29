@@ -47,7 +47,7 @@ struct CollectionBrowserBar: View {
         .padding(.horizontal, FolioVisualStyle.Spacing.medium)
         .padding(.vertical, 5)
         .disabled(saving || browser.requestID != nil || browser.failedLocation != nil)
-        .task(id: collectionID) { await browser.observeCollectionPins() }
+        .task(id: ObjectIdentifier(browser)) { await browser.observeCollectionPins() }
         .sheet(isPresented: $showsRule) {
             CollectionRuleSheet(collection: snapshot.collection) { json in
                 guard let localFiles = browser.localFiles, browser.collectionID == collectionID else {

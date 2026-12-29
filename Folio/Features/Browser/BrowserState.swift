@@ -48,6 +48,7 @@ final class BrowserState {
         let location: BrowserLocation?
         let move: Move
         var origin: FolioResource?
+        var openRecent: BrowserOpen.Method?
         var switchingView = false
         var favorite: FavoriteNavigation?
         var expectedDirectory: SavedResource?
@@ -81,6 +82,8 @@ final class BrowserState {
         listing = DirectoryListing(next)
         if previous != next?.location {
             observedCollectionPins = nil
+            // Retire the old archive before a shortcut can open a new one.
+            archive = nil
             outlineSelectionStale = false
             outline.remembered.removeAll()
         }
@@ -216,7 +219,7 @@ final class BrowserState {
             selectedRows = parent.selectedRows
             namedViewID = parent.namedViewID
             ordinaryView = parent.ordinaryView
-            if directory?.cursor != nil { subscriptionID = UUID() }
+            if directory?.canObserve == true { subscriptionID = UUID() }
         }
     }
 
@@ -327,7 +330,7 @@ final class BrowserState {
     var canGoForward: Bool { !forwardStack.isEmpty }
 
     var canSortAndGroupLocally: Bool {
-        currentLocation != nil && listing.version == nil && flatOptions == nil
+        currentLocation != nil && listing.version == nil && flatOptions == nil && !showsRecentFiles
     }
 
     var sortedItems: [BrowserItem] {
@@ -335,7 +338,7 @@ final class BrowserState {
             guard let directory else { return [] }
             // Virtual row indices belong to a versioned directory result. Never
             // reorder only the pages that happen to be resident.
-            guard directory.window == nil, flatOptions == nil else { return directory.items }
+            guard directory.window == nil, flatOptions == nil, !showsRecentFiles else { return directory.items }
             if directory.collection != nil {
                 guard !sortSpec.isDefault else { return directory.items }
                 return sortSpec.apply(to: directory.items, manualOrder: manualOrder)
@@ -615,7 +618,8 @@ final class BrowserState {
 
     @discardableResult
     func navigate(to location: BrowserLocation) -> Bool {
-        load(location, move: .visit)
+        if location.isRecentFiles { prepareRecentVisit() }
+        return load(location, move: .visit)
     }
 
     var isRefreshingCurrentDirectory: Bool {
@@ -666,6 +670,19 @@ final class BrowserState {
         return load(location, move: .forward)
     }
 
+    private func prepareRecentVisit() {
+        guard showsRecentFiles else { return }
+        archive = nil
+        filterQuery = ""
+    }
+
+    @MainActor
+    func showRecentFile(_ resource: FolioResource, open: BrowserOpen.Method? = nil) {
+        guard let source = localFiles?.context.source, resource.id.source == source else { return }
+        prepareRecentVisit()
+        enqueue(Request(location: .recentFiles(source: source), move: .visit, origin: resource, openRecent: open))
+    }
+
     func refreshCollection(afterEditing item: BrowserItem, label: String) {
         guard collectionID != nil, requestID == nil, failedLocation == nil else { return }
         boardNotice = nil
@@ -681,7 +698,7 @@ final class BrowserState {
                 _ = load(location, move: failedRequest.move)
             }
         } else if isLive || directory?.warning != nil, let currentLocation {
-            navigate(to: currentLocation)
+            _ = load(currentLocation, move: .visit)
         }
     }
 
@@ -764,6 +781,7 @@ final class BrowserState {
             $0.resource?.id == output.id && $0.resource?.address == output.address
         }) else { return }
         pendingOutput = nil
+        if let file = item.recentFile { collapsedGroupPaths.remove(file.groupPath()) }
         select([item.id], focus: item.id)
         scrollAnchor = item.id
         revealID = item.id
@@ -911,7 +929,7 @@ final class BrowserState {
                 return
             }
             pendingOutput = nil
-            if loaded.cursor != nil { subscriptionID = id }
+            if loaded.canObserve { subscriptionID = id }
         } catch {
             guard requestID == id, !Task.isCancelled else { return }
             pendingVisibility = nil
@@ -921,7 +939,7 @@ final class BrowserState {
                     clearRevokedDirectory()
                     failedRequest = request
                     errorMessage = error.localizedDescription
-                } else if directory?.cursor != nil {
+                } else if directory?.canObserve == true {
                     // The visit did not commit. Resume watching the previous folder.
                     subscriptionID = UUID()
                 }
@@ -950,17 +968,32 @@ final class BrowserState {
         pending = nil
         requestID = nil
         request.favorite?.opened(in: self)
+        if let method = request.openRecent, failedRequest == nil, showsRecentFiles,
+           let origin = request.origin, focusedItem?.resource?.id == origin.id {
+            BrowserOpen.shared.begin(in: self, method: method, focusedOnly: true)
+        }
     }
 
     @MainActor
     func observeDirectory() async {
         guard !Task.isCancelled, let id = subscriptionID, let client = client as? any DirectoryEventClient,
-              let location = currentLocation, let target = location.fileLocation,
-              let cursor = directory?.cursor else { return }
+              let location = currentLocation, let target = location.fileLocation else { return }
         let query = DirectoryQuery(location: location, ascending: isAscending,
                                    text: filterQuery, locate: isQuickFind,
                                    excludeHidden: !showsHiddenItems, options: filterOptions, visibility: visibility)
         do {
+            if showsRecentFiles, let recentFiles = localFiles?.context.recentFiles {
+                for try await update in recentFiles.updates() {
+                    guard subscriptionID == id, !Task.isCancelled else { return }
+                    if directory?.recentSnapshot == update.id { continue }
+                    let next = try await update.directory(query)
+                    guard subscriptionID == id, !Task.isCancelled else { return }
+                    directory = next
+                    reconcileSelection()
+                }
+                return
+            }
+            guard let cursor = directory?.cursor else { return }
             try await client.observe(target, after: cursor) { event in
                 guard self.subscriptionID == id, !Task.isCancelled, let snapshot = self.directory else {
                     return false
@@ -1273,7 +1306,10 @@ extension BrowserState {
     }
 
     var tabTitle: String? {
-        directory?.name ?? restoring.map { BreadcrumbPath(location: $0.location).components.last?.displayName ?? "位置不可用" }
+        directory?.name ?? restoring.map {
+            if $0.location.isRecentFiles { return "最近使用" }
+            return BreadcrumbPath(location: $0.location).components.last?.displayName ?? "位置不可用"
+        }
     }
 
     var canReturnToStart: Bool { restoring != nil && failedRequest != nil }
@@ -1342,13 +1378,13 @@ extension BrowserState {
         errorMessage = nil
         filterError = nil
         apply(loaded, move: .visit)
-        subscriptionID = loaded.cursor == nil ? nil : UUID()
+        subscriptionID = loaded.canObserve ? UUID() : nil
     }
 }
 
 extension BrowserState {
     var manualOrderScope: ManualOrderScope? {
-        guard currentLocation?.collectionID == nil else { return nil }
+        guard currentLocation?.collectionID == nil, !showsRecentFiles else { return nil }
         if let manualOrderScopeOverride { return manualOrderScopeOverride }
         guard let location = currentLocation else { return nil }
         if let localFiles = location.fileLocation {
@@ -1644,7 +1680,7 @@ extension BrowserState {
         prefetchID = nil
         pendingSelection = nil
         pendingOutput = nil
-        subscriptionID = snapshot.cursor == nil ? nil : UUID()
+        subscriptionID = snapshot.canObserve ? UUID() : nil
         errorMessage = nil
         filterError = nil
         apply(snapshot, move: .visit)
