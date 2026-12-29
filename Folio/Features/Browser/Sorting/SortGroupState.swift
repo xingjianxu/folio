@@ -7,7 +7,6 @@ extension BrowserState {
     /// otherwise promotes this column key to the top of the chain without
     /// touching filters, grouping, or collapsed group states.
     func sortByColumn(_ key: SortKey, defaultDirection: SortDirection = .asc) {
-        directorySizes.order = .name
         var next = sortSpec
         if let first = next.keys.first, first.key.matchesColumnID != nil,
            first.key.matchesColumnID == key.matchesColumnID {
@@ -30,7 +29,6 @@ extension BrowserState {
     /// filters, grouping, and collapsed group states.
     func setPrimarySort(_ key: SortKey, direction: SortDirection = .asc) {
         guard key != .manual || collectionID != nil else { return }
-        directorySizes.order = .name
         var next = sortSpec
         next.keys = [SortKeySpec(key: key, direction: direction)]
         sortSpec = next
@@ -38,7 +36,6 @@ extension BrowserState {
 
     func addSortKey(_ key: SortKey, direction: SortDirection = .asc) {
         guard key != .manual || collectionID != nil, sortSpec.keys.count < SortSpec.maxKeys else { return }
-        directorySizes.order = .name
         var next = sortSpec
         next.keys.append(SortKeySpec(key: key, direction: direction))
         sortSpec = next
@@ -54,7 +51,6 @@ extension BrowserState {
     }
 
     func moveSortKeys(fromOffsets source: IndexSet, toOffset destination: Int) {
-        directorySizes.order = .name
         var next = sortSpec
         let moving = source.sorted().compactMap { next.keys.indices.contains($0) ? next.keys[$0] : nil }
         guard !moving.isEmpty else { return }
@@ -72,7 +68,6 @@ extension BrowserState {
         guard delta != 0, let index = sortSpec.keys.firstIndex(where: { $0.id == id }) else { return false }
         let target = index + delta
         guard sortSpec.keys.indices.contains(target) else { return false }
-        directorySizes.order = .name
         var next = sortSpec
         next.keys.swapAt(index, target)
         sortSpec = next
@@ -115,7 +110,6 @@ extension BrowserState {
     /// Snapshots a fresh deterministic random seed and activates random sorting
     /// without altering filters or group state.
     func reshuffleRandomSort(seed: UInt64 = SortCollation.generateRandomSeed()) {
-        directorySizes.order = .name
         var next = sortSpec
         if let index = next.keys.firstIndex(where: {
             if case .random = $0.key { return true }
@@ -134,7 +128,6 @@ extension BrowserState {
     /// Resets sorting back to default natural ascending without clearing filters,
     /// groups, or collapsed group states.
     func resetSortSpec() {
-        directorySizes.order = .name
         sortSpec = .default
     }
 

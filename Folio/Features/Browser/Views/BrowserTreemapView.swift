@@ -28,6 +28,11 @@ struct BrowserTreemapView: View {
                     .help(title)
                     .accessibilityIdentifier("treemapSummary")
                 Spacer(minLength: 0)
+                if browser.sizeClient != nil,
+                   let source = items.first?.resource?.id.source ?? browser.currentLocation?.fileLocation?.source {
+                    DirectorySizePolicyMenu(source: source)
+                        .accessibilityIdentifier("treemapSizeSettings")
+                }
                 Button("返回列表", systemImage: "list.bullet") {
                     if let search { search.viewKind = .list } else { browser.viewKind = .list }
                 }

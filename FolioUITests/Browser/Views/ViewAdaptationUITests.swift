@@ -18,8 +18,8 @@ final class ViewAdaptationUITests: XCTestCase {
         let photos = window.outlineRows.staticTexts["Photos"]
         let first = window.outlineRows.staticTexts["A.JPG"]
         let last = window.outlineRows.staticTexts["B.png"]
-        let kind = window.outlineRows.staticTexts["JPG"].firstMatch
-        let size = window.menuButtons["directorySizeOptions"].firstMatch
+        let kind = window.outlineRows.staticTexts["JPG"]
+        let size = window.staticTexts["大小"]
         let done = app.buttons["finishViewAdaptation"]
         func editSettings() {
             let menu = window.menuButtons["browserViewMenu"]
@@ -31,7 +31,8 @@ final class ViewAdaptationUITests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 8))
         photos.doubleClick()
         XCTAssertTrue(first.waitForExistence(timeout: 5))
-        XCTAssertTrue(kind.exists && size.exists, window.debugDescription)
+        XCTAssertTrue(kind.waitForExistence(timeout: 3), window.debugDescription)
+        XCTAssertTrue(size.waitForExistence(timeout: 3), window.debugDescription)
         reverseNameSort(in: app)
         expectation(for: NSPredicate { _, _ in first.frame.midY > last.frame.midY }, evaluatedWith: app)
         waitForExpectations(timeout: 5)

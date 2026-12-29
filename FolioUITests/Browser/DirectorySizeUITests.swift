@@ -22,7 +22,10 @@ final class DirectorySizeUITests: XCTestCase {
         defer { app.terminate() }
         let window = app.windows.firstMatch
         let menus = window.menuButtons
-        let options = menus["directorySizeOptions"]
+        let sizeHeader = window.staticTexts["大小"]
+        let viewMenu = menus["browserViewMenu"]
+        let previewSettings = menus["previewSizeSettings"]
+        let treemapSettings = menus["treemapSizeSettings"]
         let row = menus["directorySize.Empty"]
         let tree = window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sidebar.tree.'"))
         let names = window.outlineRows.staticTexts
@@ -40,13 +43,17 @@ final class DirectorySizeUITests: XCTestCase {
         }
 
         XCTAssertTrue(names["Empty"].waitForExistence(timeout: 10))
-        choose(options, "始终自动计算")
+        XCTAssertTrue(sizeHeader.exists)
+        XCTAssertFalse(menus["directorySizeOptions"].exists)
+        XCTAssertFalse(treemapSettings.exists)
+        // Keep the tree rows in the visible sidebar even at the minimum window height.
+        window.buttons["sidebar.section.locations"].click()
         let expand = window.buttons.matching(NSPredicate(format: "label == '展开Fixture'")).firstMatch
         XCTAssertTrue(expand.waitForExistence(timeout: 3), window.debugDescription)
         expand.click()
         XCTAssertTrue(tree["Large"].waitForExistence(timeout: 5))
-        choose(options, "从大到小")
-        expect(options, "降序")
+        sizeHeader.click()
+        XCTAssertEqual(sizeHeader.value as? String, "降序", window.debugDescription)
         XCTAssertLessThan(names["B.txt"].frame.midY, names["A.txt"].frame.midY)
         XCTAssertLessThan(names["Empty"].frame.midY, names["Large"].frame.midY)
         XCTAssertLessThan(tree["Empty"].frame.midY, tree["Large"].frame.midY)
@@ -59,13 +66,31 @@ final class DirectorySizeUITests: XCTestCase {
         XCTAssertFalse(names[Int64(8000).formatted(.byteCount(style: .file))].exists)
         let summary = window.staticTexts["browserSummary"]
         XCTAssertTrue((summary.value as? String)?.contains("另有 2 项大小未知") == true, window.debugDescription)
-        captureWindow(window, named: "自动统计策略下仅文件显示大小，目录树保持名称顺序")
-        choose(options, "从小到大")
-        expect(options, "升序")
+        captureWindow(window, named: "大小降序仅显示文件大小，目录树保持名称顺序")
+        sizeHeader.click()
+        XCTAssertEqual(sizeHeader.value as? String, "升序")
         XCTAssertLessThan(names["A.txt"].frame.midY, names["B.txt"].frame.midY)
 
-        choose(options, "仅手动计算")
-        choose(menus["browserViewMenu"], "空间占用树状图")
+        window.staticTexts["名称"].click()
+        XCTAssertEqual(window.staticTexts["名称"].value as? String, "升序")
+        XCTAssertNotEqual(sizeHeader.value as? String, "升序")
+        names["Empty"].click()
+        choose(viewMenu, "画廊")
+        expect(previewSettings, "自动识别磁盘类型")
+        choose(previewSettings, "仅手动计算")
+        XCTAssertTrue(window.buttons["计算占用"].waitForExistence(timeout: 4))
+        choose(viewMenu, "空间占用树状图")
+        expect(treemapSettings, "仅手动计算")
+        expect(row, "未计算")
+        choose(treemapSettings, "始终自动计算")
+        expect(row, "空目录")
+        choose(viewMenu, "画廊")
+        expect(previewSettings, "始终自动计算")
+        XCTAssertTrue(window.staticTexts["逻辑大小 0 字节"].waitForExistence(timeout: 4))
+        choose(previewSettings, "自动识别磁盘类型")
+        choose(viewMenu, "空间占用树状图")
+        expect(treemapSettings, "自动识别磁盘类型")
+        choose(treemapSettings, "仅手动计算")
         expect(row, "未计算")
         try fixture.withDirectoryReadsPaused {
             choose(row, "计算目录大小")
@@ -84,6 +109,8 @@ final class DirectorySizeUITests: XCTestCase {
         XCTAssertFalse(row.exists)
         XCTAssertFalse(menus["treeSize.Empty"].exists)
         XCTAssertFalse(names[measured].exists)
+        XCTAssertFalse(treemapSettings.exists)
+        XCTAssertTrue(sizeHeader.exists)
         captureWindow(window, named: "从树状图返回后目录行不显示已缓存的大小")
     }
 }

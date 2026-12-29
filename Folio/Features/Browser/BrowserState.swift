@@ -340,7 +340,6 @@ final class BrowserState {
                 guard !sortSpec.isDefault else { return directory.items }
                 return sortSpec.apply(to: directory.items, manualOrder: manualOrder)
             }
-            if directorySizes.order != .name { return directorySizes.sorted(directory.items) }
             return sortSpec.isDefault ? directory.items : sortSpec.apply(to: directory.items)
         }
         let items = directory?.items ?? []
@@ -392,7 +391,6 @@ final class BrowserState {
     }
 
     func reverseSortOrder() {
-        directorySizes.order = .name
         if sortSpec.keys.isEmpty {
             sortSpec.keys = [.desc(.name())]
         } else {
@@ -1270,8 +1268,7 @@ extension BrowserState {
         originalSelection = nil
         // Presentation-only changes retain the result version, including virtual selections.
         if filter == viewConfiguration.filter, configuration.sort == sortSpec,
-           directorySizes.order == .name, filterError == nil, errorMessage == nil { return true }
-        directorySizes.order = .name
+           filterError == nil, errorMessage == nil { return true }
         sortSpec = configuration.sort
         filterQuery = ""
         filterOptions = filter.options

@@ -1,31 +1,39 @@
 import SwiftUI
 
-struct DirectorySizeOptions: View {
-    let browser: BrowserState
+private extension DirectorySizePolicies.Policy {
+    var title: String {
+        switch self {
+        case .default: "自动识别磁盘类型"
+        case .automatic: "始终自动计算"
+        case .manual: "仅手动计算"
+        }
+    }
+}
+
+struct DirectorySizePolicyMenu: View {
     let source: FolioSourceKey
 
     var body: some View {
-        @Bindable var sizes = browser.directorySizes
-        if browser.directory?.window == nil {
-            Picker("按文件大小排序", selection: $sizes.order) {
-                Text("名称顺序").tag(DirectorySizeOrder.name)
-                Text("从大到小").tag(DirectorySizeOrder.largest)
-                Text("从小到大").tag(DirectorySizeOrder.smallest)
+        let policies = DirectorySizePolicies.shared
+        Menu {
+            Picker("此存储源的树状图和目录预览", selection: Binding(
+                get: { policies[source] }, set: { policies[source] = $0 }
+            )) {
+                ForEach(DirectorySizePolicies.Policy.allCases, id: \.self) { policy in
+                    Text(policy.title).tag(policy)
+                }
             }
             .pickerStyle(.inline)
-        } else {
-            Text("分页列表按名称排列")
+        } label: {
+            Image(systemName: "gearshape")
         }
-        Divider()
-        let policies = DirectorySizePolicies.shared
-        Picker("此存储源的树状图和目录预览", selection: Binding(
-            get: { policies[source] }, set: { policies[source] = $0 }
-        )) {
-            Text("自动识别磁盘类型").tag(DirectorySizePolicies.Policy.default)
-            Text("始终自动计算").tag(DirectorySizePolicies.Policy.automatic)
-            Text("仅手动计算").tag(DirectorySizePolicies.Policy.manual)
-        }
-        .pickerStyle(.inline)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel("目录统计设置")
+        .accessibilityValue(policies[source].title)
+        .help("设置此存储源的树状图和目录预览如何计算目录大小")
     }
 }
 

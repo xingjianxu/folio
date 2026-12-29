@@ -88,18 +88,6 @@ enum DirectorySizeStatus: Equatable {
     }
 }
 
-enum DirectorySizeOrder {
-    case name, largest, smallest
-
-    // Keep unknown sizes last in either direction. A stable sort retains the
-    // current name order for equal sizes and for unmeasured entries.
-    func precedes(_ first: UInt64?, _ second: UInt64?) -> Bool {
-        guard self != .name, let first else { return false }
-        guard let second else { return true }
-        return self == .largest ? first > second : first < second
-    }
-}
-
 /// The treemap shares one in-flight request per location across its chart and detail rows.
 @Observable
 final class DirectorySizes {
@@ -111,7 +99,6 @@ final class DirectorySizes {
 
     private var entries: [BrowserLocation: Entry] = [:]
     private(set) var generation = UUID()
-    var order = DirectorySizeOrder.name
 
     subscript(location: BrowserLocation) -> DirectorySizeStatus {
         entries[location]?.status ?? .unmeasured
@@ -169,15 +156,6 @@ final class DirectorySizes {
     func logicalBytes(for item: BrowserItem) -> Int64? {
         if let folder = item.destination { return self[folder].bytes.flatMap(Int64.init(exactly:)) }
         return item.byteCount
-    }
-
-    func sorted(_ items: [BrowserItem]) -> [BrowserItem] {
-        guard order != .name else { return items }
-        func size(_ item: BrowserItem) -> UInt64? {
-            guard item.kind == .file else { return nil }
-            return item.byteCount.flatMap(UInt64.init(exactly:))
-        }
-        return items.sorted { order.precedes(size($0), size($1)) }
     }
 }
 
