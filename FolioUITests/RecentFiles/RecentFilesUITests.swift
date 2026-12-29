@@ -20,6 +20,54 @@ final class RecentFilesUITests: XCTestCase {
         return urls
     }
 
+    func testSidebarReservesRowsAndReusesThemBeforeRefresh() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let urls = try prepare(fixture)
+        let pause = fixture.data.appending(path: "pause-recent-files")
+        try Data().write(to: pause)
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
+        defer { app.terminate() }
+        let window = app.windows.containing(.button, identifier: "newLocationTab").firstMatch
+        let section = window.buttons["sidebar.section.recentFiles"]
+        let all = window.buttons["sidebar.recentFiles.all"]
+        let fifth = window.buttons["sidebar.recentFile." + urls[4].lastPathComponent]
+        XCTAssertTrue(window.outlineRows.staticTexts["Start.txt"].waitForExistence(timeout: 8))
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertFalse(fifth.exists)
+        let height = all.frame.minY - section.frame.minY
+        try FileManager.default.removeItem(at: pause)
+        XCTAssertTrue(fifth.waitForExistence(timeout: 5))
+        XCTAssertEqual(all.frame.minY - section.frame.minY, height, accuracy: 1)
+
+        try Data().write(to: pause)
+        window.buttons[XCUIIdentifierCloseWindow].click()
+        XCTAssertTrue(window.waitForNonExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1.4) // Exceed the shared query's grace period.
+        for url in urls.dropFirst(2) { try FileManager.default.removeItem(at: url) }
+        let reopen = Process()
+        reopen.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        reopen.arguments = ["-a", Bundle.main.bundleURL.deletingLastPathComponent().appending(path: "Folio.app").path]
+        try reopen.run()
+        reopen.waitUntilExit()
+        XCTAssertEqual(reopen.terminationStatus, 0)
+        XCTAssertTrue(fifth.waitForExistence(timeout: 6))
+        XCTAssertEqual(all.frame.minY - section.frame.minY, height, accuracy: 1)
+        try FileManager.default.removeItem(at: pause)
+        XCTAssertTrue(fifth.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(window.buttons["sidebar.recentFile." + urls[1].lastPathComponent].exists)
+        XCTAssertLessThan(all.frame.minY - section.frame.minY, height)
+
+        try Data().write(to: pause)
+        resizeWindow(window, toWidth: 520)
+        defer { resizeWindow(window, toWidth: 720) }
+        window.buttons["floatingSidebar"].click()
+        XCTAssertTrue(app.popovers.buttons["sidebar.recentFile." + urls[1].lastPathComponent].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.popovers.buttons["sidebar.recentFile." + urls[4].lastPathComponent].exists)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
     func testSidebarShortcutRevealsOriginalAndOmitsRevealMenuItem() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

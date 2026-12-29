@@ -8,6 +8,72 @@ struct RecentFilesTests {
         RecentFiles { SpotlightRecentFiles.Results { $0.yield(files) } }
     }
 
+    @Test func sidebarKeepsOnlyMatchingRowsAcrossQueryShutdown() async throws {
+        let names = (1...6).map { "Test\($0).txt" }
+        try await LocalBrowserFixture.withBrowser(files: names) { browser, folder in
+            let source = try #require(browser.localFiles?.context.source)
+            let files = names.map { RecentFile(url: folder.appending(path: $0), opened: .distantPast) }
+            var starts = 0
+            var sender: SpotlightRecentFiles.Results.Continuation?
+            let service = RecentFiles {
+                starts += 1
+                let pair = SpotlightRecentFiles.Results.makeStream()
+                sender = pair.continuation
+                if starts == 1 { sender?.yield(files) }
+                return pair.stream
+            }
+            let sidebar = service.sidebar(source: source, visibility: .init(), excludeHidden: true)
+            let watch = Task { await sidebar.observe(service) }
+            for _ in 0..<100 where sidebar.items == nil { try await Task.sleep(for: .milliseconds(10)) }
+            watch.cancel()
+            await watch.value
+            let rows = try #require(sidebar.items)
+            #expect(rows.map(\.name) == Array(names.prefix(5)))
+            try await Task.sleep(for: .milliseconds(1200))
+
+            let hidden = service.sidebar(source: source, visibility: .init(), excludeHidden: false)
+            #expect(hidden.items == nil)
+            var rules = VisibilitySettings()
+            rules.respectGitignore = true
+            #expect(service.sidebar(source: source, visibility: rules, excludeHidden: true).items == nil)
+            let other = FolioSourceKey(instanceID: "other", sourceID: "local")
+            #expect(service.sidebar(source: other, visibility: .init(), excludeHidden: true).items == nil)
+            let reopened = service.sidebar(source: source, visibility: .init(), excludeHidden: true)
+            #expect(reopened === sidebar)
+            let refresh = Task { await reopened.observe(service) }
+            defer { refresh.cancel() }
+            for _ in 0..<100 where starts < 2 { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(starts == 2)
+            #expect(reopened.items?.count == 5)
+            let anotherWindow = Task { await reopened.observe(service) }
+            await Task.yield()
+            anotherWindow.cancel()
+            await anotherWindow.value
+            #expect(starts == 2)
+            let original = try #require(rows.first?.resource)
+            #expect(await RecentFiles.canCopyPath(files[0].url, for: original))
+            try FileManager.default.moveItem(at: files[0].url, to: folder.appending(path: "moved.txt"))
+            try Data().write(to: files[0].url)
+            #expect(await !RecentFiles.canCopyPath(files[0].url, for: original))
+            try FileManager.default.removeItem(at: files[1].url)
+            sender?.yield(Array(files[1...3]))
+            for _ in 0..<100 where reopened.items?.count != 2 { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(reopened.items?.map(\.name) == Array(names[2...3]))
+            sender?.yield([])
+            for _ in 0..<100 where reopened.items?.count != 0 { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(service.sidebar(source: source, visibility: .init(), excludeHidden: true).items?.isEmpty == true)
+            sender?.finish(throwing: DirectoryFailure("Unavailable"))
+            await refresh.value
+            #expect(reopened.failure != nil && reopened.items?.isEmpty == true)
+            let retry = Task { await reopened.observe(service) }
+            defer { retry.cancel() }
+            for _ in 0..<100 where starts < 3 { try await Task.sleep(for: .milliseconds(10)) }
+            sender?.yield(Array(files.suffix(2)))
+            for _ in 0..<100 where reopened.failure != nil { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(reopened.failure == nil && reopened.items?.count == 2)
+        }
+    }
+
     @Test func sidebarAndFullListShareOrderAndFilterRealFiles() async throws {
         let names = (1...7).map { "Test\($0).txt" }
         try await LocalBrowserFixture.withBrowser(files: names) { browser, folder in
@@ -114,6 +180,10 @@ struct RecentFilesTests {
     @Test func sidebarRevealClearsFilterAndRejectsReplacedFile() async throws {
         try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.zip"]) { browser, folder in
             let original = try #require(browser.currentLocation)
+            browser.toggleHiddenItems()
+            #expect(!browser.sidebarShowsHidden(using: browser.visibility))
+            browser.toggleHiddenItems()
+            await browser.loadPending()
             let target = try #require(browser.visibleItems.first { $0.name == "A.txt" }?.resource)
             let archive = try #require(browser.visibleItems.first { $0.name == "B.zip" }?.resource)
             browser.updateFilter("B")
