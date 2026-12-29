@@ -18,6 +18,7 @@ struct FileDisclosure: NSViewRepresentable {
         private var fileID: BrowserItem.ID?
         private var expanded = false
         private let chevron = CAShapeLayer()
+        private var chevronOffset: CGFloat = 0
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -46,7 +47,7 @@ struct FileDisclosure: NSViewRepresentable {
             super.layout()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            chevron.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            chevron.position = CGPoint(x: bounds.midX + chevronOffset, y: bounds.midY)
             chevron.contentsScale = window?.backingScaleFactor ?? 2
             CATransaction.commit()
         }
@@ -64,6 +65,14 @@ struct FileDisclosure: NSViewRepresentable {
         }
 
         func show(_ value: FileDisclosure, reduceMotion: Bool) {
+            // The button is centered between the outer edge of the menu frame
+            // and the folder artwork. Center the glyph on the inner edge instead.
+            let selected = value.browser.isSelected(value.item.id)
+            let offset = FileMenuRows.borderWidth(selected: selected) / 2
+            if chevronOffset != offset {
+                chevronOffset = offset
+                needsLayout = true
+            }
             let same = owner === value.browser && fileID == value.item.id
             let changed = expanded != value.expanded
             let newState: NSControl.StateValue = value.expanded ? .on : .off

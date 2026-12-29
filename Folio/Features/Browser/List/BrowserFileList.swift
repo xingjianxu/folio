@@ -770,6 +770,9 @@ struct BrowserFileList: View {
             .padding(.leading, -plan.offset)
             .padding(.trailing, plan.offset - plan.extra)
             .clipped()
+            #if os(macOS)
+            .padding(.leading, Self.nameInset)
+            #endif
     }
 
     private func columnContent(_ plan: BrowserListLayout, item: BrowserItem?, position: Int, style: RowStyle) -> some View {
@@ -858,12 +861,14 @@ struct BrowserFileList: View {
     }
 
     #if os(macOS)
+    private static let nameInset: CGFloat = 3
+
     private func outlineMarker(_ item: BrowserItem, plan: BrowserListLayout) -> some View {
         let depth = browser.outlineDepth(of: item.id)
         // Reserve enough room for the disclosure button, icon and filename at
         // every depth. Metadata columns retain the same x positions on all rows.
         let metadata = plan.shown.reduce(0) { $0 + CGFloat($1.width) + FolioVisualStyle.Spacing.medium }
-        let available = plan.width + plan.extra - metadata - 2 * NativeFileTable.horizontalInset
+        let available = plan.width + plan.extra - metadata - 2 * NativeFileTable.horizontalInset - Self.nameInset
             - (browser.selectionMode.separatesFocus ? BrowserListLayout.selectionColumnWidth : 0)
         let indent = min(CGFloat(depth) * 15, max(0, available - 92))
         return Group {
