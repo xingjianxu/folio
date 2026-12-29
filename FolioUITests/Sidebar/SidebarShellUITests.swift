@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 final class SidebarShellUITests: XCTestCase {
@@ -37,5 +38,49 @@ final class SidebarShellUITests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+    }
+
+    @MainActor
+    func testSidebarScrollerMatchesFirstScrollAfterReactivation() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try fixture.start()
+        // Keep the thumb across the midpoint of the sidebar at both scroll positions.
+        let settings = #"{"version":1,"values":{"appearance.mode":"light","appearance.sidebarRowHeight":82}}"#
+        try Data(settings.utf8).write(to: fixture.data.appending(path: "settings.json"))
+        let app = fixture.launch(arguments: ["-AppleShowScrollBars", "WhenScrolling"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let sidebar = window.splitGroups.firstMatch.scrollViews.firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        let frame = window.frame
+        let x = sidebar.frame.maxX - frame.minX - 6
+        let y = sidebar.frame.midY - frame.minY
+
+        func brightness() throws -> CGFloat {
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: window.screenshot().pngRepresentation))
+            let scale = CGFloat(bitmap.pixelsWide) / frame.width
+            let color = bitmap.colorAt(x: Int(x * scale), y: Int(y * scale))
+            return try XCTUnwrap(color?.usingColorSpace(.sRGB)).brightnessComponent
+        }
+
+        func scrollAndMeasure(_ delta: CGFloat) throws -> CGFloat {
+            window.toolbars.firstMatch.hover()
+            sidebar.hover()
+            sidebar.scroll(byDeltaX: 0, deltaY: delta)
+            return try brightness()
+        }
+
+        let background = try brightness()
+        let first = try scrollAndMeasure(-100)
+        XCTAssertGreaterThan(first, 0.3)
+        XCTAssertLessThan(first, background - 0.05)
+        app.typeKey("h", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        let restored = try scrollAndMeasure(100)
+        XCTAssertEqual(first, restored, accuracy: 0.06)
     }
 }
