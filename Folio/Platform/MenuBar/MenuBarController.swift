@@ -3,45 +3,53 @@ import SwiftUI
 @MainActor
 final class MenuBarController: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let popover = NSPopover()
+    private let feed: MenuBarFeed
+    private var popover: NSPopover?
     private var updates: Task<Void, Never>?
 
     override init() {
-        super.init()
-        guard let button = item.button else { return }
-        let feed = MenuBarFeed(inbox: MacInbox.shared.inbox) { [weak button] count in
+        let button = item.button
+        feed = MenuBarFeed(inbox: MacInbox.shared.inbox) { [weak button] count in
             let label = "Folio，\(count) 条未读"
             button?.setAccessibilityLabel(label)
             button?.toolTip = label
             button?.title = count == 0 ? "" : count > 99 ? " 99+" : " \(count)"
         }
-        popover.behavior = .transient
-        let content = NSHostingController(rootView: MenuBarContent(feed: feed) { [weak self] action in
-            self?.popover.close()
-            NSApp.activate()
-            MainWindowPolicy.shared.route(action)
-        })
-        popover.contentViewController = content
-        popover.contentSize = content.view.fittingSize
+        super.init()
+        guard let button else { return }
         button.image = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: "Folio")
         button.imagePosition = .imageLeading
         button.target = self
         button.action = #selector(toggle(_:))
-        updates = Task { await feed.run() }
+        updates = Task { [feed] in await feed.run() }
     }
 
     func stop() {
         updates?.cancel()
-        popover.close()
+        popover?.close()
         NSStatusBar.system.removeStatusItem(item)
     }
 
     @objc private func toggle(_ button: NSStatusBarButton) {
-        if popover.isShown {
+        if let popover, popover.isShown {
             popover.close()
-        } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            return
         }
+        // The status item and its badge are live at launch. Build the panel only on demand.
+        feed.preparePanel()
+        if popover == nil {
+            let panel = NSPopover()
+            panel.behavior = .transient
+            let content = NSHostingController(rootView: MenuBarContent(feed: feed) { [weak panel] action in
+                panel?.close()
+                NSApp.activate()
+                MainWindowPolicy.shared.route(action)
+            })
+            panel.contentViewController = content
+            panel.contentSize = content.view.fittingSize
+            popover = panel
+        }
+        popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 }
 
@@ -84,6 +92,7 @@ private struct MenuBarContent: View {
                 Button("退出 Folio") { NSApp.terminate(nil) }
             }
         }
+        .transaction { $0.disablesAnimations = true }
         .buttonStyle(.borderless)
         .padding(16)
         .frame(width: 320, height: 480, alignment: .leading)
@@ -125,7 +134,7 @@ private struct MenuBarContent: View {
                     Spacer()
                     if let data {
                         if section == .inbox { Text("\(data.unread) 条未读") }
-                        if section == .jobs { Text(data.jobs.isEmpty ? "暂无任务" : "\(data.jobs.count) 项") }
+                        if section == .jobs, !data.jobs.isEmpty { Text("\(data.jobs.count) 项") }
                     }
                 }
                 .contentShape(Rectangle())
@@ -141,39 +150,75 @@ private struct MenuBarContent: View {
                 .accessibilityIdentifier("menu.inbox.clear")
             }
         }
-        if let data, section == .jobs {
-            ForEach(data.jobs.prefix(3), id: \.jobID) { job in
-                VStack(alignment: .leading) {
-                    Text("\(job.kind.operationName) · \(job.jobID.prefix(8))")
-                    Text(data.detail(job)).foregroundStyle(.secondary).monospacedDigit()
-                        .accessibilityIdentifier("menu.rate.\(job.jobID)")
-                    if job.hasBytesTotal, job.bytesTotal > 0 {
-                        ProgressView(value: Double(job.bytesDone), total: Double(job.bytesTotal))
+        if section == .jobs {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach((data?.jobs ?? []).prefix(3), id: \.jobID) { job in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(job.kind.operationName) · \(job.jobID.prefix(8))")
+                            Text(data?.detail(job) ?? "").foregroundStyle(.secondary).monospacedDigit()
+                                .accessibilityIdentifier("menu.rate.\(job.jobID)")
+                            let knownSize = job.hasBytesTotal && job.bytesTotal > 0
+                            ProgressView(value: knownSize ? Double(job.bytesDone) : 0, total: Double(max(1, job.bytesTotal)))
+                                .opacity(knownSize ? 1 : 0)
+                                .accessibilityHidden(!knownSize)
+                        }
+                        .lineLimit(1)
+                        .frame(height: 48)
+                    }
+                    if data?.jobs.isEmpty != false {
+                        Text("暂无任务").foregroundStyle(.secondary)
                     }
                 }
                 .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 20)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: CGFloat(feed.preview.jobRows) * 48)
         }
-        if let data, section == .inbox {
+        if section == .inbox {
             if let error = feed.clearError {
                 Text(error).font(.callout).foregroundStyle(.red)
             }
-            ForEach(data.messages, id: \.id) { message in
-                Button {
-                    open(.message(instance: message.job.instanceID, id: message.id, job: message.job.jobID))
-                } label: {
-                    HStack {
-                        Circle().fill(Color.accentColor).frame(width: 6).opacity(message.isRead ? 0 : 1)
-                        Text(message.title).lineLimit(1)
-                        Spacer()
-                        Text(message.job.jobID.prefix(8)).foregroundStyle(.secondary)
-                    }.contentShape(Rectangle())
+            ScrollView {
+                VStack(spacing: 0) {
+                    if let data, !data.messages.isEmpty {
+                        ForEach(feed.preview.slots.indices, id: \.self) { index in
+                            if let message = data.messages.first(where: { $0.id == feed.preview.slots[index] }) {
+                                messageButton(message).id(message.id).frame(height: 22)
+                            } else {
+                                Color.clear.frame(height: 22)
+                            }
+                        }
+                    } else {
+                        Text("暂无消息").foregroundStyle(.secondary).frame(height: 22)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 20)
+                    }
                 }
                 .font(.callout)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("menu.message.\(message.id)")
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: CGFloat(feed.preview.messageRows) * 22)
         }
+    }
+
+    private func messageButton(_ message: FolioJobMessage) -> some View {
+        Button {
+            guard feed.snapshot?.messages.contains(where: {
+                $0.id == message.id && $0.job.instanceID == message.job.instanceID && $0.job.jobID == message.job.jobID
+            }) == true else { return }
+            open(.message(instance: message.job.instanceID, id: message.id, job: message.job.jobID))
+        } label: {
+            HStack {
+                Circle().fill(Color.accentColor).frame(width: 6, height: 6).opacity(message.isRead ? 0 : 1)
+                Text(message.title).lineLimit(1)
+                Spacer()
+                Text(message.job.jobID.prefix(8)).foregroundStyle(.secondary)
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("menu.message.\(message.id)")
     }
 }

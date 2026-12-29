@@ -45,7 +45,7 @@ extension FolioJobMessage {
 
 /// Sample file transfer checkpoints against active time only. Skipping a
 /// pause or an admission wait preserves the scale of the time axis.
-struct JobRates {
+struct JobRates: Equatable {
     private var last: FolioQueueEntry?
     private(set) var values: [Double] = []
 
