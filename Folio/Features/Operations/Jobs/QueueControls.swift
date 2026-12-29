@@ -43,6 +43,9 @@ struct QueueControls: View {
                     Text("全局限速 \(snapshot.globalLimit.jobSize)/s").foregroundStyle(.secondary)
                 }
             }
+            if queue.snapshot == nil, queue.readError == nil {
+                Text("正在读取队列…").foregroundStyle(.secondary).frame(height: 18)
+            }
             if let message = queue.editError ?? queue.readError {
                 HStack {
                     Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red)

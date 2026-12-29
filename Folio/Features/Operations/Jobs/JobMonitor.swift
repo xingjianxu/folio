@@ -65,12 +65,21 @@ final class JobMonitor {
             // Interrupted jobs need review even when newer results fill the history limit.
             let interrupted = summaries.filter { $0.state == .interrupted }
             let results = summaries.lazy.filter { !$0.tracksUpdates && $0.state != .interrupted }
+            // Keep live subscriptions immediate. Publish history in one actor turn
+            // so each completed detail read does not push the visible rows down.
+            var history: [(Int, FolioJobSnapshot)] = []
+            defer {
+                // A later failed detail must not conceal an earlier recovery.
+                if !Task.isCancelled, self.source === source {
+                    for (position, job) in history { merge(job, at: position) }
+                }
+            }
             for (position, summary) in (interrupted + results.prefix(recentLimit)).enumerated() {
                 if let previous = jobs.first(where: { $0.summary.jobID == summary.jobID }),
                    previous.summary.revision >= summary.revision, previous.controls.isEmpty { continue }
                 let result = try await source.actions.job(summary)
                 guard !Task.isCancelled, self.source === source else { return }
-                merge(result, at: position)
+                history.append((position, result))
             }
         } catch {
             if !Task.isCancelled, self.source === source { errorMessage = error.localizedDescription }

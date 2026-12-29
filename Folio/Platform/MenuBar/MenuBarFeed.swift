@@ -2,7 +2,7 @@
 import Foundation
 import Observation
 
-struct MenuBarSnapshot {
+struct MenuBarSnapshot: Equatable {
     let jobs: [FolioJobSummary]
     let messages: [FolioJobMessage]
     let unread: UInt64
@@ -56,8 +56,36 @@ struct MenuBarSnapshot {
     }
 }
 
+// Size each preview once per opening. New arrivals can scroll into view
+// without moving commands, and surviving messages retain their button slots.
+struct MenuBarPreview: Equatable {
+    let jobRows: Int
+    let messageRows: Int
+    private(set) var slots: [Int64?]
+
+    init(snapshot: MenuBarSnapshot?) {
+        jobRows = max(1, min(3, snapshot?.jobs.count ?? 0))
+        messageRows = max(1, snapshot?.messages.count ?? 0)
+        slots = snapshot?.messages.map(\.id) ?? []
+    }
+
+    mutating func update(_ ids: [Int64]) {
+        slots = slots.map { id in id.flatMap { ids.contains($0) ? $0 : nil } }
+        for id in ids where !slots.contains(id) {
+            if let index = slots.firstIndex(of: nil) { slots[index] = id }
+            else { slots.append(id) }
+        }
+    }
+}
+
 @MainActor @Observable
 final class MenuBarFeed {
+    private(set) var preview = MenuBarPreview(snapshot: nil)
+
+    func preparePanel() {
+        preview = MenuBarPreview(snapshot: snapshot)
+    }
+
     private(set) var snapshot: MenuBarSnapshot?
     private(set) var readFailed = false
     private(set) var clearError: String?
@@ -103,13 +131,18 @@ final class MenuBarFeed {
             let jobs = try await operations.listJobs(activeOnly: true)
             let queue = try await operations.queue()
             guard generation == token else { return }
-            snapshot = try MenuBarSnapshot(instance: context.instanceID, jobs: jobs, queue: queue,
-                                           page: page, previous: snapshot)
-            readFailed = false
-            if page.messages.isEmpty { clearError = nil }
-            badge(page.unreadCount)
+            let next = try MenuBarSnapshot(instance: context.instanceID, jobs: jobs, queue: queue,
+                                            page: page, previous: snapshot)
+            if readFailed { readFailed = false }
+            if page.messages.isEmpty, clearError != nil { clearError = nil }
+            let unreadChanged = snapshot?.unread != next.unread
+            if snapshot?.messages.map(\.id) != next.messages.map(\.id) {
+                preview.update(next.messages.map(\.id))
+            }
+            if snapshot != next { snapshot = next }
+            if unreadChanged { badge(next.unread) }
         } catch {
-            if generation == token { readFailed = true }
+            if generation == token, !readFailed { readFailed = true }
         }
     }
 }

@@ -656,6 +656,44 @@ extension JobMonitorTests {
 }
 
 extension JobMonitorTests {
+    @Test func menuKeepsMessageSlotsAndCommandPositionsDuringPolling() {
+        var preview = MenuBarPreview(snapshot: nil)
+        #expect(preview.jobRows == 1 && preview.messageRows == 1)
+        preview.update([1])
+        preview.update([2, 1])
+        preview.update([3, 2, 1])
+        #expect(preview.slots == [1, 2, 3])
+        preview.update([4, 3, 2])
+        #expect(preview.slots == [4, 2, 3])
+        preview.update([4, 3])
+        #expect(preview.slots == [4, nil, 3])
+        preview.update([])
+        #expect(preview.slots.allSatisfy { $0 == nil })
+        #expect(preview.jobRows == 1 && preview.messageRows == 1)
+    }
+
+    @Test func menuPollingPublishesBadgeOnlyWhenUnreadChanges() async throws {
+        try await withFiles { source, directory, _ in
+            var badges: [UInt64] = []
+            let inbox = JobInbox(source: source, badge: { _ in }, notify: { _ in })
+            let feed = MenuBarFeed(inbox: inbox) { badges.append($0) }
+            await feed.refresh()
+            await feed.refresh()
+            #expect(badges == [0])
+            let job = try await source.actions.submit(.createFile(name: "New", in: directory.location))
+            let completed = try await source.actions.watch(job.summary)
+            await feed.refresh()
+            let newest = try #require(feed.snapshot?.messages.first)
+            #expect(newest.job == completed.summary)
+            await feed.refresh()
+            #expect(badges == [0, 1])
+            await feed.clearMessages(through: newest)
+            await feed.refresh()
+            #expect(badges == [0, 1, 0])
+            #expect(feed.snapshot?.messages.isEmpty == true)
+        }
+    }
+
     @Test func menuClearSpansPagesAndPreservesNewArrivalsOutsideTheWindowFilter() async throws {
         try await withFiles { source, directory, _ in
             var dockCount: UInt64?

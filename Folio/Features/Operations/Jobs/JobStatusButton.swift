@@ -59,7 +59,7 @@ struct JobStatusButton: View {
             JobPanel(monitor: monitor)
                 .font(.body)
                 .foregroundStyle(.primary)
-                .frame(width: 392, height: monitor.jobs.isEmpty ? 210 : 392)
+                .frame(width: 392, height: 392)
                 .task {
                     if monitor.errorMessage == nil { await monitor.refresh() }
                 }
