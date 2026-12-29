@@ -28,6 +28,97 @@ final class FileContextMenuUITests: XCTestCase {
                        "\(item.title) 快捷键栏有 \(strokes) 列笔画，截图 \(width) × \(height)", file: file, line: line)
     }
 
+    func testMenuOutlinesFilesAndFoldersWithoutReplacingSelection() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try FileManager.default.createDirectory(at: fixture.directory.appending(path: "0-Folder"),
+                                                withIntermediateDirectories: false)
+        for name in ["A.txt", "B.txt", "C.txt", "0-Folder/Child.txt"] {
+            try Data().write(to: fixture.directory.appending(path: name))
+        }
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows
+        let folder = rows.containing(.staticText, identifier: "0-Folder").firstMatch
+        let a = rows.containing(.staticText, identifier: "A.txt").firstMatch
+        let b = rows.containing(.staticText, identifier: "B.txt").firstMatch
+        let c = rows.containing(.staticText, identifier: "C.txt").firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 8))
+
+        // Sample empty space between the name and the pointer, in points.
+        // The two edges distinguish an outline from a solid selection, and
+        // the next pixels distinguish an inset selection from a plain one.
+        func samples(_ row: XCUIElement) throws -> [NSColor] {
+            let image = try XCTUnwrap(NSBitmapImageRep(data: row.screenshot().pngRepresentation))
+            let height = image.pixelsHigh
+            let scale = CGFloat(height) / row.frame.height
+            let gap = Int(1.5 * scale)
+            return try [0, gap, height / 2, height - 1 - gap, height - 1].map { y in
+                try XCTUnwrap(image.colorAt(x: image.pixelsWide / 4, y: y)?.usingColorSpace(.sRGB))
+            }
+        }
+        a.click()
+        folder.rightClick()
+        XCTAssertTrue(window.menuItems["打开文件夹"].waitForExistence(timeout: 3))
+        // Compare with the live selection, including graphite accents.
+        let highlight = try samples(a)[2]
+        let background = try samples(b)[2]
+        func stripe(_ row: XCUIElement) throws -> [Bool] {
+            try samples(row).map { color in
+                func distance(to other: NSColor) -> CGFloat {
+                    abs(color.redComponent - other.redComponent) + abs(color.greenComponent - other.greenComponent)
+                        + abs(color.blueComponent - other.blueComponent)
+                }
+                return distance(to: highlight) < distance(to: background)
+            }
+        }
+        let plain = [false, false, false, false, false]
+        let outlined = [true, true, false, true, true]
+        let selected = [true, true, true, true, true]
+        let inset = [true, false, true, false, true]
+        XCTAssertEqual(try stripe(folder), outlined, "未选中目录")
+        XCTAssertEqual(try stripe(a), selected, "原选区")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(window.menuItems["打开文件夹"].waitForNonExistence(timeout: 3))
+        XCTAssertEqual(try stripe(folder), plain, "取消目录菜单")
+        XCUIElement.perform(withKeyModifiers: .control) { b.click() }
+        XCTAssertTrue(window.menuItems["重命名…"].waitForExistence(timeout: 3))
+        XCTAssertEqual(try stripe(b), outlined, "Control 单击文件")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(a.isSelected)
+        folder.click()
+        folder.rightClick()
+        XCTAssertTrue(window.menuItems["打开文件夹"].waitForExistence(timeout: 3))
+        XCTAssertEqual(try stripe(folder), inset, "已选中目录")
+        app.typeKey(.escape, modifierFlags: [])
+        XCUIElement.perform(withKeyModifiers: .command) {
+            a.click()
+            c.click()
+        }
+        c.rightClick()
+        XCTAssertTrue(window.menuItems["已选择 3 项"].waitForExistence(timeout: 3))
+        XCTAssertEqual(try stripe(folder), [true, false, true, true, true], "连续选区首行")
+        XCTAssertEqual(try stripe(a), [true, true, true, false, true], "连续选区尾行")
+        XCTAssertEqual(try stripe(b), plain, "选区之间")
+        XCTAssertEqual(try stripe(c), inset, "独立选中行")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(window.menuItems["已选择 3 项"].waitForNonExistence(timeout: 3))
+        XCTAssertEqual(try stripe(c), selected, "取消多选菜单")
+        XCTAssertTrue(folder.isSelected && a.isSelected && c.isSelected && !b.isSelected)
+
+        rows.descendants(matching: .any)["fileDisclosure.0-Folder"].firstMatch.click()
+        let child = rows.containing(.staticText, identifier: "Child.txt").firstMatch
+        XCTAssertTrue(child.waitForExistence(timeout: 4))
+        child.rightClick()
+        XCTAssertTrue(window.menuItems["重命名…"].waitForExistence(timeout: 3))
+        XCTAssertEqual(try stripe(child), outlined, "展开目录中的文件")
+        XCTAssertEqual(try stripe(folder), selected, "选区外右键保留原多选")
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
     func testDirectoryMenuOpensNewTabAndRightPaneWithoutReplacingSelection() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
