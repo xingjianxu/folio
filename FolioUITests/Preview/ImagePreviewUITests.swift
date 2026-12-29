@@ -101,7 +101,16 @@ final class ImagePreviewUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["previewHistogram"].firstMatch.waitForExistence(timeout: 5),
                       app.debugDescription)
         captureInformation(app, named: "T224 红绿透明样本直方图")
+        let panel = app.popovers.firstMatch
+        let height = panel.frame.height
+        XCTAssertGreaterThan(height, 0)
         app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 3))
+        window.buttons["previewImageInfo"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["previewHistogram"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(panel.frame.height, height, accuracy: 1)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 3))
         let picker = window.buttons["previewColorPicker"]
         picker.click()
         let prompt = window.staticTexts["previewColorPrompt"]
