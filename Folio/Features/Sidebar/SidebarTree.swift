@@ -22,6 +22,7 @@ struct SidebarTree: View {
         let location: BrowserLocation?
         let mode: DirectoryTree.Mode
         let lock: UUID?
+        let visibility: DirectoryTree.Visibility
     }
 
     private var target: Target? {
@@ -29,7 +30,8 @@ struct SidebarTree: View {
         // or its initial read fails. Never scroll to an intermediate nil path.
         if browser.currentLocation == nil, browser.requestID != nil { return nil }
         return Target(start: browser.initialLocation, location: browser.currentLocation,
-                      mode: tree.mode, lock: tree.lockedRoot?.id)
+                      mode: tree.mode, lock: tree.lockedRoot?.id,
+                      visibility: .init(showsHiddenItems: browser.showsHiddenItems, settings: browser.visibility))
     }
 
     var body: some View {
@@ -78,10 +80,14 @@ struct SidebarTree: View {
         }
         .task(id: target) { [target] in
             guard !Task.isCancelled, let target else { return }
+            // A settings change must not reopen a path the user folded manually.
+            let visibilityOnly = tree.visibility != target.visibility && tree.selectedLocation == target.location
             tree.activePaneChanged(to: target.location)
             if browser.isLive {
                 if let start = target.start, let root = start.replacingPath(Data("/".utf8)) {
                     tree.setRoots([start, root])
+                    await tree.applyVisibility(target.visibility, using: browser.localFiles)
+                    guard !Task.isCancelled else { return }
                 }
             } else if tree.roots.isEmpty {
                 // Keep the sample shortcuts visible on first launch.
@@ -90,7 +96,7 @@ struct SidebarTree: View {
                 await projects?.expand()
                 await projects?.children.first?.expand()
             }
-            if tree.mode == .followActivePane {
+            if tree.mode == .followActivePane && !visibilityOnly {
                 await locate()
             }
         }

@@ -43,6 +43,58 @@ final class SidebarTreeUITests: XCTestCase {
         XCTAssertEqual(tabs.count, 1)
     }
 
+    func testHiddenDirectoriesFollowActivePaneAndRestoreExpandedBranches() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        for path in ["Projects/Album", ".Hidden/Inside", "Flagged"] {
+            try FileManager.default.createDirectory(at: fixture.directory.appending(path: path),
+                                                    withIntermediateDirectories: true)
+        }
+        var flagged = fixture.directory.appending(path: "Flagged")
+        var values = URLResourceValues()
+        values.isHidden = true
+        try flagged.setResourceValues(values)
+        try Data().write(to: fixture.directory.appending(path: "Root.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let files = window.outlineRows.staticTexts
+        let rows = window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sidebar.tree.'"))
+        XCTAssertTrue(files["Projects"].waitForExistence(timeout: 8))
+        files["Projects"].doubleClick()
+        XCTAssertTrue(rows["Projects"].waitForExistence(timeout: 5))
+        XCTAssertFalse(rows[".Hidden"].exists)
+        XCTAssertFalse(rows["Flagged"].exists)
+        window.buttons["展开Projects"].click()
+        XCTAssertTrue(rows["Album"].waitForExistence(timeout: 5))
+
+        window.buttons["toggleSplitPane"].click()
+        XCTAssertTrue(files["Root.txt"].waitForExistence(timeout: 5))
+        files["Root.txt"].click()
+        app.typeKey(".", modifierFlags: [.command, .shift])
+        XCTAssertTrue(files[".Hidden"].waitForExistence(timeout: 5))
+        XCTAssertTrue(rows[".Hidden"].waitForExistence(timeout: 5))
+        XCTAssertTrue(rows["Flagged"].exists)
+        window.buttons["展开.Hidden"].click()
+        XCTAssertTrue(rows["Inside"].waitForExistence(timeout: 5))
+
+        files["Album"].click()
+        XCTAssertTrue(rows[".Hidden"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(rows["Album"].waitForExistence(timeout: 5))
+        XCTAssertFalse(rows["Flagged"].exists)
+        XCTAssertFalse(rows["Inside"].exists)
+        files["Root.txt"].click()
+        XCTAssertTrue(rows["Inside"].waitForExistence(timeout: 5))
+        XCTAssertTrue(rows["Album"].waitForExistence(timeout: 5))
+        app.typeKey(".", modifierFlags: [.command, .shift])
+        XCTAssertTrue(files[".Hidden"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(rows[".Hidden"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(rows["Album"].waitForExistence(timeout: 5))
+        XCTAssertFalse(rows["Flagged"].exists)
+    }
+
     func testLiveTreeFollowsOnlyTheActivePaneAndRetainsExpandedBranches() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

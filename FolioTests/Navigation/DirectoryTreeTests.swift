@@ -106,6 +106,106 @@ struct DirectoryTreeTests {
         #expect(client.requests.map { BrowserLocation($0.location) } == [first, child.location])
     }
 
+    @Test func visibilityMatchesBrowserAndRestoresFilteredBranches() async throws {
+        try await LocalBrowserFixture.withBrowser(files: []) { browser, folder in
+            for path in [".Secret/Inside", "Flagged", "Ignored", "Draft", "subfolder/Draft", "subfolder/Keep"] {
+                try FileManager.default.createDirectory(at: folder.appending(path: path), withIntermediateDirectories: true)
+            }
+            var flagged = folder.appending(path: "Flagged")
+            var values = URLResourceValues()
+            values.isHidden = true
+            try flagged.setResourceValues(values)
+            try Data("Ignored\n".utf8).write(to: folder.appending(path: ".gitignore"))
+            browser.retryLoad()
+            await browser.loadPending()
+            let client = try #require(browser.localFiles)
+            let tree = DirectoryTree(roots: [try #require(browser.currentLocation)])
+            let root = tree.roots[0]
+            await root.expand(using: client)
+            @MainActor func sync() async {
+                await browser.loadPending()
+                await tree.applyVisibility(.init(showsHiddenItems: browser.showsHiddenItems, settings: browser.visibility),
+                                           using: client)
+                #expect(root.children.map(\.location) == browser.visibleItems.compactMap(\.destination))
+            }
+            #expect(Set(root.children.map(\.name)) == ["Draft", "Ignored", "subfolder"])
+            let sub = try #require(root.children.first { $0.name == "subfolder" })
+            await sub.expand(using: client)
+            tree.setMode(.independent)
+            tree.select(sub)
+            var settings = VisibilitySettings()
+            settings.respectGitignore = true
+            settings.layers = [.init(scope: .directory, target: folder.appending(path: "subfolder").path,
+                                     rules: [.init(pattern: "Draft")])]
+            browser.applyVisibility(settings)
+            await sync()
+            #expect(Set(root.children.map(\.name)) == ["Draft", "subfolder"])
+            #expect(sub.isExpanded && sub.children.map(\.name) == ["Keep"])
+            #expect(tree.selection(in: tree.rows) === sub)
+            browser.toggleHiddenItems()
+            await sync()
+            #expect(Set(root.children.map(\.name)) == [".Secret", "Flagged", "Ignored", "Draft", "subfolder"])
+            let secret = try #require(root.children.first { $0.name == ".Secret" })
+            await secret.expand(using: client)
+            sub.collapse()
+            tree.lockRoot(secret)
+            browser.toggleHiddenItems()
+            await sync()
+            #expect(tree.lockedRoot == nil)
+            tree.filter = "Inside"
+            #expect(tree.rows.isEmpty)
+            tree.filter = "Draft"
+            #expect(tree.rows.map(\.node.name) == [root.name, "Draft"])
+            tree.filter = ""
+            tree.activePaneChanged(to: secret.location)
+            #expect(await tree.revealActive(using: client) == nil)
+            browser.toggleHiddenItems()
+            await sync()
+            #expect(tree.rows.contains { $0.node === secret })
+            #expect(secret.isExpanded && secret.children.map(\.name) == ["Inside"])
+            #expect(!sub.isExpanded && sub.children.count == 2)
+        }
+    }
+
+    @Test func visibilityRefreshKeepsVisibleLockAndRetriesWithoutStaleChildren() async throws {
+        let client = Client()
+        let tree = DirectoryTree(roots: [client.location("/root")])
+        let root = tree.roots[0]
+        await root.expand(using: client)
+        let child = try #require(root.children.first)
+        tree.lockRoot(child)
+        await tree.applyVisibility(.init(showsHiddenItems: true), using: client)
+        #expect(tree.lockedRoot === child && !child.isExpanded)
+        #expect(client.requests.count == 2)
+        tree.lockRoot(nil)
+        await child.expand(using: client)
+        client.beforeReply = { throw DirectoryFailure(.accessDenied) }
+        await tree.applyVisibility(.init(), using: client)
+        #expect(root.children.isEmpty && root.errorMessage != nil)
+        client.beforeReply = nil
+        await root.expand(using: client)
+        #expect(root.children.first === child && child.isExpanded)
+        #expect(child.children.map(\.name) == ["nested"])
+        #expect(client.requests.last?.excludeHidden == true)
+    }
+
+    @Test func visibilityChangeSupersedesPendingExpansion() async throws {
+        let client = Client()
+        let tree = DirectoryTree(roots: [client.location("/root")])
+        let root = tree.roots[0]
+        await tree.applyVisibility(.init(showsHiddenItems: true), using: client)
+        client.addedFolder = ".Hidden"
+        client.beforeReply = {
+            client.beforeReply = nil
+            client.addedFolder = nil
+            await tree.applyVisibility(.init(), using: client)
+        }
+        await root.expand(using: client)
+        #expect(client.requests.map(\.excludeHidden) == [false, true])
+        #expect(root.isExpanded && !root.isLoading && root.errorMessage == nil)
+        #expect(root.children.map(\.name) == ["child"])
+    }
+
     @Test func completeSingleLevelIncludesFoldersBeyondTheFirstBlock() async throws {
         let client = Client()
         client.filler = DirectoryWindow.size
