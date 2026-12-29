@@ -66,4 +66,12 @@ if [[ "$status" == 0 && "$*" == *FolioUITests/ScrollFrameUITests* ]]; then
     fi
   done
 fi
+if [[ "$status" == 0 ]]; then
+  for method in WindowTimingUITests/testWindowFirstDrawAndRecentFiles MenuTimingUITests/testFirstAndRepeatedMenuPresentation; do
+    if [[ " $* " == *"FolioUITests/$method "* || " $* " == *"FolioUITests/${method%/*} "* || " $* " == *"FolioUITests "* ]]; then
+      xcrun xcresulttool get test-results activities --path "$result" \
+        --test-id "$method()" | grep -Eo 'Folio(Window|Menu) [[:alnum:] .=/]+'
+    fi
+  done
+fi
 exit "$status"

@@ -148,6 +148,13 @@ struct MainWindowShell: View {
         }
 
         return shell
+            #if DEBUG
+            .overlay {
+                if WindowTimingProbe.enabled {
+                    WindowTimingProbe(mark: .shell).frame(width: 1, height: 1).allowsHitTesting(false)
+                }
+            }
+            #endif
             .onChange(of: session.space.id) { showsSidebarPopover = false }
             .onChange(of: spaces?.edit?.id) { showsSidebarPopover = false }
             .environment(commands.shelf)

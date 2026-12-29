@@ -69,6 +69,13 @@ struct SidebarRecentFiles: View {
         if let resource = item.resource, let file = item.recentFile {
             FolioDensityLabel(title: Text(verbatim: item.name), fileIcon: Image(item: item))
                 .contentShape(Rectangle())
+                #if DEBUG
+                .overlay {
+                    if WindowTimingProbe.enabled {
+                        WindowTimingProbe(mark: .recent).frame(width: 1, height: 1).allowsHitTesting(false)
+                    }
+                }
+                #endif
                 .help(file.url.path)
                 .onTapGesture(count: 2) { browser.showRecentFile(resource, open: .system) }
                 .onTapGesture { browser.showRecentFile(resource) }

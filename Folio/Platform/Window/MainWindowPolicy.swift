@@ -117,7 +117,11 @@ final class MainWindowPolicy {
 
     func windowToOpen() -> UUID {
         if !allowsMultiple, let existing = windows.first { return existing }
-        return UUID()
+        let id = UUID()
+        #if DEBUG
+        WindowTimingProbe.begin(window: id)
+        #endif
+        return id
     }
 }
 #endif
