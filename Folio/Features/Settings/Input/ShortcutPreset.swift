@@ -111,12 +111,13 @@ extension SettingsProfile {
     var shortcuts: [ShortcutBinding] { shortcutOverrides.rows }
 
     func shortcut(for command: BrowserCommand) -> KeyboardShortcut? {
-        shortcuts.first { $0.command == command && $0.scope == .browser && $0.keys.count == 1
-            && $0.keys[0].modifiers.contains(.command) }?.keys.first
+        shortcutOverrides.browserBindings[command]?.first {
+            $0.keys.count == 1 && $0.keys[0].modifiers.contains(.command)
+        }?.keys.first
     }
 
     func hint(_ title: String, for command: BrowserCommand) -> String {
-        guard let row = shortcuts.first(where: { $0.command == command && $0.scope == .browser }) else { return title }
+        guard let row = shortcutOverrides.browserBindings[command]?.first else { return title }
         return "\(title)（\(row.keyTitle)）"
     }
 }
@@ -125,36 +126,45 @@ extension SettingsProfile {
 /// cost no storage. Never silently reintroduce a default that overlaps a user key.
 struct ShortcutOverrides: Equatable {
     typealias Fields = [String: [[String: String]]]
-    private(set) var removed: [ShortcutBinding] = []
-    private(set) var added: [ShortcutBinding] = []
+    let removed: [ShortcutBinding]
+    let added: [ShortcutBinding]
 
-    var rows: [ShortcutBinding] {
-        ShortcutPreset.defaults.filter { !removed.contains($0) } + added
-    }
+    // Resolve once per immutable profile value, preserving priority within each command.
+    private static let defaults = Self(removed: [], added: [])
+    let rows: [ShortcutBinding]
+    fileprivate let browserBindings: [BrowserCommand: [ShortcutBinding]]
 
     var isValid: Bool { ShortcutBinding.valid(rows) && ShortcutBinding.valid(removed) }
     var fields: Fields { ["removed": removed.map(\.fields), "added": added.map(\.fields)] }
 
-    init() {}
+    init() { self = Self.defaults }
+
+    private init(removed: [ShortcutBinding], added: [ShortcutBinding]) {
+        self.removed = removed
+        self.added = added
+        rows = ShortcutPreset.defaults.filter { !removed.contains($0) } + added
+        browserBindings = Dictionary(grouping: rows.filter { $0.scope == .browser }, by: \.command)
+    }
 
     init(rows: [ShortcutBinding]) {
-        removed = ShortcutPreset.defaults.filter { !rows.contains($0) }
-        added = rows.filter { !ShortcutPreset.defaults.contains($0) }
+        self.init(removed: ShortcutPreset.defaults.filter { !rows.contains($0) },
+                  added: rows.filter { !ShortcutPreset.defaults.contains($0) })
     }
 
     init?(fields: Fields) {
         guard fields.count == 2, let removals = fields["removed"], let additions = fields["added"],
-              let removed = ShortcutBinding.validated(removals), let added = ShortcutBinding.validated(additions)
+              var removed = ShortcutBinding.validated(removals), let added = ShortcutBinding.validated(additions)
         else { return nil }
-        self.removed = removed
-        self.added = added
         // Older profiles may already own a new default key (or its chord prefix).
         // Keep their explicit bindings and respect the 256-row limit.
         let candidates = (ShortcutPreset.terminal + [ShortcutPreset.itemPin]).filter { !removed.contains($0) }
-        self.removed += candidates.filter { added.contains(where: $0.conflicts) }
-        for binding in candidates.reversed() where rows.count > 256 && !self.removed.contains(binding) {
-            self.removed.append(binding)
+        removed += candidates.filter { added.contains(where: $0.conflicts) }
+        var count = ShortcutPreset.defaults.filter { !removed.contains($0) }.count + added.count
+        for binding in candidates.reversed() where count > 256 && !removed.contains(binding) {
+            removed.append(binding)
+            count -= 1
         }
+        self.init(removed: removed, added: added)
         guard isValid else { return nil }
     }
 }

@@ -54,7 +54,8 @@ struct WorkspaceTools: ViewModifier {
         return VStack(spacing: 8) {
             ForEach(actions, id: \.self) { action in
                 let label = action.label(in: context.layout, inspector: isInspectorPresented)
-                buttons.button(action, title: label.title, symbol: label.symbol, mode: .icons)
+                buttons.button(action, title: label.title, symbol: label.symbol, mode: .icons,
+                               enabled: action.isAvailable(in: context))
                     .frame(width: 32, height: 28)
             }
             Spacer(minLength: 0)

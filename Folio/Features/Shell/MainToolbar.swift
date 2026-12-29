@@ -162,7 +162,7 @@ struct MainToolbar: ToolbarContent {
         let mode: ToolbarLayout.Mode = showsLabels ? .both : .icons
         let label = action.label(in: layout, inspector: isInspectorPresented)
         return buttons.button(action, title: label.title, symbol: label.symbol,
-                              mode: mode, iconWidth: iconWidth)
+                              mode: mode, enabled: action.isAvailable(in: context), iconWidth: iconWidth)
     }
 }
 
@@ -178,11 +178,11 @@ struct ToolbarButtons {
         let entry = control.entry
         let label = entry.label(in: layout, inspector: isInspectorPresented)
         if entry.kind == .menu {
-            let actions = control.actions
             Menu {
-                ForEach(actions, id: \.self) { action in
+                ForEach(control.actions, id: \.self) { action in
                     let child = action.label(in: layout, inspector: isInspectorPresented)
-                    button(action, title: child.title, symbol: child.symbol, mode: .both)
+                    button(action, title: child.title, symbol: child.symbol, mode: .both,
+                           enabled: control.id.enabled.contains(action))
                 }
             } label: {
                 caption(label.title, symbol: label.symbol, mode: mode)
@@ -190,13 +190,14 @@ struct ToolbarButtons {
             .disabled(control.id.enabled.isEmpty)
             .accessibilityIdentifier(prefix + "toolbar-group")
             .help(label.title)
-        } else if let action = entry.actions.first {
-            button(action, title: label.title, symbol: label.symbol, mode: mode)
+        } else if let action = control.actions.first {
+            button(action, title: label.title, symbol: label.symbol, mode: mode,
+                   enabled: control.id.enabled.contains(action))
         }
     }
 
     func button(_ action: ToolbarAction, title: String, symbol: String, mode: ToolbarLayout.Mode,
-                iconWidth: CGFloat? = nil) -> some View {
+                enabled: Bool, iconWidth: CGFloat? = nil) -> some View {
         Button {
             if let command = action.command {
                 command.perform(in: context)
@@ -208,7 +209,7 @@ struct ToolbarButtons {
                 .frame(width: mode == .icons ? iconWidth : nil, height: iconWidth == nil ? nil : 32)
                 .contentShape(Rectangle())
         }
-        .disabled(!action.isAvailable(in: context))
+        .disabled(!enabled)
         .accessibilityIdentifier(prefix + action.identifier)
         .help(SettingsStore.shared.active.hint(title, for: action.command ?? .window(.inspector)))
     }
