@@ -53,29 +53,23 @@ struct SpaceSwitcherTests {
         #expect(a.workspace.selectedTab.browser.selectedIDs == ["notes"])
     }
 
-    @Test func singleWindowActivationAndSingleSpacePreferenceSurviveClosing() throws {
+    @Test func singleWindowActivationSurvivesClosing() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try WindowSessionStore(url: url)
         let id = UUID()
         let session = store.open(id, multiple: false) { _ in Issue.record("unexpected reopen") }
         let spaces = SpaceSwitcher(store: store, session: session)
-        #expect(!store.showsSwitcher)
-        spaces.setShowsSingleSpace(true)
-        #expect(store.showsSwitcher)
-        #expect(try WindowSessionStore(url: url).showsSwitcher)
-        spaces.setShowsSingleSpace(false)
         let studio = SpaceConfiguration(name: "Studio")
         try store.addSpace(studio)
-        #expect(store.showsSwitcher)
         let command = try #require(CommandResult.search("@Studio", in: context(spaces)).first)
         command.id.perform(in: context(spaces))
         #expect(store.open(id, multiple: false) { _ in }.space == studio)
         store.close(id)
         let reopened = try WindowSessionStore(url: url)
         let restored = reopened.open(UUID(), multiple: false) { _ in Issue.record("unexpected reopen") }
-        #expect(reopened.showsSwitcher && restored.space == studio)
+        #expect(restored.space == studio)
         try reopened.removeSpace(studio.id)
-        #expect(!reopened.showsSwitcher)
+        #expect(restored.space == store.spaces[0])
         let design = SpaceConfiguration(name: "Design")
         let longer = SpaceConfiguration(name: "Design 2")
         try reopened.addSpace(longer)

@@ -29,7 +29,7 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let spaces, spaces.store.showsSwitcher {
+            if let spaces, SettingsStore.shared.active[.sidebarWorkspace] == .flag(true) {
                 Menu {
                     SpaceMenu(spaces: spaces)
                 } label: {
@@ -63,65 +63,85 @@ struct SidebarView: View {
     }
 
     private func sidebar(_ proxy: ScrollViewProxy) -> some View {
-        ScrollView {
+        let profile = SettingsStore.shared.active
+        return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if browser.isLive {
-                    if let store = FavoriteStore.shared {
-                        FavoriteList(browser: browser, store: store, space: space)
-                            .id(space.id)
-                    } else {
-                        Label("无法读取收藏夹", systemImage: "exclamationmark.triangle")
-                            .font(.callout)
-                    }
-                    if let collections {
-                        SidebarCollections(browser: browser, navigator: collections, workspace: space)
-                            .id(space.id)
-                    }
-                    section(.locations, "位置") {
-                        if let start = browser.initialLocation {
-                            location(start, icon: "house", title: "起始目录")
-                            if let root = start.replacingPath(Data("/".utf8)) {
-                                location(root, icon: "desktopcomputer", title: "本机")
-                            }
-                        }
-                        Button {
-                            showsTrash = true
-                        } label: {
-                            FolioDensityLabel(title: "废纸篓", systemImage: "trash")
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("sidebar.trash")
-                    }
-                } else {
-                    section(.favorites, "常用") {
-                        location(Sample.root, icon: "star")
-                    }
-                    VStack(alignment: .leading, spacing: FolioVisualStyle.Spacing.small) {
-                        Text("集合")
-                            .font(FolioVisualStyle.TextRole.detail.font.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityAddTraits(.isHeader)
-                        Text("暂无集合")
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, FolioVisualStyle.Spacing.small)
-                    section(.locations, "位置") {
-                        location(Sample.empty)
-                        location(Sample.unreadable, icon: "folder.badge.questionmark")
+                if profile[.sidebarFavorites] == .flag(true) { favorites }
+                if profile[.sidebarCollections] == .flag(true) { collectionList }
+                if profile[.sidebarLocations] == .flag(true) {
+                    section(.locations, "位置") { locations }
+                }
+                if profile[.sidebarTree] == .flag(true) {
+                    SidebarTree(browser: browser, tree: tree, proxy: proxy, isCollapsed: collapsed.contains(.tree)) {
+                        toggle(.tree)
                     }
                 }
-                SidebarTree(browser: browser, tree: tree, proxy: proxy, isCollapsed: collapsed.contains(.tree)) {
-                    toggle(.tree)
-                }
-                if browser.isLive {
-                    SidebarTagRules(browser: browser)
-                } else if let tags {
-                    SidebarTagTree(browser: browser, tags: tags)
+                if profile[.sidebarTagRules] == .flag(true) {
+                    if browser.isLive {
+                        SidebarTagRules(browser: browser)
+                    } else if let tags {
+                        SidebarTagTree(browser: browser, tags: tags)
+                    }
                 }
             }
             .padding(FolioVisualStyle.Spacing.medium)
             .background { SidebarScrollerAppearance().allowsHitTesting(false) }
+        }
+    }
+
+    @ViewBuilder
+    private var favorites: some View {
+        if !browser.isLive {
+            section(.favorites, "常用") {
+                location(Sample.root, icon: "star")
+            }
+        } else if let store = FavoriteStore.shared {
+            FavoriteList(browser: browser, store: store, space: space)
+                .id(space.id)
+        } else {
+            Label("无法读取收藏夹", systemImage: "exclamationmark.triangle")
+                .font(.callout)
+        }
+    }
+
+    @ViewBuilder
+    private var collectionList: some View {
+        if !browser.isLive {
+            VStack(alignment: .leading, spacing: FolioVisualStyle.Spacing.small) {
+                Text("集合")
+                    .font(FolioVisualStyle.TextRole.detail.font.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                Text("暂无集合")
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, FolioVisualStyle.Spacing.small)
+        } else if let collections {
+            SidebarCollections(browser: browser, navigator: collections, workspace: space)
+                .id(space.id)
+        }
+    }
+
+    @ViewBuilder
+    private var locations: some View {
+        if browser.isLive {
+            if let start = browser.initialLocation {
+                location(start, icon: "house", title: "起始目录")
+                if let root = start.replacingPath(Data("/".utf8)) {
+                    location(root, icon: "desktopcomputer", title: "本机")
+                }
+            }
+            Button {
+                showsTrash = true
+            } label: {
+                FolioDensityLabel(title: "废纸篓", systemImage: "trash")
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("sidebar.trash")
+        } else {
+            location(Sample.empty)
+            location(Sample.unreadable, icon: "folder.badge.questionmark")
         }
     }
 

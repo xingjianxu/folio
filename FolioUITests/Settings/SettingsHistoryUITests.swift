@@ -95,7 +95,7 @@ final class SettingsHistoryUITests: XCTestCase {
         }
         try fixture.start()
         let url = fixture.data.appending(path: "settings.json")
-        let before = Data(#"{"version":1,"values":{"input.chordTimeoutMilliseconds":750,"layout.showSingleSpace":true}}"#.utf8)
+        let before = Data(#"{"version":1,"values":{"input.chordTimeoutMilliseconds":750,"layout.showSingleSpace":false}}"#.utf8)
         try before.write(to: url)
         let source = fixture.root.appending(path: "Night.json")
         try Data("""
@@ -104,7 +104,7 @@ final class SettingsHistoryUITests: XCTestCase {
           "appearance.fontSize":16,"appearance.material":"thin","appearance.reduceTransparency":true,
           "appearance.reduceMotion":true,"appearance.alternatingRows":true,"appearance.gridLines":true,
           "appearance.rowHeight":42,"appearance.rowSpacing":12,
-          "input.chordTimeoutMilliseconds":850,"layout.showSingleSpace":false
+          "input.chordTimeoutMilliseconds":850,"layout.showSingleSpace":true
         }}
         """.utf8).write(to: source)
         let app = fixture.launch()
@@ -140,7 +140,8 @@ final class SettingsHistoryUITests: XCTestCase {
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let profiles = try XCTUnwrap(root["profiles"] as? [[String: Any]])
         let values = try XCTUnwrap(profiles.first?["values"] as? [String: Any])
-        XCTAssertEqual(values["layout.showSingleSpace"] as? Bool, true)
+        XCTAssertEqual(values["layout.sidebarWorkspace"] as? Bool, false)
+        XCTAssertNil(values["layout.showSingleSpace"])
         XCTAssertEqual(values["input.chordTimeoutMilliseconds"] as? Int, 750)
         XCTAssertFalse(window.popUpButtons["appearance.density"].exists)
         XCTAssertFalse(window.popUpButtons["appearance.material"].exists)

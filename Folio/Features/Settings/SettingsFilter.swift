@@ -25,6 +25,9 @@ private extension SettingKey {
         var fields = [rawValue, definition.group.rawValue, definition.title]
         if let page = SettingsPage.allCases.first(where: { $0.keys.contains(self) }) {
             fields.append(page.rawValue)
+            if let section = page.sections.first(where: { $0.keys.contains(self) }) {
+                fields.append(section.title)
+            }
             if page == .shortcuts { fields.append("热键") }
         }
         if definition.group == .appearance { fields.append("主题") }
