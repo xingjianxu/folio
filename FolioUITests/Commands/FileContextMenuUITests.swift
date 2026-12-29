@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @MainActor
@@ -25,6 +26,31 @@ final class FileContextMenuUITests: XCTestCase {
         report.rightClick()
         XCTAssertTrue(window.menuItems["Report.pdf"].waitForExistence(timeout: 3), app.debugDescription)
         app.typeKey(.escape, modifierFlags: [])
+    }
+
+    func testOpenWithShowsDefaultApplicationWithoutChangingSelection() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let url = fixture.directory.appending(path: "Example.txt")
+        try Data().write(to: url)
+        try Data().write(to: fixture.directory.appending(path: "Keep.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let selected = window.outlineRows.containing(.staticText, identifier: "Keep.txt").firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 8))
+        selected.click()
+        window.outlineRows.staticTexts["Example.txt"].rightClick()
+        window.menuItems["打开方式"].hover()
+        let preferred = try XCTUnwrap(NSWorkspace.shared.urlForApplication(toOpen: url))
+        let label = preferred.deletingPathExtension().lastPathComponent + "（默认）"
+        XCTAssertTrue(window.menuItems[label].waitForExistence(timeout: 5), window.debugDescription)
+        XCTAssertTrue(window.menuItems["其他应用…"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(selected.isSelected)
     }
 
     func testClickOutsideSelectionCancelAndOpenFolderThenCreate() throws {
