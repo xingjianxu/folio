@@ -56,10 +56,15 @@ final class PaneLayout {
     }
 
     @discardableResult
-    func split(_ pane: PaneState, along axis: PaneAxis) -> PaneState? {
+    func split(_ pane: PaneState, along axis: PaneAxis, tab: LocationTab? = nil) -> PaneState? {
         guard panes.contains(where: { $0 === pane }) else { return nil }
-        let added = PaneState()
-        added.spaceSelectionMode = pane.spaceSelectionMode
+        let added: PaneState
+        if let tab {
+            added = PaneState(docking: tab, mode: pane.selectionOverride, defaultMode: pane.spaceSelectionMode)
+        } else {
+            added = PaneState()
+            added.spaceSelectionMode = pane.spaceSelectionMode
+        }
         insert(.browser(added), beside: .browser(pane), along: axis)
         activate(added)
         return added

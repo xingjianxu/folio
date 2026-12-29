@@ -8,10 +8,12 @@ struct ContextMenuTarget {
     let items: [BrowserItem]
     let isSource: Bool
     let result: BrowserResultSelection?
+    private let owningLayout: PaneLayout?
     private let stillCurrent: () -> Bool
 
     init?(browser: BrowserState, item: BrowserItem?, layout: PaneLayout?, presentation: CommandPresentation?) {
         guard let directory = browser.directory else { return nil }
+        owningLayout = layout
         isSource = layout == nil || layout?.activePane.browser === browser
         if let layout, let presentation, isSource {
             context = CommandContext(layout: layout, presentation: presentation)
@@ -73,7 +75,14 @@ struct ContextMenuTarget {
         return "永久删除…"
     }
 
+    // An inactive pane has no transfer context, but can still branch from its own row.
+    private var directoryOpen: DirectoryOpen? {
+        guard items.count == 1, isCurrent else { return nil }
+        return DirectoryOpen(item: items.first, in: context.browser, layout: owningLayout)
+    }
+
     func allows(_ command: BrowserCommand) -> Bool {
+        if case .openDirectory = command { return directoryOpen != nil }
         if result != nil {
             guard case .transfer = command else { return false }
             return isCurrent && command.isAvailable(in: context)
@@ -82,6 +91,10 @@ struct ContextMenuTarget {
     }
 
     func perform(_ command: BrowserCommand, openWith method: BrowserOpen.Method? = nil) {
+        if case let .openDirectory(destination) = command {
+            directoryOpen?.perform(destination)
+            return
+        }
         guard allows(command) else { return }
         let browser = context.browser
         // Only a committed item command needs the selection shared by the

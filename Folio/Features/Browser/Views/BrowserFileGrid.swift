@@ -36,6 +36,7 @@ struct BrowserFileGrid: View {
     @FocusState.Binding var hasFocus: Bool
     @State private var rangeAnchor: BrowserItem.ID?
     #if os(macOS)
+    @Environment(PaneLayout.self) private var layout: PaneLayout?
     @State private var input = BrowserViewport()
     #endif
 
@@ -184,6 +185,8 @@ struct BrowserFileGrid: View {
             .contentShape(Rectangle())
             .onTapGesture {
                 #if os(macOS)
+                if item.kind == .directory, NSApp.currentEvent?.modifierFlags.opensDirectoryTab == true,
+                   layout?.openDirectoryTab(item: item, in: browser) == true { return }
                 choose(item, ordered: ordered, toggle: input.togglingSelection, extend: input.extendingSelection)
                 #else
                 choose(item, ordered: ordered)

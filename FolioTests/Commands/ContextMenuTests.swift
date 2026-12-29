@@ -49,6 +49,42 @@ struct ContextMenuTests {
         }
     }
 
+    @Test func directoryOpenRejectsStaleMenusAndAmbiguousKeyboardTargets() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, _ in
+            let folder = try #require(browser.visibleItems.first { $0.kind == .directory })
+            let file = try #require(browser.visibleItems.first { $0.kind == .file })
+            let layout = PaneLayout()
+            let pane = PaneState(browser: browser)
+            layout.restore(.leaf(.browser(pane)), active: pane.id, target: nil)
+            let context = CommandContext(layout: layout, presentation: CommandPresentation())
+            @MainActor func menu(_ item: BrowserItem?) throws -> NSMenu {
+                let target = try #require(ContextMenuTarget(browser: browser, item: item, layout: layout,
+                                                            presentation: context.presentation))
+                return FileMenu(target: target, preview: nil).makeMenu(settings: .init())
+            }
+            browser.select([file.id])
+            let stale = try menu(folder)
+            for title in ["在新 Tab 中打开", "在新面板中打开"] {
+                #expect(stale.item(withTitle: title)?.isEnabled == true)
+                #expect(try menu(file).item(withTitle: title) == nil)
+                #expect(try menu(nil).item(withTitle: title) == nil)
+            }
+            #expect(!BrowserCommand.openDirectory(.tab).isAvailable(in: context))
+            browser.select([file.id, folder.id])
+            #expect(!BrowserCommand.openDirectory(.pane).isAvailable(in: context))
+            for title in ["在新 Tab 中打开", "在新面板中打开"] {
+                #expect(try menu(folder).item(withTitle: title) == nil)
+                stale.performActionForItem(at: stale.indexOfItem(withTitle: title))
+            }
+            browser.select([folder.id])
+            browser.isOpening = true
+            #expect(try menu(folder).item(withTitle: "在新面板中打开")?.isEnabled == false)
+            BrowserCommand.openDirectory(.tab).perform(in: context)
+            #expect(pane.tabs.count == 1 && layout.panes.count == 1)
+            #expect(browser.selectedIDs == [folder.id])
+        }
+    }
+
     @Test func paintUsesOnlyRowsInTheDisplayedProjection() throws {
         let browser = BrowserState()
         browser.selectionMode = .professional

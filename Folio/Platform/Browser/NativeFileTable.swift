@@ -173,7 +173,7 @@ private final class FileCell: NSTableCellView {
     required init?(coder: NSCoder) { nil }
 }
 
-final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDelegate {
+final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSGestureRecognizerDelegate {
     fileprivate(set) var source: NativeFileTable?
     private var applying = false
     // Native identifiers must survive insertion above an existing row.
@@ -201,6 +201,10 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         setDraggingSourceOperationMask([], forLocal: false)
         configureSecondaryButton()
+        let click = NSClickGestureRecognizer(target: self, action: #selector(openDirectoryTab(_:)))
+        click.delegate = self
+        click.delaysPrimaryMouseButtonEvents = true
+        addGestureRecognizer(click)
         target = self
         action = #selector(clickRow)
         doubleAction = #selector(openClickedRow)
@@ -411,15 +415,38 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     // selection. Only collapse a selection that already included the click.
     private var selectedClickRow: Int?
     private var firstClick: BrowserItem?
+    private weak var clickLayout: PaneLayout?
 
     func cancelClick() {
         selectedClickRow = nil
         firstClick = nil
+        clickLayout = nil
     }
 
-    func prepareClick(at row: Int) {
+    func prepareClick(at row: Int, layout: PaneLayout? = nil) {
+        clickLayout = layout
         selectedClickRow = row >= 0 && isRowSelected(row) ? row : nil
         firstClick = source?.item(at: row)
+    }
+
+    // Delay only a modified directory press. If the pointer starts dragging,
+    // AppKit receives the original press and retains its native drag behavior.
+    func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer,
+                           shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
+        guard event.type == .leftMouseDown, event.clickCount == 1, event.modifierFlags.opensDirectoryTab,
+              let source, source.listing === source.browser.listing,
+              firstClick?.kind == .directory, clickLayout?.pane(showing: source.browser) != nil else { return false }
+        let markEnd = NativeFileTable.leadingInset(outlineEnabled: source.browser.outlineEnabled)
+            + BrowserListLayout.selectionColumnWidth
+        return !source.browser.selectionMode.separatesFocus || convert(event.locationInWindow, from: nil).x >= markEnd
+    }
+
+    @objc private func openDirectoryTab(_ gesture: NSClickGestureRecognizer) {
+        defer { cancelClick() }
+        guard let source, source.listing === source.browser.listing,
+              let firstClick, let hit = source.item(at: row(at: gesture.location(in: self))),
+              hit.id == firstClick.id, hit.resource == firstClick.resource else { return }
+        clickLayout?.openDirectoryTab(item: firstClick, in: source.browser)
     }
 
     @objc private func clickRow() {
