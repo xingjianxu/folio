@@ -3,16 +3,16 @@ import Testing
 
 struct FocusedPaneTests {
     @Test func commandsFollowSelectedLocationAndIgnoreDetachedPane() throws {
-        let task = TaskTab()
-        let layout = task.layout
+        let workspace = WorkspaceState()
+        let layout = workspace.layout
         layout.toggleSplit()
         let right = try #require(layout.right)
         layout.activate(layout.left)
         layout.activate(right)
         let first = right.selectedTab
         let next = right.addTab()
-        task.isInspectorPresented = true
-        task.browser.reverseSortOrder()
+        workspace.isInspectorPresented = true
+        workspace.browser.reverseSortOrder()
         #expect(!next.browser.isAscending)
         #expect(first.browser.isAscending)
         #expect(layout.left.browser.isAscending)
@@ -20,7 +20,7 @@ struct FocusedPaneTests {
         layout.activate(layout.left)
         layout.toggleSplit()
         layout.activate(right)
-        #expect(task.activePane === layout.left)
-        #expect(task.browser.isAscending)
+        #expect(workspace.activePane === layout.left)
+        #expect(workspace.browser.isAscending)
     }
 }

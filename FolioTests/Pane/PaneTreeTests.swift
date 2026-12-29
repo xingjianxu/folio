@@ -13,7 +13,7 @@ struct PaneTreeTests {
         let id = UUID()
         let session = store.open(id, multiple: false) { _ in }
         let original = session.space
-        let layout = session.workspace.selectedTab.layout
+        let layout = session.workspace.layout
         let left = layout.activePane
         left.browser.navigate(to: Sample.cover)
         let top = try #require(layout.split(left, along: .horizontal))
@@ -32,13 +32,13 @@ struct PaneTreeTests {
         let another = SpaceConfiguration(name: "独立")
         try store.addSpace(another)
         try store.activate(another.id, in: session)
-        #expect(!session.workspace.selectedTab.layout.isSplit)
+        #expect(!session.workspace.layout.isSplit)
         store.terminate()
 
         let next = try WindowSessionStore(url: url)
         let window = next.open(id, multiple: false) { _ in }
         try next.activate(original.id, in: window)
-        let restored = window.workspace.selectedTab.layout
+        let restored = window.workspace.layout
         guard case let .split(outer, .leaf(.browser(a)),
                               .split(nested, .leaf(.browser(b)), .leaf(.browser(c)))) = restored.root else {
             Issue.record("lost nested layout")
@@ -66,7 +66,7 @@ struct PaneTreeTests {
         #expect(restored.panes.map(\.id) == [a.id, c.id])
         next.terminate()
         let last = try WindowSessionStore(url: url)
-        let reopened = last.open(id, multiple: false) { _ in }.workspace.selectedTab.layout
+        let reopened = last.open(id, multiple: false) { _ in }.workspace.layout
         #expect(reopened.panes.map(\.id) == [a.id, c.id])
         #expect(reopened.activePane.id == c.id)
     }
@@ -142,7 +142,7 @@ struct PaneTreeTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let id = UUID()
         let store = try WindowSessionStore(url: url)
-        let layout = store.open(id, multiple: false) { _ in }.workspace.selectedTab.layout
+        let layout = store.open(id, multiple: false) { _ in }.workspace.layout
         let right = try #require(layout.split(layout.activePane, along: .horizontal))
         right.selectedTab.isPinned = true
         layout.activate(right)
@@ -150,9 +150,9 @@ struct PaneTreeTests {
         store.terminate()
         let bytes = try Data(contentsOf: url)
         let document = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-        #expect(document["version"] as? Int == 3)
+        #expect(document["version"] as? Int == 4)
         let next = try WindowSessionStore(url: url)
-        let restored = next.open(id, multiple: false) { _ in }.workspace.selectedTab.layout
+        let restored = next.open(id, multiple: false) { _ in }.workspace.layout
         #expect(restored.panes.map(\.id) == layout.panes.map(\.id))
         #expect(restored.activePane.id == layout.activePane.id)
         #expect(restored.activePane === restored.right)

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 @Observable
-final class LocationTab: WorkspaceTab {
+final class LocationTab: Identifiable {
     let id = UUID()
     var isPinned = false
     var group: TabGroup?
@@ -46,12 +46,12 @@ final class LocationTab: WorkspaceTab {
 }
 
 @Observable
-final class PaneState: TabList<LocationTab>, Identifiable {
+final class PaneState: TabList, Identifiable {
     let id: UUID
     let link = PaneLink()
     var browser: BrowserState { selectedTab.browser }
 
-    // The pane chooses one interaction mode. Each location tab keeps its
+    // The pane chooses one interaction mode. Each tab keeps its
     // own selection and adopts the receiving pane's mode when transferred.
     var selectionMode: BrowserSelectionMode {
         get { selectionOverride ?? spaceSelectionMode }
@@ -79,7 +79,7 @@ final class PaneState: TabList<LocationTab>, Identifiable {
     }
 
     @discardableResult
-    override func transferTab(_ id: UUID, to destination: TabList<LocationTab>, before targetID: UUID?) -> Bool {
+    override func transferTab(_ id: UUID, to destination: TabList, before targetID: UUID?) -> Bool {
         let mode = destination.selectedTab.browser.selectionMode
         guard super.transferTab(id, to: destination, before: targetID) else { return false }
         destination.selectedTab.browser.selectionMode = mode
@@ -90,13 +90,13 @@ final class PaneState: TabList<LocationTab>, Identifiable {
         id = UUID()
         selectionOverride = mode
         spaceSelectionMode = defaultMode
-        super.init(replacesLastTab: false, initial: tab)
+        super.init(initial: tab)
         applySelectionMode()
     }
 
     init(id: UUID = UUID(), browser: BrowserState? = nil) {
         self.id = id
-        super.init(replacesLastTab: false, initial: LocationTab(browser: browser ?? BrowserState()))
+        super.init(initial: LocationTab(browser: browser ?? BrowserState()))
         if let browser, browser.selectionMode != .standard { selectionOverride = browser.selectionMode }
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Only browser leaves own location tabs or participate in file transfers.
+/// Only browser leaves own tabs or participate in file transfers.
 enum PaneLeaf: Identifiable {
     case browser(PaneState)
     case tool(ToolPane)
@@ -41,7 +41,7 @@ final class ToolPane: Identifiable {
     }
 
     /// Only independent panes keep captured content. Linked panes read the
-    /// current location tab on demand, even after a swap or a tab change.
+    /// current tab on demand, even after a swap or a tab change.
     enum Content: Codable, Equatable {
         case inspector(InspectorDetails?)
         case preview(PanePreview?)

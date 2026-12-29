@@ -4,15 +4,12 @@ import Testing
 
 @MainActor
 struct WindowSessionTests {
-    @Test func roundTripRestoresBothLevelsAndIndependentPanes() throws {
+    @Test func roundTripRestoresTabsAndIndependentPanes() throws {
         let workspace = WorkspaceState()
-        let first = workspace.selectedTab
-        first.isInspectorPresented = true
-        workspace.createGroup(named: "Design", for: first.id)
-        workspace.togglePin(first.id)
-        first.layout.toggleSplit()
-        first.layout.resize(to: 0.6, available: 800)
-        let right = try #require(first.layout.right)
+        workspace.isInspectorPresented = true
+        workspace.layout.toggleSplit()
+        workspace.layout.resize(to: 0.6, available: 800)
+        let right = try #require(workspace.layout.right)
         let pinned = right.selectedTab
         right.togglePin(pinned.id)
         right.createGroup(named: "Design", for: pinned.id)
@@ -29,20 +26,16 @@ struct WindowSessionTests {
         browser.filterOptions = BrowserFilterOptions(syntax: .regex, caseSensitive: true,
                                                     multipleTerms: true, filterFolders: false)
         browser.updateFilter("project")
-        let second = workspace.addTab()
+        let second = workspace.layout.left.addTab()
         second.browser.navigate(to: SampleDirectorySource.empty)
-        workspace.selectTab(first.id)
+        workspace.layout.activate(right)
 
         let bytes = try JSONEncoder().encode(SavedWindow(workspace, spaceID: UUID()))
         let restored = try JSONDecoder().decode(SavedWindow.self, from: bytes).restore()
-        try #require(restored.tabs.count == 2)
-        #expect(restored.selectedTab === restored.tabs.first)
-        #expect(restored.selectedTab.isPinned)
-        #expect(restored.groups == workspace.groups)
-        #expect(restored.selectedTab.isInspectorPresented)
-        #expect(restored.selectedTab.layout.splitRatio == 0.6)
-        #expect(restored.tabs.last?.browser.currentLocation == SampleDirectorySource.empty)
-        let pane = restored.selectedTab.activePane
+        #expect(restored.isInspectorPresented)
+        #expect(restored.layout.splitRatio == 0.6)
+        #expect(restored.layout.left.tabs.last?.browser.currentLocation == SampleDirectorySource.empty)
+        let pane = restored.activePane
         try #require(pane.tabs.count == 2)
         #expect(pane.groups == right.groups)
         #expect(pane.tabs.first?.isPinned == true)
@@ -66,25 +59,25 @@ struct WindowSessionTests {
         let first = UUID(), second = UUID()
         let store = try WindowSessionStore(url: url)
         let original = store.open(first, multiple: true) { _ in Issue.record("unexpected window") }
-        original.workspace.addTab().browser.navigate(to: SampleDirectorySource.album)
+        original.workspace.activePane.addTab().browser.navigate(to: SampleDirectorySource.album)
         let another = store.open(second, multiple: true) { _ in Issue.record("unexpected window") }
-        another.workspace.selectedTab.browser.navigate(to: SampleDirectorySource.cover)
+        another.workspace.browser.navigate(to: SampleDirectorySource.cover)
         store.terminate()
         let next = try WindowSessionStore(url: url)
         var reopened: [UUID] = []
         let session = next.open(second, multiple: true) { reopened.append($0) }
         #expect(reopened == [first])
-        #expect(session.workspace.selectedTab.browser.currentLocation == SampleDirectorySource.cover)
+        #expect(session.workspace.browser.currentLocation == SampleDirectorySource.cover)
         let other = next.open(first, multiple: true) { reopened.append($0) }
         #expect(reopened == [first])
-        #expect(other.workspace.tabs.count == 2)
-        #expect(other.workspace.selectedTab.browser.currentLocation == SampleDirectorySource.album)
+        #expect(other.workspace.activePane.tabs.count == 2)
+        #expect(other.workspace.browser.currentLocation == SampleDirectorySource.album)
         next.close(second)
         next.close(first)
         let freshID = try WindowSessionStore(url: url).open(UUID(), multiple: false) { _ in
             Issue.record("single window mode")
         }
-        #expect(freshID.workspace.tabs.count == 2)
+        #expect(freshID.workspace.activePane.tabs.count == 2)
     }
 
     @Test func unsupportedOrCorruptDocumentIsNotOverwritten() throws {

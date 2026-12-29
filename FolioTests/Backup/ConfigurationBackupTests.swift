@@ -77,6 +77,8 @@ struct ConfigurationBackupTests {
             var incoming = SpaceConfiguration()
             incoming.shortcut = "⌘1"
             incoming.defaultSelection = .checkbox
+            incoming.isPinned = true
+            incoming.group = TabGroup(name: "Studio")
             let archive = ConfigurationBackup(
                 windows: nil, spaces: .init(configurations: [incoming], showsSingleSpace: true),
                 layouts: nil, views: nil, copyPresets: nil, templates: nil
@@ -88,6 +90,7 @@ struct ConfigurationBackupTests {
             #expect(windows.showsSingleSpace)
             #expect(session.workspace === activeWorkspace)
             #expect(session.space.defaultSelection == .checkbox)
+            #expect(session.space.isPinned && session.space.group == incoming.group)
         }
     }
 

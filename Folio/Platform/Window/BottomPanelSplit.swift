@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Keep the native divider outside the task's pane tree and above the status bar.
+/// Keep the native divider outside the workspace's pane tree and above the status bar.
 struct BottomPanelSplit<Browser: View>: NSViewControllerRepresentable {
     let panel: BottomPanel
     let layout: PaneLayout

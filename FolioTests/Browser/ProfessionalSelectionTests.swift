@@ -80,31 +80,16 @@ struct ProfessionalSelectionTests {
         #expect(browser.selectedIDs == ["report"])
     }
 
-    @Test func newAndMovedTasksFollowTheReceivingSpaceWithoutLosingOverrides() throws {
-        let source = WorkspaceState(defaultSelection: .professional)
-        let target = WorkspaceState(defaultSelection: .checkbox)
-        let task = source.addTab()
-        #expect(task.browser.selectionMode == .professional)
-        task.activePane.selectionMode = .standard
-        task.layout.toggleSplit()
-        #expect(task.browser.selectionMode == .professional)
-        #expect(source.transferTab(task.id, to: target, before: nil))
-        #expect(task.layout.left.selectionMode == .standard)
-        #expect(task.browser.selectionMode == .checkbox)
-        source.closeTab(source.selectedTab.id)
-        #expect(source.selectedTab.browser.selectionMode == .professional)
-    }
-
     @Test func oldScenesKeepChecksAndInheritTheNewSpaceDefault() throws {
         let workspace = WorkspaceState()
-        workspace.selectedTab.activePane.selectionMode = .checkbox
-        workspace.selectedTab.layout.toggleSplit()
-        workspace.selectedTab.activePane.selectionMode = .standard
+        workspace.activePane.selectionMode = .checkbox
+        workspace.layout.toggleSplit()
+        workspace.activePane.selectionMode = .standard
         let saved = SavedWindow(workspace, spaceID: UUID())
         let json = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
             .replacingOccurrences(of: "selectionOverride", with: "selectionMode")
         let restored = try JSONDecoder().decode(SavedWindow.self, from: Data(json.utf8))
-        let layout = restored.restore(defaultSelection: .professional).selectedTab.layout
+        let layout = restored.restore(defaultSelection: .professional).layout
         #expect(layout.left.selectionMode == .checkbox)
         #expect(layout.activePane.selectionMode == .professional)
     }
@@ -118,26 +103,26 @@ struct ProfessionalSelectionTests {
         let first = store.open(id, multiple: true) { _ in }
         let second = store.open(UUID(), multiple: true) { _ in }
         var space = first.space
-        let left = first.workspace.selectedTab.activePane
+        let left = first.workspace.activePane
         left.addTab()
-        first.workspace.selectedTab.layout.toggleSplit()
-        let right = first.workspace.selectedTab.activePane
+        first.workspace.layout.toggleSplit()
+        let right = first.workspace.activePane
         right.selectionMode = .standard
         space.defaultSelection = .professional
         try store.updateSpace(space)
         #expect(left.tabs.allSatisfy { $0.browser.selectionMode == .professional })
         #expect(right.selectionMode == .standard)
-        #expect(second.workspace.selectedTab.browser.selectionMode == .professional)
+        #expect(second.workspace.browser.selectionMode == .professional)
         left.browser.focusRow("notes")
         left.browser.toggleFocusedSelection()
         left.browser.focusRow("report")
         let other = SpaceConfiguration(name: "Studio")
         try store.addSpace(other, activatingIn: first)
-        #expect(first.workspace.selectedTab.browser.selectionMode == .standard)
+        #expect(first.workspace.browser.selectionMode == .standard)
         try store.activate(space.id, in: first)
         store.terminate()
         let reopened = try WindowSessionStore(url: url).open(id, multiple: true) { _ in }
-        let layout = reopened.workspace.selectedTab.layout
+        let layout = reopened.workspace.layout
         #expect(layout.left.browser.selectionMode == .professional)
         #expect(layout.left.browser.selectedIDs == ["notes"])
         #expect(layout.left.browser.focusedID == "report")

@@ -173,7 +173,7 @@ struct CommandContext {
               browser.pendingSelection == nil,
               browser.nameEdit == nil, browser.deletion == nil,
               !browser.isOpening, browser.openFailures == nil else { return false }
-        if let spaces, spaces.session.workspace.selectedTab.layout !== layout { return false }
+        if let spaces, spaces.session.workspace.layout !== layout { return false }
         guard let layout else { return true }
         return layout.activePane.browser === browser && layout.targetPane?.browser === target
             && layout.lockedTargetID == lockedTargetID

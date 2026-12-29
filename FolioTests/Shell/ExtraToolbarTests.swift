@@ -54,7 +54,7 @@ struct ExtraToolbarTests {
         let sessions = try WindowSessionStore(url: root.appending(path: "windows.json"))
         let session = sessions.open(UUID(), multiple: false) { _ in }
         let spaces = SpaceSwitcher(store: sessions, session: session)
-        let layout = session.workspace.selectedTab.layout
+        let layout = session.workspace.layout
         layout.toggleSplit()
         let old = CommandContext(layout: layout, presentation: CommandPresentation(), spaces: spaces)
         let scope = ToolbarStore.Scope(space: session.space.id, pane: layout.activePane.id)
@@ -68,7 +68,7 @@ struct ExtraToolbarTests {
         let other = SpaceConfiguration(name: "Other")
         try sessions.addSpace(other, activatingIn: session)
         #expect(restored.resolved(.init(space: session.space.id, pane: scope.pane)) == nil)
-        let current = session.workspace.selectedTab
+        let current = session.workspace
         #expect(!old.acceptsCommands)
         ToolbarAction.reverseSort.command?.perform(in: old)
         ToolbarAction.switchPane.command?.perform(in: old)
@@ -79,7 +79,7 @@ struct ExtraToolbarTests {
         #expect(old.target !== current.browser)
         spaces.activate(scope.space)
         #expect(!old.acceptsCommands)
-        let active = session.workspace.selectedTab.activePane
+        let active = session.workspace.activePane
         #expect(restored.resolved(.init(space: session.space.id, pane: active.id)) == saved)
     }
 

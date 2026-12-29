@@ -41,7 +41,7 @@ struct LayoutPresetTests {
         let windows = try WindowSessionStore(url: root.appending(path: "windows.json"))
         let session = windows.open(UUID(), multiple: false) { _ in }
         let original = session.space
-        let layout = session.workspace.selectedTab.layout
+        let layout = session.workspace.layout
         layout.activePane.browser.navigate(to: Sample.album)
         layout.activePane.browser.select(["album-project"])
         let tool = layout.openTool(.preview(nil))
@@ -64,17 +64,17 @@ struct LayoutPresetTests {
         second.defaultSelection = .professional
         try windows.addSpace(second, activatingIn: session)
         let workspace = session.workspace
-        let task = workspace.addTab()
-        task.browser.navigate(to: Sample.pages)
-        let active = task.activePane
+        workspace.activePane.addTab()
+        workspace.browser.navigate(to: Sample.pages)
+        let active = workspace.activePane
         let saved = try #require(try LayoutPresetStore(url: url).presets.first)
-        saved.apply(to: task.layout)
-        #expect(task.activePane === active)
-        #expect(task.activePane.selectionMode == .professional)
-        #expect(task.browser.currentLocation == Sample.pages)
-        #expect(workspace.tabs.count == 2 && session.space == second)
+        saved.apply(to: workspace.layout)
+        #expect(workspace.activePane === active)
+        #expect(workspace.activePane.selectionMode == .professional)
+        #expect(workspace.browser.currentLocation == Sample.pages)
+        #expect(workspace.activePane.tabs.count == 2 && session.space == second)
         guard case .split(let split, _, .split(let inner, .leaf(.tool(let preview)), .leaf(.tool(let jobs)))) =
-            task.layout.root else {
+            workspace.layout.root else {
             Issue.record("missing tools")
             return
         }
@@ -83,10 +83,10 @@ struct LayoutPresetTests {
         #expect(inner.axis == .vertical)
         #expect(preview !== tool && preview.content == .preview(nil))
         #expect(jobs.content == .jobs(nil))
-        saved.apply(to: task.layout)
-        if case .split(let again, _, _) = task.layout.root { #expect(again.id != split.id) }
+        saved.apply(to: workspace.layout)
+        if case .split(let again, _, _) = workspace.layout.root { #expect(again.id != split.id) }
         try windows.activate(original.id, in: session)
-        #expect(session.workspace.selectedTab.browser.currentLocation == Sample.album)
+        #expect(session.workspace.browser.currentLocation == Sample.album)
         try store.remove(saved.id)
         #expect(try LayoutPresetStore(url: url).presets.isEmpty)
         windows.terminate()
@@ -167,7 +167,7 @@ extension LayoutPresetTests {
             .replacingOccurrences(of: "\"shelf\"", with: "\"terminal\"")
         let decoded = try JSONDecoder().decode(LayoutPreset.self, from: Data(data.utf8))
         let window = WindowSession()
-        let restored = window.workspace.selectedTab.layout
+        let restored = window.workspace.layout
         decoded.apply(to: restored)
         #expect(restored.panes.count == 2 && restored.root.leaves.count == 3)
         guard case .tool(let inspector) = restored.root.leaves.last else {

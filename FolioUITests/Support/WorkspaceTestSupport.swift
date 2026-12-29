@@ -16,13 +16,11 @@ extension XCTestCase {
     }
 
     @MainActor
-    func expandTaskTabs(in window: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        let menu = window.toolbars.descendants(matching: .any)["taskSwitcher"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 4), window.toolbars.debugDescription, file: file, line: line)
+    func returnToDefaultSpace(in window: XCUIElement) {
+        let menu = window.workspaceSwitcher
         menu.click()
-        XCUIApplication().menuItems["展开任务标签栏"].click()
-        let tabs = window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'taskTab.'"))
-        XCTAssertTrue(tabs.firstMatch.waitForExistence(timeout: 3), file: file, line: line)
+        menu.menuItems["默认空间"].click()
+        XCTAssertEqual(menu.value as? String, "默认空间")
     }
 
     @MainActor

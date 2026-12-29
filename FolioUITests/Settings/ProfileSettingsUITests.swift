@@ -112,7 +112,7 @@ final class ProfileSettingsUITests: XCTestCase {
         let app = fixture.launch()
         defer { app.terminate() }
         let main = app.windows.containing(.button, identifier: "newLocationTab").firstMatch
-        XCTAssertTrue(main.waitForExistence(timeout: 7), "应显示带位置标签的文件窗口")
+        XCTAssertTrue(main.waitForExistence(timeout: 7), "应显示带标签页的文件窗口")
         main.buttons["newLocationTab"].click()
         let tabs = main.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
@@ -128,7 +128,7 @@ final class ProfileSettingsUITests: XCTestCase {
         search.typeText("appearance.fileTabStyle")
         preferences.buttons["result-appearance.fileTabStyle"].click()
         let picker = preferences.popUpButtons["appearance.fileTabStyle"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 3), "应能搜索文件标签栏样式")
+        XCTAssertTrue(picker.waitForExistence(timeout: 3), "应能搜索标签页栏样式")
         XCTAssertEqual(picker.value as? String, "融合式")
         picker.click()
         app.menuItems["悬浮式"].click()

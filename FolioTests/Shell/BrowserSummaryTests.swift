@@ -26,15 +26,15 @@ struct BrowserSummaryTests {
     }
 
     @Test func switchingDirectionRestoresTheSourcesOwnTotals() {
-        let task = TaskTab()
-        task.browser.select(["notes", "report"])
-        task.layout.toggleSplit()
-        task.browser.select(["photo-2"])
-        let right = BrowserSummary(browser: task.browser)
+        let workspace = WorkspaceState()
+        workspace.browser.select(["notes", "report"])
+        workspace.layout.toggleSplit()
+        workspace.browser.select(["photo-2"])
+        let right = BrowserSummary(browser: workspace.browser)
         #expect(right.selectedCount == 1)
         #expect(right.knownBytes == 1_260_000)
-        task.layout.swapDirection()
-        let left = BrowserSummary(browser: task.browser)
+        workspace.layout.swapDirection()
+        let left = BrowserSummary(browser: workspace.browser)
         #expect(left.selectedCount == 2)
         #expect(left.knownBytes == 87_000)
     }

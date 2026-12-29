@@ -12,9 +12,9 @@ struct WindowLayoutTests {
         #expect(WindowLayout.Width(559) == .focusedPane)
     }
 
-    @Test func automaticDismissalKeepsTaskPreferencesAndManualCloseWins() {
-        let first = TaskTab()
-        let second = TaskTab()
+    @Test func automaticDismissalKeepsWorkspacePreferencesAndManualCloseWins() {
+        let first = WorkspaceState()
+        let second = WorkspaceState()
         var layout = WindowLayout()
         layout.resize(to: .regular)
         layout.setInspector(true, for: first)

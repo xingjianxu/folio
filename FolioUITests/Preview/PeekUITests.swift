@@ -127,7 +127,7 @@ final class PeekUITests: XCTestCase {
         XCTAssertEqual(tabs.count, 2)
         XCTAssertTrue(text("B.txt").waitForExistence(timeout: 5))
         XCTAssertFalse(window.buttons["closePeek"].exists)
-        captureWindow(window, named: "T222 文件画廊转为位置标签")
+        captureWindow(window, named: "T222 文件画廊转为标签页")
         tabs.element(boundBy: 0).click()
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         XCTAssertTrue(first.isSelected)

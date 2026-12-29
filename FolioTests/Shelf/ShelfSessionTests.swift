@@ -30,7 +30,7 @@ struct ShelfSessionTests {
             #expect(a.showsPopover)
             #expect(!b.showsPopover)
             a.showsPopover = false
-            a.window.workspace.selectedTab.layout.openTool(.shelf)
+            a.window.workspace.layout.openTool(.shelf)
             #expect(a.current.entries.map(\.id) == ids)
             let before = a.revision
             a.collect([first], into: original)
@@ -111,14 +111,14 @@ struct ShelfSessionTests {
 
     @Test func shelfCanFloatAndRestoresWithoutBecomingAFileTarget() throws {
         let window = WindowSession()
-        let layout = window.workspace.selectedTab.layout
+        let layout = window.workspace.layout
         let shelf = layout.openTool(.shelf)
         layout.setFloating(true, for: shelf)
         #expect(layout.floatingTools.first === shelf)
         #expect(layout.targetPane == nil)
         let encoded = try JSONEncoder().encode(window.snapshot)
         let stored = try JSONDecoder().decode(SavedWindow.self, from: encoded)
-        let reopened = stored.restore().selectedTab.layout
+        let reopened = stored.restore().layout
         guard case let .tool(restored) = reopened.root.leaves.last else {
             Issue.record("未恢复暂存面板")
             return

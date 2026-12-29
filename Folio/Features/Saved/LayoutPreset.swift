@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// A preset belongs to Folio, independently of any window or space.
-/// It describes one task's panels. Tool contents, jobs, links and operation
+/// It describes one workspace's panels. Tool contents, jobs, links and operation
 /// targets never travel with a layout.
 struct LayoutPreset: Identifiable, Codable {
     enum BuiltIn: String, CaseIterable {
@@ -117,7 +117,7 @@ struct LayoutPreset: Identifiable, Codable {
         var existing = layout.panes
         let current = layout.activePane
         // When reducing the number of panels keep the active directory
-        // visible. Other directories remain reachable as location tabs.
+        // visible. Other directories remain reachable as tabs.
         if existing.count > count, !existing.prefix(count).contains(where: { $0 === current }) {
             existing.removeAll { $0 === current }
             existing.insert(current, at: count - 1)

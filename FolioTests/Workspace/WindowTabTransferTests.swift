@@ -46,16 +46,13 @@ struct WindowTabTransferTests {
         #expect(original.browser.isAscending)
     }
 
-    @Test func taskKeepsSplitAndPinAndDoesNotJoinUnrelatedGroup() throws {
-        let from = WorkspaceState()
-        let to = WorkspaceState()
+    @Test func tabKeepsPinAndDoesNotJoinUnrelatedGroup() throws {
+        let from = PaneState()
+        let to = PaneState()
         let active = from.selectedTab
         let moved = from.addTab()
         let member = from.addTab()
         from.selectTab(active.id)
-        moved.layout.toggleSplit()
-        let right = try #require(moved.layout.right)
-        moved.isInspectorPresented = true
         from.createGroup(named: "A", for: moved.id)
         from.setGroup(moved.group, for: member.id)
         from.togglePin(moved.id)
@@ -65,8 +62,6 @@ struct WindowTabTransferTests {
         #expect(from.transferTab(moved.id, to: to, before: nil))
         #expect(from.selectedTab === active)
         #expect(to.selectedTab === moved)
-        #expect(to.selectedTab.activePane === right)
-        #expect(to.selectedTab.isInspectorPresented)
         #expect(to.tabs.first === moved)
         #expect(moved.isPinned)
         #expect(moved.group?.id != existing.group?.id)
@@ -89,7 +84,6 @@ struct WindowTabTransferTests {
         #expect(policy.windowToOpen() == source)
         openBoth()
         #expect(left.tabs.map(\.id) == leftIDs)
-        #expect(!policy.drop(moved.id, from: strip, in: destination, into: WorkspaceState(), before: nil))
         #expect(!policy.drop(moved.id, from: strip, in: source, into: right, before: nil))
         #expect(!policy.drop(moved.id, from: strip, in: destination, into: right, before: UUID()))
         policy.unregister(strip)

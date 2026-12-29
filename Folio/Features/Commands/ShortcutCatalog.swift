@@ -4,7 +4,7 @@ import SwiftUI
 /// is an identity from the owning feature, resolved again at invocation time.
 enum WindowAction: Hashable {
     case newWindow, closeWindow, newTab, closeTab, previousTab, nextTab, pinTab, group, leaveGroup, createGroup
-    case newTask, closeTask, previousTask, nextTask, pinTask, taskBar
+    case previousSpace, nextSpace, pinSpace
     case sidebar, inspector, path, preview, favorites, toolbar, saveLayout
     case splitRight, splitDown, closePane, maximize, swap, swapPositions, lock, unlock, leaveLink, link
     case previewPane, inspectorPane, jobPane, terminal, newTerminal, dock, space, newSpace, editSpace
@@ -12,7 +12,7 @@ enum WindowAction: Hashable {
     case view(FileViewKind), mode(BrowserSelectionMode), copyAs(CopyAsFormat), copyList(CopyListFormat)
     case layoutStyle(LayoutPreset.BuiltIn), iconSize(GridIconSize)
     case clipboardCopy, paste, moveHere
-    case newLink, taskGroup, leaveTaskGroup, createTaskGroup, toggleTag, clearTag, descendants
+    case newLink, spaceGroup, leaveSpaceGroup, createSpaceGroup, toggleTag, clearTag, descendants
     case settings, inbox, jobs, recent, trash, chooseApplication, copyFolder, flat, refresh, zoomIn, zoomOut, resetZoom
     case chooseShelf, copyShelf, moveShelf
     case openArchive, zip, sevenZip, compress, compressShelf, closeArchive, archiveParent, extract, extractAll
@@ -23,20 +23,14 @@ enum WindowAction: Hashable {
         switch self {
         case .newWindow: "新建主窗口"
         case .closeWindow: "关闭当前窗口"
-        case .newTab: "新建位置标签"
-        case .closeTab: "关闭当前位置标签"
-        case .previousTab: "上一个位置标签"
-        case .nextTab: "下一个位置标签"
-        case .pinTab: "固定或取消固定位置标签"
-        case .group: "移到标签组"
-        case .leaveGroup: "移出标签组"
-        case .createGroup: "新建标签组"
-        case .newTask: "新建任务标签"
-        case .closeTask: "关闭当前任务标签"
-        case .previousTask: "上一个任务标签"
-        case .nextTask: "下一个任务标签"
-        case .pinTask: "固定或取消固定任务标签"
-        case .taskBar: "展开或收起任务标签栏"
+        case .newTab: "新建标签页"
+        case .closeTab: "关闭当前标签页"
+        case .previousTab: "上一个标签页"
+        case .nextTab: "下一个标签页"
+        case .pinTab: "固定或取消固定标签页"
+        case .group: "移到标签页组"
+        case .leaveGroup: "移出标签页组"
+        case .createGroup: "新建标签页组"
         case .sidebar: "显示或隐藏侧边栏"
         case .inspector: "显示或隐藏检查器"
         case .path: "前往文件夹或编辑路径"
@@ -61,6 +55,9 @@ enum WindowAction: Hashable {
         case .newTerminal: "新建终端会话"
         case .dock: "停靠所有浮动面板"
         case .space: "切换工作空间"
+        case .previousSpace: "上一个工作空间"
+        case .nextSpace: "下一个工作空间"
+        case .pinSpace: "固定或取消固定工作空间"
         case .newSpace: "新建工作空间"
         case .editSpace: "编辑当前工作空间"
         case .collection: "浏览集合"
@@ -80,9 +77,9 @@ enum WindowAction: Hashable {
         case .paste: "粘贴项目"
         case .moveHere: "将项目移到这里"
         case .newLink: "新建联动组"
-        case .taskGroup: "移到任务标签组"
-        case .leaveTaskGroup: "移出任务标签组"
-        case .createTaskGroup: "新建任务标签组"
+        case .spaceGroup: "移到工作空间组"
+        case .leaveSpaceGroup: "移出工作空间组"
+        case .createSpaceGroup: "新建工作空间组"
         case .toggleTag: "添加或移除文件标签"
         case .clearTag: "清除标签筛选"
         case .descendants: "切换包含子标签"
@@ -117,7 +114,7 @@ enum WindowAction: Hashable {
         case .editCopy: "管理复制格式预设"
         case .setModeDefault: "选择模式跟随工作空间"
         case .peek: "临时浏览"
-        case .promoteTab: "将临时浏览转为位置标签"
+        case .promoteTab: "将临时浏览转为标签页"
         case .promotePane: "将临时浏览转为分栏"
         case .closePeek: "退出临时浏览"
         }
@@ -125,16 +122,16 @@ enum WindowAction: Hashable {
 
     var acceptsTarget: Bool {
         switch self {
-        case .taskGroup, .toggleTag, .chooseShelf, .space, .tag, .collection, .favorite, .search, .namedView, .group, .layout, .link, .copyPreset: true
+        case .spaceGroup, .toggleTag, .chooseShelf, .space, .tag, .collection, .favorite, .search, .namedView, .group, .layout, .link, .copyPreset: true
         default: false
         }
     }
 
     var symbol: String {
         switch self {
-        case .closeTab, .closeTask, .closeWindow, .closePane: "xmark"
-        case .pinTab, .pinTask: "pin"
-        case .newTab, .newTask: "plus.square"
+        case .closeTab, .closeWindow, .closePane: "xmark"
+        case .pinTab, .pinSpace: "pin"
+        case .newTab: "plus.square"
         case .inspector: "sidebar.right"
         case .sidebar: "sidebar.left"
         case .view: "rectangle.grid.2x2"
@@ -161,9 +158,11 @@ enum ShortcutCatalog {
         func append(_ category: String, _ actions: [WindowAction]) {
             for action in actions { add("window." + String(describing: action), .window(action), category) }
         }
-        append("窗口与标签", [.newWindow, .closeWindow, .newTab, .closeTab, .previousTab, .nextTab, .pinTab,
-                         .createGroup, .group, .leaveGroup, .newTask, .closeTask, .previousTask, .nextTask, .pinTask, .taskBar])
-        append("位置与导航", [.path, .space, .newSpace, .editSpace, .tag, .collection, .favorites, .favorite, .search,
+        append("窗口与标签页", [.newWindow, .closeWindow, .newTab, .closeTab, .previousTab, .nextTab, .pinTab,
+                         .createGroup, .group, .leaveGroup])
+        append("工作空间", [.space, .newSpace, .editSpace, .previousSpace, .nextSpace, .pinSpace,
+                         .spaceGroup, .leaveSpaceGroup, .createSpaceGroup])
+        append("位置与导航", [.path, .tag, .collection, .favorites, .favorite, .search,
                          .peek, .promoteTab, .promotePane, .closePeek])
         append("面板与布局", [.sidebar, .inspector, .toolbar, .splitRight, .splitDown, .closePane, .maximize, .swap,
                          .swapPositions, .lock, .unlock, .newLink, .link, .leaveLink, .jobPane, .previewPane, .inspectorPane,
@@ -175,7 +174,7 @@ enum ShortcutCatalog {
         add("toggleItemPin", .toggleItemPin, "文件操作")
         append("文件操作", [.chooseApplication, .copyFolder, .clipboardCopy, .paste, .moveHere])
         append("暂存与任务", [.chooseShelf, .copyShelf, .moveShelf, .inbox, .jobs])
-        append("窗口与标签", [.settings, .taskGroup, .leaveTaskGroup, .createTaskGroup])
+        append("窗口与标签页", [.settings])
         append("文件标签", [.toggleTag, .clearTag, .descendants])
         append("压缩包", [.openArchive, .zip, .sevenZip, .compress, .compressShelf, .closeArchive, .archiveParent, .extract,
                        .extractAll, .renameMember, .removeMembers, .previewMember, .addMembers])

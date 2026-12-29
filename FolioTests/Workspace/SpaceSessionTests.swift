@@ -13,20 +13,20 @@ struct SpaceSessionTests {
         let session = store.open(UUID(), multiple: false) { _ in Issue.record("unexpected reopen") }
         let original = session.space
         #expect(store.spaces == [original])
-        let first = session.workspace.selectedTab
+        let first = session.workspace
         first.browser.navigate(to: SampleDirectorySource.cover)
         first.layout.toggleSplit()
         first.layout.restoreSplitRatio(0.35)
         first.activePane.addTab().browser.navigate(to: SampleDirectorySource.pages)
         first.isInspectorPresented = true
-        session.workspace.addTab().browser.navigate(to: SampleDirectorySource.empty)
-        session.workspace.selectTab(first.id)
+        first.layout.left.addTab().browser.navigate(to: SampleDirectorySource.empty)
+        first.layout.left.selectTab(first.layout.left.tabs[0].id)
 
         var design = SpaceConfiguration(name: "设计")
         try store.addSpace(design)
         try store.activate(design.id, in: session)
-        #expect(session.workspace.tabs.count == 1)
-        #expect(session.workspace.selectedTab.layout.right == nil)
+        #expect(session.workspace.layout.left.tabs.count == 1)
+        #expect(session.workspace.layout.right == nil)
         design.name = "画册"
         design.color = "orange"
         design.icon = "book"
@@ -34,7 +34,7 @@ struct SpaceSessionTests {
         design.favoriteScope = .space
         try store.updateSpace(design)
         #expect(session.space == design)
-        let second = session.workspace.selectedTab
+        let second = session.workspace
         second.layout.toggleSplit()
         second.browser.navigate(to: SampleDirectorySource.projects)
         second.layout.activate(second.layout.left)
@@ -44,26 +44,26 @@ struct SpaceSessionTests {
 
         func checkOriginal(_ session: WindowSession) {
             #expect(session.space == original)
-            #expect(session.workspace.tabs.count == 2)
-            #expect(session.workspace.tabs.last?.browser.currentLocation == SampleDirectorySource.empty)
-            let task = session.workspace.selectedTab
-            #expect(task.isInspectorPresented)
-            #expect(task.layout.splitRatio == 0.35)
-            #expect(task.layout.left.browser.currentLocation == SampleDirectorySource.cover)
-            #expect(task.activePane === task.layout.right)
-            #expect(task.activePane.tabs.count == 2)
-            #expect(task.browser.currentLocation == SampleDirectorySource.pages)
+            #expect(session.workspace.layout.left.tabs.count == 2)
+            #expect(session.workspace.layout.left.tabs.last?.browser.currentLocation == SampleDirectorySource.empty)
+            let workspace = session.workspace
+            #expect(workspace.isInspectorPresented)
+            #expect(workspace.layout.splitRatio == 0.35)
+            #expect(workspace.layout.left.browser.currentLocation == SampleDirectorySource.cover)
+            #expect(workspace.activePane === workspace.layout.right)
+            #expect(workspace.activePane.tabs.count == 2)
+            #expect(workspace.browser.currentLocation == SampleDirectorySource.pages)
         }
         func checkDesign(_ session: WindowSession) {
             #expect(session.space == design)
-            #expect(session.workspace.tabs.count == 1)
-            let task = session.workspace.selectedTab
-            #expect(!task.isInspectorPresented)
-            #expect(task.activePane === task.layout.left)
-            #expect(task.layout.splitRatio == 0.7)
-            #expect(task.layout.right?.browser.currentLocation == SampleDirectorySource.projects)
-            #expect(task.browser.currentLocation == SampleDirectorySource.album)
-            #expect(!task.browser.isAscending)
+            #expect(session.workspace.layout.left.tabs.count == 1)
+            let workspace = session.workspace
+            #expect(!workspace.isInspectorPresented)
+            #expect(workspace.activePane === workspace.layout.left)
+            #expect(workspace.layout.splitRatio == 0.7)
+            #expect(workspace.layout.right?.browser.currentLocation == SampleDirectorySource.projects)
+            #expect(workspace.browser.currentLocation == SampleDirectorySource.album)
+            #expect(!workspace.browser.isAscending)
         }
 
         try store.activate(original.id, in: session)
@@ -90,10 +90,10 @@ struct SpaceSessionTests {
         let archive = SpaceConfiguration(name: "归档")
         try store.addSpace(draft)
         try store.addSpace(archive)
-        first.workspace.addTab().browser.navigate(to: SampleDirectorySource.cover)
-        second.workspace.selectedTab.browser.reverseSortOrder()
+        first.workspace.activePane.addTab().browser.navigate(to: SampleDirectorySource.cover)
+        second.workspace.browser.reverseSortOrder()
         try store.activate(archive.id, in: first)
-        first.workspace.selectedTab.browser.navigate(to: SampleDirectorySource.album)
+        first.workspace.browser.navigate(to: SampleDirectorySource.album)
         try store.activate(draft.id, in: first)
         try store.activate(draft.id, in: second)
         store.terminate()
@@ -103,13 +103,13 @@ struct SpaceSessionTests {
         try next.removeSpace(draft.id)
         #expect(next.spaces == [original, archive])
         #expect(open.space == original)
-        #expect(open.workspace.tabs.count == 2)
-        #expect(open.workspace.selectedTab.browser.currentLocation == SampleDirectorySource.cover)
+        #expect(open.workspace.activePane.tabs.count == 2)
+        #expect(open.workspace.browser.currentLocation == SampleDirectorySource.cover)
         try next.activate(archive.id, in: open)
-        #expect(open.workspace.selectedTab.browser.currentLocation == SampleDirectorySource.album)
+        #expect(open.workspace.browser.currentLocation == SampleDirectorySource.album)
         let pending = next.open(secondID, multiple: true) { _ in }
         #expect(pending.space == original)
-        #expect(!pending.workspace.selectedTab.browser.isAscending)
+        #expect(!pending.workspace.browser.isAscending)
         #expect(!String(decoding: try Data(contentsOf: url), as: UTF8.self).contains(draft.id.uuidString))
         let unchanged = open.workspace
         try next.removeSpace(original.id)
@@ -122,7 +122,7 @@ struct SpaceSessionTests {
     @Test func unsupportedWindowVersionsAreLeftUntouched() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        for version in [1, 2, 4] {
+        for version in [1, 2, 5] {
             let data = Data(#"{"version":\#(version),"windows":[]}"#.utf8)
             try data.write(to: url)
             #expect(throws: WindowSessionStore.Failure.unsupportedVersion) { try WindowSessionStore(url: url) }

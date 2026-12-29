@@ -25,7 +25,7 @@ final class MainWindowPolicy {
     // weakly so cancelling a drag never changes state or retains a pane.
     private struct Strip {
         let window: UUID
-        weak var list: AnyObject?
+        weak var list: PaneState?
     }
     @ObservationIgnored private var strips: [UUID: Strip] = [:]
 
@@ -44,7 +44,7 @@ final class MainWindowPolicy {
         strips = strips.filter { $0.value.window != id }
     }
 
-    func register<Item>(_ strip: UUID, list: TabList<Item>, in window: UUID) {
+    func register(_ strip: UUID, list: PaneState, in window: UUID) {
         strips[strip] = Strip(window: window, list: list)
     }
 
@@ -53,29 +53,29 @@ final class MainWindowPolicy {
     }
 
     func dockingSource(for drag: TabDrag, in window: UUID, layout: PaneLayout) -> PaneState? {
-        guard drag.isLocation, windows.contains(window), let origin = strips[drag.strip],
-              windows.contains(origin.window), let source = origin.list as? PaneState,
+        guard windows.contains(window), let origin = strips[drag.strip],
+              windows.contains(origin.window), let source = origin.list,
               origin.window == window ? layout.panes.contains(where: { $0 === source }) : allowsMultiple,
               source.tabs.count > 1, source.tabs.contains(where: { $0.id == drag.id }) else { return nil }
         return source
     }
 
-    private func transferSource<Item>(from strip: UUID, in window: UUID, into list: TabList<Item>) -> TabList<Item>? {
+    private func transferSource(from strip: UUID, in window: UUID) -> PaneState? {
         guard allowsMultiple, windows.contains(window), let origin = strips[strip],
               windows.contains(origin.window), window != origin.window else { return nil }
-        return origin.list as? TabList<Item>
+        return origin.list
     }
 
     func acceptsLocationDrag(in window: UUID, into pane: PaneState, before target: UUID?) -> Bool {
         guard let drag = TabDrag.location(on: NSPasteboard(name: .drag)) else { return false }
-        let source = transferSource(from: drag.strip, in: window, into: pane) ?? pane
+        let source = transferSource(from: drag.strip, in: window) ?? pane
         guard source.tabs.count > 1, let tab = source.tabs.first(where: { $0.id == drag.id }) else { return false }
         guard let target else { return source !== pane }
         return target != tab.id && pane.tabs.contains { $0.id == target && $0.isPinned == tab.isPinned }
     }
 
-    func drop<Item>(_ tab: UUID, from strip: UUID, in window: UUID, into list: TabList<Item>, before target: UUID?) -> Bool {
-        guard let source = transferSource(from: strip, in: window, into: list) else { return false }
+    func drop(_ tab: UUID, from strip: UUID, in window: UUID, into list: PaneState, before target: UUID?) -> Bool {
+        guard let source = transferSource(from: strip, in: window) else { return false }
         return source.transferTab(tab, to: list, before: target)
     }
 

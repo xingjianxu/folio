@@ -33,7 +33,7 @@ struct ToolFollowTests {
 
     @Test func missingBindingSurvivesRelaunchAndNeverFindsTheSameNameInAnotherPane() throws {
         let workspace = WorkspaceState()
-        let layout = workspace.selectedTab.layout
+        let layout = workspace.layout
         let source = layout.activePane
         source.browser.select(["notes"])
         let other = try #require(layout.split(source, along: .horizontal))
@@ -57,7 +57,7 @@ struct ToolFollowTests {
 
     @Test func independentInspectorKeepsMultiSelectionWhileBoundInspectorContinuesUpdating() throws {
         let workspace = WorkspaceState()
-        let layout = workspace.selectedTab.layout
+        let layout = workspace.layout
         let first = layout.activePane
         first.browser.select(["notes", "report"])
         let details = try #require(InspectorDetails(browser: first.browser))
@@ -104,7 +104,7 @@ struct ToolFollowTests {
 
     @Test func olderWindowKeepsItsOriginalPreviewWhileOtherToolsFollow() throws {
         let workspace = WorkspaceState()
-        let layout = workspace.selectedTab.layout
+        let layout = workspace.layout
         layout.activePane.browser.select(["notes"])
         layout.openTool(.preview(nil)).setFollow(.independent, in: layout, jobs: [])
         layout.openTool(.inspector(nil))
@@ -122,7 +122,7 @@ struct ToolFollowTests {
         let data = try JSONEncoder().encode(SavedWindow(workspace, spaceID: UUID()))
         let object = try JSONSerialization.jsonObject(with: data)
         let old = try JSONSerialization.data(withJSONObject: legacy(object))
-        let restored = try JSONDecoder().decode(SavedWindow.self, from: old).restore().selectedTab.layout
+        let restored = try JSONDecoder().decode(SavedWindow.self, from: old).restore().layout
         let panes = tools(restored)
         #expect(panes.map(\.follow) == [.independent, .automatic, .automatic])
         #expect(panes.first?.displayed(in: restored, jobs: []) == .preview(.sample(SampleDirectorySource.root, "notes")))
@@ -134,6 +134,6 @@ struct ToolFollowTests {
 
     private func roundTrip(_ workspace: WorkspaceState) throws -> PaneLayout {
         let data = try JSONEncoder().encode(SavedWindow(workspace, spaceID: UUID()))
-        return try JSONDecoder().decode(SavedWindow.self, from: data).restore().selectedTab.layout
+        return try JSONDecoder().decode(SavedWindow.self, from: data).restore().layout
     }
 }

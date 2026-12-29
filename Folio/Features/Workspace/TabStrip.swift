@@ -4,24 +4,21 @@ import UniformTypeIdentifiers
 struct TabDrag: Codable, Transferable {
     let id: UUID
     let strip: UUID
-    let isLocation: Bool
 
     static let locationType = UTType(exportedAs: "cn.bixlab.Folio.location-tab", conformingTo: .data)
 
     static var transferRepresentation: some TransferRepresentation {
-        // File drags can carry JSON for favorites. Only location tabs can split panes.
+        // The pane-edge receiver checks our private type. SwiftUI tab strips
+        // also need the JSON representation to accept an in-process drop.
         CodableRepresentation(contentType: locationType)
             .visibility(.ownProcess)
-            .exportingCondition { $0.isLocation }
         CodableRepresentation(contentType: .json)
             .visibility(.ownProcess)
     }
 }
 
-/// Visible tabs and the add buttons (also available with a hidden strip)
-/// accept the same payload. Only a completed drop may change either list.
-struct TabDrop<Item: WorkspaceTab>: ViewModifier {
-    let list: TabList<Item>
+struct TabDrop: ViewModifier {
+    let list: PaneState
     var target: UUID?
     @State private var targeted = false
     @Environment(\.folioTheme) private var theme
@@ -36,7 +33,7 @@ struct TabDrop<Item: WorkspaceTab>: ViewModifier {
             .overlay {
                 if targeted {
                     let shape = RoundedRectangle(cornerRadius: 6)
-                    shape.fill(.tint.opacity(list is PaneState ? 0.13 : 0))
+                    shape.fill(.tint.opacity(0.13))
                         .overlay { shape.strokeBorder(.tint, lineWidth: 2) }
                         .allowsHitTesting(false)
                 }
@@ -50,7 +47,7 @@ struct TabDrop<Item: WorkspaceTab>: ViewModifier {
                 guard let window, window.policy.drop(
                     dragged.id, from: dragged.strip, in: window.id, into: list, before: target
                 ) else { return false }
-                if let pane = list as? PaneState { layout?.activate(pane) }
+                layout?.activate(list)
                 // The policy checked this exact scene ID is still open.
                 openWindow(id: MainWindowScene.id, value: window.id)
                 return true
@@ -59,14 +56,14 @@ struct TabDrop<Item: WorkspaceTab>: ViewModifier {
                 #endif
             } isTargeted: { inside in
                 #if os(macOS)
-                if let pane = list as? PaneState, let window {
-                    targeted = inside && window.policy.acceptsLocationDrag(in: window.id, into: pane, before: target)
+                if let window {
+                    targeted = inside && window.policy.acceptsLocationDrag(in: window.id, into: list, before: target)
                     return
                 }
                 #endif
                 targeted = inside
             }
-            .animation(list is PaneState && !theme.reduceMotion ? .easeOut(duration: 0.1) : nil, value: targeted)
+            .animation(!theme.reduceMotion ? .easeOut(duration: 0.1) : nil, value: targeted)
     }
 }
 
@@ -80,12 +77,12 @@ private struct TabBounds: PreferenceKey {
 }
 #endif
 
-struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
-    let list: TabList<Item>
-    let title: (Item) -> String
+struct TabStrip<Icon: View>: View {
+    let list: PaneState
+    let title: (LocationTab) -> String
     let identifier: String
-    var fileStyle: FolioTheme.FileTabStyle? = nil
-    @ViewBuilder let icon: (Item) -> Icon
+    var fileStyle: FolioTheme.FileTabStyle = .integrated
+    @ViewBuilder let icon: (LocationTab) -> Icon
 
     @State private var groupingID: UUID?
     @State private var groupName = ""
@@ -101,7 +98,7 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
     @Environment(\.tabWindow) private var window
     @Environment(\.controlActiveState) private var activation
 
-    private func tabAt(_ x: CGFloat) -> Item? {
+    private func tabAt(_ x: CGFloat) -> LocationTab? {
         list.tabs.first { item in
             guard let frame = bounds[item.id] else { return false }
             return frame.minX <= x && x < frame.maxX
@@ -118,26 +115,24 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
         #if os(macOS)
         if activation == .inactive { return false }
         #endif
-        guard let pane = list as? PaneState, let layout else { return true }
-        return layout.activePane === pane
+        return layout == nil || layout?.activePane === list
     }
 
     private var spacing: CGFloat {
         switch fileStyle {
         case .integrated: 0
         case .floating: 2
-        case nil: FolioVisualStyle.Spacing.small
         }
     }
 
     private func tabWidth(_ width: CGFloat) -> CGFloat {
         let count = CGFloat(list.tabs.count)
-        if fileStyle != nil, width < 250, count <= 2 {
+        if width < 250, count <= 2 {
             return max(72, (width - 6) / count - spacing)
         }
         // Leave room to double-click after the last tab.
         let slot = (width - 44) / count - spacing
-        return fileStyle == nil ? min(420, max(104, slot)) : min(300, max(112, slot))
+        return min(300, max(112, slot))
     }
 
     var body: some View {
@@ -161,7 +156,7 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
                 case let .switchTab(step): list.stepTab(by: step)
                 default: return false
                 }
-                if let pane = list as? PaneState { layout?.activate(pane) }
+                layout?.activate(list)
                 return true
             }
         }
@@ -173,7 +168,7 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
         }
         .onDisappear { window?.policy.unregister(stripID) }
         #endif
-        .alert("新建标签组", isPresented: Binding(
+        .alert("新建标签页组", isPresented: Binding(
             get: { groupingID != nil },
             set: { if !$0 { groupingID = nil } }
         ), presenting: groupingID) { id in
@@ -197,7 +192,7 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
                 }
                 .padding(.horizontal, 3)
                 .frame(height: fileStyle == .integrated ? 32 : 28)
-                .animation(fileStyle != nil && !theme.reduceMotion ? .easeInOut(duration: 0.16) : nil,
+                .animation(!theme.reduceMotion ? .easeInOut(duration: 0.16) : nil,
                            value: list.tabs.map(\.id))
             }
             .scrollIndicators(.hidden)
@@ -218,57 +213,48 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
         }
     }
 
-    func actions(for item: Item, shortcuts: MenuShortcuts? = .current) -> ContextMenuButtons {
-        // Location and task tabs share this strip, but keyboard actions target different lists.
-        func hint(_ location: WindowAction, _ task: WindowAction, group: TabGroup? = nil) -> MenuShortcut? {
-            guard let shortcuts, list.selectedTab === item else { return nil }
-            let target = group?.id.uuidString
-            if list === shortcuts.context.layout?.activePane {
-                return shortcuts.hint(for: .window(location, target))
-            }
-            if list === shortcuts.context.window?.session.workspace {
-                return shortcuts.hint(for: .window(task, target))
-            }
-            return nil
+    func actions(for item: LocationTab, shortcuts: MenuShortcuts? = .current) -> ContextMenuButtons {
+        func hint(_ action: WindowAction, group: TabGroup? = nil) -> MenuShortcut? {
+            guard let shortcuts, list.selectedTab === item, list === shortcuts.context.layout?.activePane else { return nil }
+            return shortcuts.hint(for: .window(action, group?.id.uuidString))
         }
 
         return ContextMenuButtons(scope: .tab) { action in
             switch action {
             case .pin:
-                return [.init(item.isPinned ? "取消固定" : "固定标签", shortcut: hint(.pinTab, .pinTask)) {
+                return [.init(item.isPinned ? "取消固定" : "固定标签页", shortcut: hint(.pinTab)) {
                     list.togglePin(item.id)
                 }]
             case .newGroup:
-                return [.init(action.title, shortcut: hint(.createGroup, .createTaskGroup)) {
+                return [.init(action.title, shortcut: hint(.createGroup)) {
                     groupName = ""
                     groupingID = item.id
                 }]
             case .moveToGroup:
                 return list.groups.map { group in
                     .init("移到「\(group.name)」", enabled: item.group != group,
-                          shortcut: hint(.group, .taskGroup, group: group)) { list.setGroup(group, for: item.id) }
+                          shortcut: hint(.group, group: group)) { list.setGroup(group, for: item.id) }
                 }
             case .ungroup where item.group != nil:
-                return [.init(action.title, shortcut: hint(.leaveGroup, .leaveTaskGroup)) {
+                return [.init(action.title, shortcut: hint(.leaveGroup)) {
                     list.setGroup(nil, for: item.id)
                 }]
             case .close:
                 return [.init(action.title, enabled: !item.isPinned && list.tabs.count > 1,
-                              shortcut: hint(.closeTab, .closeTask)) { list.closeTab(item.id) }]
+                              shortcut: hint(.closeTab)) { list.closeTab(item.id) }]
             default: return []
             }
         }
     }
 
-    private func tab(_ item: Item, width: CGFloat, hovered: Bool) -> some View {
-        let shown = (list as? PaneState).map { SpringNavigation.shared.displayedTab(in: $0).id }
-        let selected = item.id == (shown ?? list.selectedTab.id)
+    private func tab(_ item: LocationTab, width: CGFloat, hovered: Bool) -> some View {
+        let selected = item === SpringNavigation.shared.displayedTab(in: list)
         let name = title(item)
         let canClose = !item.isPinned && list.tabs.count > 1
-        let showClose = fileStyle == nil || selected || hovered
+        let showClose = selected || hovered
         return HStack(spacing: FolioVisualStyle.Spacing.small) {
             Button {
-                if let pane = list as? PaneState { layout?.activate(pane) }
+                layout?.activate(list)
                 list.selectTab(item.id)
             } label: {
                 HStack(spacing: FolioVisualStyle.Spacing.small) {
@@ -285,7 +271,7 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, minHeight: fileStyle == .integrated ? 32 : 24)
                 .contentShape(Rectangle())
-                .draggable(TabDrag(id: item.id, strip: stripID, isLocation: item is LocationTab))
+                .draggable(TabDrag(id: item.id, strip: stripID))
             }
             .accessibilityLabel(name)
             .help(item.group.map { "\($0.name) · \(name)" } ?? name)
@@ -310,7 +296,7 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
                             .frame(width: 20, height: 20)
                             .contentShape(Rectangle())
                     }
-                    .help(selected ? SettingsStore.shared.active.hint("关闭标签", for: .window(item is LocationTab ? .closeTab : .closeTask)) : "关闭标签")
+                    .help(selected ? SettingsStore.shared.active.hint("关闭标签页", for: .window(.closeTab)) : "关闭标签页")
                     .accessibilityIdentifier("\(identifier).close.\(item.id)")
                 } else {
                     Color.clear.frame(width: 20, height: 20)
@@ -330,8 +316,8 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
         .modifier(TabDrop(list: list, target: item.id))
         #if os(macOS)
         .overlay {
-            if let tab = item as? LocationTab, tab.browser.isLive {
-                NavigationDrop(browser: tab.browser, target: .tab(tab))
+            if item.browser.isLive {
+                NavigationDrop(browser: item.browser, target: .tab(item))
                     .accessibilityHidden(true)
             }
         }
@@ -353,13 +339,7 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
     }
 
     @ViewBuilder private func groupBadge(_ group: TabGroup, width: CGFloat) -> some View {
-        if fileStyle == nil {
-            Text(group.name)
-                .font(.caption)
-                .frame(maxWidth: 76)
-                .padding(.horizontal, FolioVisualStyle.Spacing.small)
-                .background(.tint.opacity(0.15), in: Capsule())
-        } else if width < 110 {
+        if width < 110 {
             Circle().fill(.tint).frame(width: 5, height: 5)
         } else {
             ViewThatFits(in: .horizontal) {
@@ -378,7 +358,7 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
         let hoverOpacity = contrast == .increased ? 0.18 : 0.10
         let shape = RoundedRectangle(cornerRadius: 6)
         let integrated = fileStyle == .integrated
-        let emphasized = contrast == .increased || (fileStyle != nil && theme.marksSelection)
+        let emphasized = contrast == .increased || theme.marksSelection
         ZStack {
             if integrated {
                 if selected {
@@ -405,91 +385,7 @@ struct TabStrip<Item: WorkspaceTab, Icon: View>: View {
                 .opacity(hovered && !(integrated && selected) ? 1 : 0)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: hovered)
         }
-        .opacity(fileStyle == nil || active || emphasized ? 1 : 0.68)
-        .animation(fileStyle != nil && !theme.reduceMotion ? .easeOut(duration: 0.12) : nil, value: selected)
-    }
-}
-
-struct TaskTabMenu: View {
-    let workspace: WorkspaceState
-    @Binding var expanded: Bool
-    let compact: Bool
-
-    var body: some View {
-        let current = workspace.selectedTab
-        Menu {
-            ForEach(Array(workspace.tabs.enumerated()), id: \.element.id) { index, tab in
-                let name = tab.browser.tabTitle ?? "新任务"
-                let group = tab.group.map { "\($0.name) · " } ?? ""
-                let title = "\(index + 1)　\(group)\(name)" + (tab.isPinned ? "（固定）" : "")
-                Button {
-                    workspace.selectTab(tab.id)
-                } label: {
-                    if tab === current {
-                        Label(title, systemImage: "checkmark")
-                    } else {
-                        Text(title)
-                    }
-                }
-                .accessibilityIdentifier("taskChoice.\(tab.id)")
-            }
-            Divider()
-            if compact && !expanded {
-                Button("新建任务标签", systemImage: "plus.square.on.square") { workspace.addTab() }
-                    .accessibilityIdentifier("newTaskTab")
-            }
-            Button(expanded ? "收起任务标签栏" : "展开任务标签栏",
-                   systemImage: expanded ? "chevron.up" : "chevron.down") {
-                expanded.toggle()
-            }
-            Button("关闭当前任务标签", systemImage: "xmark") {
-                workspace.closeTab(current.id)
-            }
-            .disabled(current.isPinned)
-        } label: {
-            if compact {
-                Image(systemName: "square.stack")
-            } else {
-                Label("\(workspace.tabs.count)", systemImage: "square.stack")
-                    .labelStyle(.titleAndIcon)
-            }
-        }
-        .menuIndicator(compact ? .hidden : .automatic)
-        .accessibilityLabel("切换任务标签")
-        .accessibilityValue(current.browser.tabTitle ?? "新任务")
-        .accessibilityIdentifier("taskSwitcher")
-        .help("切换任务标签 · " + (current.browser.tabTitle ?? "新任务"))
-    }
-}
-
-struct TaskTabStrip: View {
-    let workspace: WorkspaceState
-
-    var body: some View {
-        HStack(spacing: FolioVisualStyle.Spacing.medium) {
-            TabStrip(
-                list: workspace,
-                title: { $0.browser.tabTitle ?? "新任务" },
-                identifier: "taskTab",
-                icon: { _ in Image(systemName: "square.stack") }
-            )
-            .font(.callout)
-            NewTaskButton(workspace: workspace)
-                .buttonStyle(.borderless)
-        }
-        .padding(.horizontal, FolioVisualStyle.Spacing.medium)
-        .frame(height: 30)
-    }
-}
-
-struct NewTaskButton: View {
-    let workspace: WorkspaceState
-
-    var body: some View {
-        Button("新建任务标签", systemImage: "plus.square.on.square") { workspace.addTab() }
-            .labelStyle(.iconOnly)
-            .help(SettingsStore.shared.active.hint("新建任务标签", for: .window(.newTask)))
-            .accessibilityIdentifier("newTaskTab")
-            .modifier(TabDrop(list: workspace))
+        .opacity(active || emphasized ? 1 : 0.68)
+        .animation(!theme.reduceMotion ? .easeOut(duration: 0.12) : nil, value: selected)
     }
 }

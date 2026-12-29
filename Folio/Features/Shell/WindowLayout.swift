@@ -17,7 +17,7 @@ struct WindowLayout {
     }
 
     private(set) var width: Width = .compact
-    private var reopenedInspectors: Set<TaskTab.ID> = []
+    private var reopenedInspectors: Set<UUID> = []
 
     mutating func resize(to width: Width) {
         guard self.width != width else { return }
@@ -25,18 +25,18 @@ struct WindowLayout {
         reopenedInspectors.removeAll()
     }
 
-    func showsInspector(for task: TaskTab) -> Bool {
-        task.isInspectorPresented && (width == .regular || reopenedInspectors.contains(task.id))
+    func showsInspector(for workspace: WorkspaceState) -> Bool {
+        workspace.isInspectorPresented && (width == .regular || reopenedInspectors.contains(workspace.spaceID))
     }
 
-    mutating func setInspector(_ presented: Bool, for task: TaskTab) {
+    mutating func setInspector(_ presented: Bool, for workspace: WorkspaceState) {
         // An automatic dismissal can also write back through the native inspector binding.
-        guard showsInspector(for: task) != presented else { return }
-        task.isInspectorPresented = presented
+        guard showsInspector(for: workspace) != presented else { return }
+        workspace.isInspectorPresented = presented
         if presented && width != .regular {
-            reopenedInspectors.insert(task.id)
+            reopenedInspectors.insert(workspace.spaceID)
         } else {
-            reopenedInspectors.remove(task.id)
+            reopenedInspectors.remove(workspace.spaceID)
         }
     }
 }

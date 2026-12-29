@@ -10,7 +10,7 @@ struct SettingsPageTests {
         #expect(Set(keys) == Set(SettingKey.allCases))
         #expect(SettingsPage.shortcuts.keys == [.systemCommandCenter, .chordTimeout, .shortcuts])
         #expect(SettingsPage.layout.keys.contains(.fileTabStyle))
-        let filter = SettingsFilter(query: "热键 关闭当前位置标签")
+        let filter = SettingsFilter(query: "热键 关闭当前标签页")
         #expect(filter.sections(in: SettingsProfile()).flatMap(\.keys) == [.shortcuts])
     }
 

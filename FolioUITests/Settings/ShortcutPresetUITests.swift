@@ -93,7 +93,7 @@ final class ShortcutPresetUITests: XCTestCase {
         XCTAssertEqual(tabs.firstMatch.identifier, original)
         app.typeKey("t", modifierFlags: .command)
         tabs.element(boundBy: 1).rightClick()
-        app.menuItems["固定标签"].firstMatch.click()
+        app.menuItems["固定标签页"].firstMatch.click()
         app.typeKey("w", modifierFlags: .command)
         let cancel = app.buttons["取消"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 4))

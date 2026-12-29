@@ -2,7 +2,7 @@ import XCTest
 
 @MainActor
 final class SessionRestoreUITests: XCTestCase {
-    func testRelaunchBothTabLevelsAndReturnFromRemovedLocation() throws {
+    func testRelaunchSpacesAndTabsAndReturnFromRemovedLocation() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
@@ -31,14 +31,14 @@ final class SessionRestoreUITests: XCTestCase {
         app.typeText("blue")
         XCTAssertTrue(green.waitForNonExistence(timeout: 5))
         XCTAssertTrue(blue.exists)
-        window.buttons["newTaskTab"].click()
+        createSpace("Studio", in: app)
         XCTAssertTrue(green.waitForExistence(timeout: 5))
         window.buttons["newLocationTab"].click()
         let artwork = rows.staticTexts["Artwork"]
         XCTAssertTrue(artwork.waitForExistence(timeout: 5))
         artwork.doubleClick()
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
-        captureWindow(window, named: "T079 退出前第二任务的第二位置")
+        captureWindow(window, named: "T079 退出前第二空间的第二个标签页")
         app.terminate()
         try files.removeItem(at: child)
         app.launch()
@@ -46,8 +46,7 @@ final class SessionRestoreUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout: 7), window.debugDescription)
         XCTAssertTrue(window.staticTexts["位置不可用"].exists)
         XCTAssertFalse(draft.exists)
-        expandTaskTabs(in: window)
-        XCTAssertEqual(tabs("taskTab").count, 2)
+        XCTAssertEqual(window.workspaceSwitcher.value as? String, "Studio")
         XCTAssertEqual(tabs("locationTab").count, 2)
         XCTAssertEqual(tabs("locationTab").element(boundBy: 1).value as? String, "已选中")
         captureWindow(window, named: "T079 重开后位置不可用")
@@ -55,11 +54,11 @@ final class SessionRestoreUITests: XCTestCase {
         XCTAssertTrue(green.waitForExistence(timeout: 5))
         XCTAssertFalse(files.fileExists(atPath: child.path))
         captureWindow(window, named: "T079 返回起始目录")
-        tabs("taskTab").element(boundBy: 0).click()
+        returnToDefaultSpace(in: window)
         XCTAssertTrue(window.staticTexts["filterQuery"].waitForExistence(timeout: 5), window.debugDescription)
         XCTAssertTrue(blue.exists)
         XCTAssertFalse(green.exists)
-        captureWindow(window, named: "T079 第一任务恢复筛选")
+        captureWindow(window, named: "T079 默认空间恢复筛选")
         app.typeKey(.escape, modifierFlags: [])
         let selection = rows.containing(.staticText, identifier: "Green.txt").firstMatch
         XCTAssertTrue(selection.wait(for: \.isSelected, toEqual: true, timeout: 5))

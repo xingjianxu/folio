@@ -6,23 +6,14 @@ struct TabGroup: Identifiable, Equatable, Codable {
     var name: String
 }
 
-protocol WorkspaceTab: AnyObject, Identifiable<UUID> {
-    init()
-    var isPinned: Bool { get set }
-    var group: TabGroup? { get set }
-}
-
-/// Each window and each pane owns its own list. Selection follows the tab object, never its index.
 @Observable
-class TabList<Tab: WorkspaceTab> {
-    private(set) var tabs: [Tab]
-    private(set) var selectedTab: Tab
-    private let replacesLastTab: Bool
+class TabList {
+    private(set) var tabs: [LocationTab]
+    private(set) var selectedTab: LocationTab
 
-    init(replacesLastTab: Bool, initial: Tab = Tab()) {
+    init(initial: LocationTab) {
         tabs = [initial]
         selectedTab = initial
-        self.replacesLastTab = replacesLastTab
     }
 
     var groups: [TabGroup] {
@@ -30,10 +21,10 @@ class TabList<Tab: WorkspaceTab> {
         return tabs.compactMap(\.group).filter { seen.insert($0.id).inserted }
     }
 
-    func makeTab() -> Tab { Tab() }
+    func makeTab() -> LocationTab { LocationTab() }
 
     @discardableResult
-    func addTab() -> Tab {
+    func addTab() -> LocationTab {
         let tab = makeTab()
         tabs.append(tab)
         selectedTab = tab
@@ -46,15 +37,7 @@ class TabList<Tab: WorkspaceTab> {
     }
 
     func closeTab(_ id: UUID) {
-        guard let index = tabs.firstIndex(where: { $0.id == id }), !tabs[index].isPinned else { return }
-        if tabs.count == 1 {
-            guard replacesLastTab else { return }
-            let replacement = Tab()
-            tabs = [replacement]
-            selectedTab = replacement
-            return
-        }
-
+        guard let index = tabs.firstIndex(where: { $0.id == id }), !tabs[index].isPinned, tabs.count > 1 else { return }
         remove(at: index)
     }
 
@@ -73,7 +56,7 @@ class TabList<Tab: WorkspaceTab> {
     }
 
     /// A detached tab must have a neighbor to leave behind, even when pinned.
-    func detachTab(_ id: UUID, matchingPin pin: Bool? = nil) -> Tab? {
+    func detachTab(_ id: UUID, matchingPin pin: Bool? = nil) -> LocationTab? {
         guard tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == id }),
               pin == nil || tabs[index].isPinned == pin else { return nil }
         let tab = tabs[index]
@@ -81,7 +64,7 @@ class TabList<Tab: WorkspaceTab> {
         return tab
     }
 
-    /// Commit a drop only after both endpoints have been validated. A hidden last tab
+    /// Commit a drop only after both endpoints have been validated. The last tab
     /// cannot be dragged out, even if the source changed while the drag was in flight.
     @discardableResult
     func transferTab(_ id: UUID, to destination: TabList, before targetID: UUID?) -> Bool {
@@ -140,7 +123,7 @@ class TabList<Tab: WorkspaceTab> {
     }
 
     // Groups stay contiguous within each of the pinned and ordinary sections.
-    private func place(_ tab: Tab, before targetID: UUID? = nil) {
+    private func place(_ tab: LocationTab, before targetID: UUID? = nil) {
         tabs.removeAll { $0 === tab }
         let index: Int
         if let group = tab.group,
@@ -170,7 +153,7 @@ class TabList<Tab: WorkspaceTab> {
         let withinGroup = tabs[source].group == tabs[target].group
         func block(at index: Int) -> Range<Int> {
             guard !withinGroup, let group = tabs[index].group else { return index..<(index + 1) }
-            let member = { (tab: Tab) in tab.isPinned == self.tabs[index].isPinned && tab.group == group }
+            let member = { (tab: LocationTab) in tab.isPinned == self.tabs[index].isPinned && tab.group == group }
             let start = tabs.firstIndex(where: member) ?? index
             let end = tabs.lastIndex(where: member) ?? index
             return start..<(end + 1)
@@ -184,7 +167,7 @@ class TabList<Tab: WorkspaceTab> {
     }
 }
 
-extension TabList where Tab == LocationTab {
+extension TabList {
     /// Folding a pane into another keeps even its final tab. The old
     /// pane leaves the layout, so no replacement or focus change is needed.
     func absorb(_ additional: [LocationTab]) {

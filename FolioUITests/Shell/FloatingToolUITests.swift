@@ -2,7 +2,7 @@ import XCTest
 
 @MainActor
 final class FloatingToolUITests: XCTestCase {
-    func testPreviewFloatsWithItsTaskAndReturnsToTheSameDivider() throws {
+    func testPreviewFloatsWithItsSpaceAndReturnsToTheSameDivider() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
@@ -11,7 +11,7 @@ final class FloatingToolUITests: XCTestCase {
         try fixture.start()
         let app = fixture.launch()
         defer { app.terminate() }
-        let windows = app.windows.containing(.button, identifier: "newTaskTab")
+        let windows = app.windows.containing(.button, identifier: "newLocationTab")
         let main = windows.firstMatch
         let row = main.outlineRows.staticTexts["Log.txt"]
         let dock = app.buttons["dockToolPane"]
@@ -40,20 +40,16 @@ final class FloatingToolUITests: XCTestCase {
         screen.lifetime = .keepAlways
         add(screen)
 
-        main.buttons["newTaskTab"].click()
+        createSpace("Studio", in: app)
         XCTAssertTrue(dock.waitForNonExistence(timeout: 4))
-        expandTaskTabs(in: main)
-        let tabs = main.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH 'taskTab.' AND NOT identifier BEGINSWITH 'taskTab.close.'"
-        ))
-        tabs.element(boundBy: 0).click()
+        returnToDefaultSpace(in: main)
         XCTAssertTrue(dock.waitForExistence(timeout: 5))
         XCTAssertTrue(content(app, "Hiking").waitForExistence(timeout: 6))
         dock.click()
         XCTAssertTrue(content(main, "Hiking").waitForExistence(timeout: 6))
         XCTAssertEqual(divider.frame.midX, initial, accuracy: 2)
         XCTAssertFalse(dock.exists)
-        captureWindow(main, named: "T116 切回任务后停靠同一份预览")
+        captureWindow(main, named: "T116 切回工作空间后停靠同一份预览")
     }
 
     func testCloseOwnerAndReopenMainWindowWithTool() throws {
@@ -63,7 +59,7 @@ final class FloatingToolUITests: XCTestCase {
         try fixture.start()
         let app = fixture.launch()
         defer { app.terminate() }
-        let main = app.windows.containing(.button, identifier: "newTaskTab").firstMatch
+        let main = app.windows.containing(.button, identifier: "newLocationTab").firstMatch
         let menu = main.descendants(matching: .any)["paneDirection"]
         let dock = app.buttons["dockToolPane"]
         XCTAssertTrue(menu.waitForExistence(timeout: 8))
@@ -81,7 +77,7 @@ final class FloatingToolUITests: XCTestCase {
         XCTAssertTrue(dock.waitForNonExistence(timeout: 4))
         app.typeKey("n", modifierFlags: .command)
         XCTAssertTrue(app.staticTexts["paneJobsTitle"].waitForExistence(timeout: 6))
-        XCTAssertEqual(app.windows.containing(.button, identifier: "newTaskTab").count, 1)
+        XCTAssertEqual(app.windows.containing(.button, identifier: "newLocationTab").count, 1)
         captureWindow(main, named: "T116 原窗口关闭后重开仍可访问任务面板")
     }
 }

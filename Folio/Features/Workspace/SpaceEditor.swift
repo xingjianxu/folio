@@ -55,7 +55,7 @@ struct SpaceEditor: View {
                 Text("更改失败，请检查窗口配置能否写入。").foregroundStyle(.red)
             }
             HStack {
-                if let original, spaces.store.spaces.count > 1 {
+                if let original, !original.isPinned, spaces.store.spaces.count > 1 {
                     Button("删除空间…", role: .destructive) { removing = true }
                         .disabled(!spaces.store.spaces.contains(original))
                         .alert("删除“\(original.name)”？", isPresented: $removing) {

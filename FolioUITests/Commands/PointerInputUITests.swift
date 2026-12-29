@@ -38,20 +38,13 @@ final class PointerInputUITests: XCTestCase {
         XCTAssertTrue(cover.waitForExistence(timeout: 4))
     }
 
-    func testWheelStaysInPointedPaneWithTaskTabsExpanded() {
+    func testWheelStaysInPointedPaneAfterSplitting() {
         let app = launchFolio(arguments: ["--test-scroll-browser-items", "-FolioTestWindowSizes"])
         let window = app.windows.firstMatch
         resizeWindow(window, toWidth: 720)
         window.buttons["newLocationTab"].click()
         window.buttons["sidebar.cover"].click()
         window.toolbars.buttons["toggleSplitPane"].click()
-        window.buttons["newTaskTab"].click()
-        expandTaskTabs(in: window)
-        let tasks = window.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH 'taskTab.' AND NOT identifier BEGINSWITH 'taskTab.close.'"
-        ))
-        tasks.element(boundBy: 1).hover()
-        tasks.element(boundBy: 1).scroll(byDeltaX: 0, deltaY: 80)
         let cover = window.outlineRows.staticTexts["封面草稿.pdf"]
         XCTAssertTrue(cover.waitForExistence(timeout: 4))
         let notes = window.outlineRows.staticTexts["Notes.md"]
@@ -62,7 +55,6 @@ final class PointerInputUITests: XCTestCase {
         let last = window.outlineRows.staticTexts["Sample 40.txt"]
         XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
         XCTAssertTrue(cover.exists)
-        XCTAssertEqual(tasks.element(boundBy: 0).value as? String, "已选中")
     }
 
     func testWheelZoomAndHorizontalScroll() {

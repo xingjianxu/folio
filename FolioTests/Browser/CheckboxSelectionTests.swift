@@ -35,19 +35,19 @@ struct CheckboxSelectionTests {
 
     @Test func spaceSceneRestoresPaneModeAndIndependentFocus() throws {
         let workspace = WorkspaceState()
-        let left = workspace.selectedTab.activePane
+        let left = workspace.activePane
         left.selectionMode = .checkbox
         left.browser.setChecked(true, for: "notes")
         left.browser.focusRow("report")
         left.addTab().browser.setChecked(true, for: "photo-2")
-        workspace.selectedTab.layout.toggleSplit()
+        workspace.layout.toggleSplit()
         let space = UUID()
         var saved = SavedWindow(workspace, spaceID: space)
         saved.activate(UUID())
-        #expect(saved.restore().selectedTab.activePane.selectionMode == .standard)
+        #expect(saved.restore().activePane.selectionMode == .standard)
         saved.activate(space)
         let data = try JSONEncoder().encode(saved)
-        let layout = try JSONDecoder().decode(SavedWindow.self, from: data).restore().selectedTab.layout
+        let layout = try JSONDecoder().decode(SavedWindow.self, from: data).restore().layout
         #expect(layout.activePane.selectionMode == .standard)
         #expect(layout.left.selectionMode == .checkbox)
         #expect(layout.left.browser.selectedIDs == ["photo-2"])

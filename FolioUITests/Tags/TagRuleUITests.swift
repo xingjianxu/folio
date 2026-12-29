@@ -21,7 +21,6 @@ final class TagRuleUITests: XCTestCase {
         XCTAssertTrue(ruleButton.wait(for: \.isHittable, toEqual: true, timeout: 5), window.debugDescription)
         XCTAssertEqual(window.buttons.matching(identifier: "statusTagRules").count, 1)
         XCTAssertEqual(ruleButton.frame.midY, terminal.frame.midY, accuracy: 2)
-        XCTAssertLessThan(window.buttons["newTaskTab"].frame.midX, ruleButton.frame.midX)
         XCTAssertLessThan(ruleButton.frame.midX, terminal.frame.midX)
         XCTAssertFalse(window.buttons["sidebar.tag.rules"].exists)
         XCTAssertFalse(window.buttons["sidebar.section.tags"].exists)

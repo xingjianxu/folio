@@ -7,7 +7,7 @@ import Testing
 struct MenuShortcutTests {
     private func context(_ browser: BrowserState) -> CommandContext {
         let session = WindowSession()
-        let layout = session.workspace.selectedTab.layout
+        let layout = session.workspace.layout
         let pane = PaneState(browser: browser)
         layout.restore(.leaf(.browser(pane)), active: pane.id, target: nil)
         var context = CommandContext(layout: layout, presentation: CommandPresentation())
@@ -99,20 +99,20 @@ struct MenuShortcutTests {
             try profile.set(.shortcuts(.init(rows: [tab, pane])), for: .shortcuts)
             browser.select([folder.id])
             let selected = try menu(folder, in: context, profile: profile)
-            #expect(selected.item(withTitle: "在新 Tab 中打开")?.keyEquivalent == "j")
+            #expect(selected.item(withTitle: "在新标签页中打开")?.keyEquivalent == "j")
             #expect(selected.item(withTitle: "在新面板中打开")?.keyEquivalent == "k")
             let outside = try menu(other, in: context, profile: profile)
-            #expect(outside.item(withTitle: "在新 Tab 中打开")?.keyEquivalent == "")
+            #expect(outside.item(withTitle: "在新标签页中打开")?.keyEquivalent == "")
             #expect(outside.item(withTitle: "在新面板中打开")?.keyEquivalent == "")
             browser.selectionMode = .professional
             browser.focusRow(other.id)
             #expect(try menu(folder, in: context, profile: profile).item(withTitle: "在新面板中打开")?.keyEquivalent == "")
             #expect(try menu(other, in: context, profile: profile).item(withTitle: "在新面板中打开")?.keyEquivalent == "k")
             try profile.set(.shortcuts(.init(rows: [changed, pane])), for: .shortcuts)
-            #expect(try menu(other, in: context, profile: profile).item(withTitle: "在新 Tab 中打开")?.keyEquivalent == "u")
+            #expect(try menu(other, in: context, profile: profile).item(withTitle: "在新标签页中打开")?.keyEquivalent == "u")
             try profile.set(.flag(false), for: .menuShortcuts)
             let hidden = try menu(other, in: context, profile: profile)
-            #expect(hidden.item(withTitle: "在新 Tab 中打开")?.keyEquivalent == "")
+            #expect(hidden.item(withTitle: "在新标签页中打开")?.keyEquivalent == "")
             #expect(hidden.item(withTitle: "在新面板中打开")?.keyEquivalent == "")
             let resolver = ShortcutResolver(profile: profile)
             #expect(!resolver.handle(tab.keys[0], in: context))
