@@ -1,10 +1,11 @@
 import Foundation
+import Observation
 
 /// Ordering mode for a real directory or collection view.
 enum ManualOrderMode: String, Codable, Sendable, Equatable {
-    /// Use automatic sort (name / attribute / sort chain); pinned items stay on top.
+    /// Use automatic sort (name / attribute / sort chain).
     case auto
-    /// Apply persisted per-scope `manualOrder` positions (pinned items first).
+    /// Apply persisted per-scope `manualOrder` positions.
     case manual
 }
 
@@ -22,14 +23,15 @@ enum ManualOrderScope: Hashable, Codable, Sendable {
         return .directory(instanceID: instanceID, sourceID: sourceID, path: normalized)
     }
 
+    static func directoryPrefix(instanceID: String, sourceID: String) -> String {
+        "dir:" + [instanceID, sourceID].map { Data($0.utf8).base64EncodedString() }.joined(separator: ":") + ":"
+    }
+
     /// Collision-free dictionary key for file-backed persistence.
     var storageKey: String {
         switch self {
         case let .directory(instanceID, sourceID, path):
-            let encoded = [instanceID, sourceID, path]
-                .map { Data($0.utf8).base64EncodedString() }
-                .joined(separator: ":")
-            return "dir:\(encoded)"
+            return Self.directoryPrefix(instanceID: instanceID, sourceID: sourceID) + Data(path.utf8).base64EncodedString()
         case let .collection(id):
             return "col:\(Data(id.utf8).base64EncodedString())"
         }
@@ -41,6 +43,13 @@ struct ManualOrderEntry: Codable, Equatable, Sendable {
     /// `nil` when the item is pinned while the scope is in `.auto` mode.
     var manualOrder: Int64?
     var isPinned: Bool
+    // Older snapshots contain only the flag and the encoded item ID.
+    var pin: Pin?
+
+    struct Pin: Codable, Equatable, Sendable {
+        let name: String
+        let resource: SavedResource?
+    }
 }
 
 /// Complete manual ordering and pin snapshot for a single directory or collection scope.
@@ -108,16 +117,18 @@ struct ManualOrderSnapshot: Codable, Equatable, Sendable {
 
     /// Toggle pinning for `itemID` without altering `manualOrder` values of neighbors.
     /// Drops the entry if it becomes both unpinned and unordered.
-    mutating func setPinned(_ pinned: Bool, for itemID: String) {
+    mutating func setPinned(_ pinned: Bool, for itemID: String, pin: ManualOrderEntry.Pin? = nil) {
         if pinned {
             var entry = entries[itemID] ?? ManualOrderEntry(manualOrder: nil, isPinned: true)
             entry.isPinned = true
+            if let pin { entry.pin = pin }
             entries[itemID] = entry
         } else if var entry = entries[itemID] {
             if entry.manualOrder == nil {
                 entries.removeValue(forKey: itemID)
             } else {
                 entry.isPinned = false
+                entry.pin = nil
                 entries[itemID] = entry
             }
         }
@@ -137,7 +148,7 @@ struct ManualOrderSnapshot: Codable, Equatable, Sendable {
         } else {
             entries = entries.compactMapValues { entry in
                 guard entry.isPinned else { return nil }
-                return ManualOrderEntry(manualOrder: nil, isPinned: true)
+                return ManualOrderEntry(manualOrder: nil, isPinned: true, pin: entry.pin)
             }
         }
     }
@@ -145,23 +156,14 @@ struct ManualOrderSnapshot: Codable, Equatable, Sendable {
     /// Apply this snapshot on top of an already automatically sorted item list.
     /// Preserves the input order as the tie-breaker for equal/missing positions.
     func apply(to autoSorted: [BrowserItem]) -> [BrowserItem] {
-        guard mode == .manual || autoSorted.contains(where: { isPinned($0.id) }) else {
-            return autoSorted
-        }
+        guard mode == .manual else { return autoSorted }
         return autoSorted.enumerated()
             .sorted { lhs, rhs in
-                let lp = isPinned(lhs.element.id)
-                let rp = isPinned(rhs.element.id)
-                if lp != rp { return lp && !rp }
-                if mode == .manual {
-                    let lo = entries[lhs.element.id]?.manualOrder
-                    let ro = entries[rhs.element.id]?.manualOrder
-                    switch (lo, ro) {
-                    case let (a?, b?) where a != b: return a < b
-                    case (_?, nil): return true
-                    case (nil, _?): return false
-                    default: break
-                    }
+                switch (entries[lhs.element.id]?.manualOrder, entries[rhs.element.id]?.manualOrder) {
+                case let (a?, b?) where a != b: return a < b
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: break
                 }
                 return lhs.offset < rhs.offset
             }
@@ -169,47 +171,35 @@ struct ManualOrderSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// Persistence abstraction for per-scope manual ordering and pinning.
-protocol ManualOrderStoring: AnyObject {
-    func snapshot(for scope: ManualOrderScope) -> ManualOrderSnapshot
-    func save(_ snapshot: ManualOrderSnapshot, for scope: ManualOrderScope)
-}
-
-/// Ephemeral store used by unit/UI tests and isolated fixtures.
-final class InMemoryManualOrderStore: ManualOrderStoring {
-    private var snapshots: [String: ManualOrderSnapshot] = [:]
-
-    func snapshot(for scope: ManualOrderScope) -> ManualOrderSnapshot {
-        snapshots[scope.storageKey] ?? ManualOrderSnapshot()
-    }
-
-    func save(_ snapshot: ManualOrderSnapshot, for scope: ManualOrderScope) {
-        if snapshot.mode == .auto && snapshot.entries.isEmpty {
-            snapshots.removeValue(forKey: scope.storageKey)
-        } else {
-            snapshots[scope.storageKey] = snapshot
-        }
-    }
-}
-
-/// File-backed JSON store so manual order and pins persist across app restarts.
-final class FileManualOrderStore: ManualOrderStoring {
+/// Shared by all browsers of one library. A nil URL keeps samples and fixtures in memory.
+@Observable
+final class ManualOrderStore {
     private struct Payload: Codable {
         var version: Int = 1
         var scopes: [String: ManualOrderSnapshot] = [:]
     }
 
-    let fileURL: URL
+    let fileURL: URL?
     private var payload: Payload
 
-    init(fileURL: URL) {
+    init(fileURL: URL? = nil) {
         self.fileURL = fileURL
-        if let data = try? Data(contentsOf: fileURL),
+        if let fileURL, let data = try? Data(contentsOf: fileURL),
            let decoded = try? JSONDecoder().decode(Payload.self, from: data),
            decoded.version == 1 {
             payload = decoded
         } else {
             payload = Payload()
+        }
+    }
+
+    func pinnedDirectories(for source: FolioSourceKey) -> [(ManualOrderScope, ManualOrderSnapshot)] {
+        let prefix = ManualOrderScope.directoryPrefix(instanceID: source.instanceID, sourceID: source.sourceID)
+        return payload.scopes.compactMap { key, snapshot in
+            guard key.hasPrefix(prefix), snapshot.hasPinnedItems,
+                  let bytes = Data(base64Encoded: String(key.dropFirst(prefix.count))),
+                  let path = String(data: bytes, encoding: .utf8) else { return nil }
+            return (.directory(instanceID: source.instanceID, sourceID: source.sourceID, path: path), snapshot)
         }
     }
 
@@ -227,21 +217,12 @@ final class FileManualOrderStore: ManualOrderStoring {
     }
 
     private func persist() {
+        guard let fileURL else { return }
         let directory = fileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(payload) else { return }
         try? data.write(to: fileURL, options: .atomic)
-    }
-}
-
-enum ManualOrderDefaults {
-    static func defaultStore() -> any ManualOrderStoring {
-        if FolioConfiguration.isTesting {
-            return InMemoryManualOrderStore()
-        }
-        let url = FolioConfiguration.dataDirectory.appendingPathComponent("manual-order.json")
-        return FileManualOrderStore(fileURL: url)
     }
 }

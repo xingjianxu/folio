@@ -10,7 +10,7 @@ struct BrowserListColumnTests {
                   automatic: Bool = true, flat: Bool = false) -> BrowserListLayout {
             BrowserListLayout(width: width, columns: columns, split: split,
                               automatic: automatic, flat: flat, separatesFocus: false,
-                              horizontalOffset: offset, pins: ManualOrderSnapshot())
+                              horizontalOffset: offset)
         }
         #expect(plan(420).shown.count == 2)
         #expect(plan(420, split: true).shown.map(\.id) == [.standard(.size)])

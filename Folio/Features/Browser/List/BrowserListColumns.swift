@@ -76,12 +76,10 @@ struct BrowserListLayout {
     let overflow: CGFloat
     let offset: CGFloat
     let extra: CGFloat
-    let pins: ManualOrderSnapshot
 
     init(width: CGFloat, columns: [FileListColumn], split: Bool, automatic: Bool,
-         flat: Bool, separatesFocus: Bool, horizontalOffset: CGFloat, pins: ManualOrderSnapshot) {
+         flat: Bool, separatesFocus: Bool, horizontalOffset: CGFloat) {
         self.width = width
-        self.pins = pins
         let spacing = FolioVisualStyle.Spacing.medium
         let reserved: CGFloat = 160 + (separatesFocus ? Self.selectionColumnWidth : 0)
         func span(_ list: [FileListColumn]) -> CGFloat {

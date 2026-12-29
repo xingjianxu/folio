@@ -74,7 +74,7 @@ struct LocalCollectionTests {
         try await service.changeMember(manualID, in: childID, to: .pin)
         browser.retryLoad()
         await browser.loadPending()
-        #expect(browser.directory?.items.first?.name == "manual.txt")
+        #expect(browser.sortedItems.map(\.name) == ["photo.txt", "manual.txt"])
         #expect(browser.isPinned(pinnedFile.id))
         #expect(browser.goBack())
         await browser.loadPending()

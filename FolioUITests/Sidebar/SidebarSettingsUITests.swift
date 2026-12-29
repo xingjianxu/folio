@@ -25,6 +25,7 @@ final class SidebarSettingsUITests: XCTestCase {
         XCTAssertTrue(switcher.wait(for: \.isHittable, toEqual: true, timeout: 4), main.toolbars.debugDescription)
         let panels = [
             ("layout.sidebarFavorites", "sidebar.section.favorites"),
+            ("layout.sidebarPins", "sidebar.section.pins"),
             ("layout.sidebarCollections", "sidebar.section.collections"),
             ("layout.sidebarLocations", "sidebar.section.locations"),
             ("layout.sidebarTree", "sidebar.section.tree"),

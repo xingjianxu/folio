@@ -42,6 +42,10 @@ struct SidebarView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if profile[.sidebarFavorites] == .flag(true) { favorites }
+                if profile[.sidebarPins] == .flag(true) {
+                    SidebarPins(browser: browser, workspace: space.id)
+                        .id(space.id)
+                }
                 if profile[.sidebarCollections] == .flag(true) { collectionList }
                 if profile[.sidebarLocations] == .flag(true) {
                     section(.locations, "位置") { locations }
@@ -191,14 +195,22 @@ private struct SidebarScrollerAppearance: NSViewRepresentable {
 struct SidebarDisclosure: View {
     let title: String
     let isCollapsed: Bool
+    var symbol: String?
+    var count: Int?
     let toggle: () -> Void
 
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: FolioVisualStyle.Spacing.small) {
+                if let symbol {
+                    Image(systemName: symbol).foregroundStyle(.tint).accessibilityHidden(true)
+                }
                 Text(title)
                     .font(FolioVisualStyle.TextRole.detail.font.weight(.semibold))
                     .lineLimit(1)
+                if let count {
+                    Text(count.formatted()).font(FolioVisualStyle.TextRole.detail.font.monospacedDigit())
+                }
                 Spacer(minLength: 0)
                 Image(systemName: isCollapsed ? "chevron.forward" : "chevron.down")
                     .font(.caption.weight(.semibold))
