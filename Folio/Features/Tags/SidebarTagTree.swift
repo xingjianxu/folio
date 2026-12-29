@@ -1,31 +1,5 @@
 import SwiftUI
 
-struct SidebarTagRules: View {
-    let browser: BrowserState
-    @State private var showingRules = false
-
-    var body: some View {
-        if let localFiles = browser.localFiles {
-            Button {
-                showingRules = true
-            } label: {
-                FolioDensityLabel(title: "规则打标", systemImage: "tag.square")
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!browser.selectionIsCurrent)
-            .accessibilityIdentifier("sidebar.tag.rules")
-            .sheet(isPresented: $showingRules) {
-                TagRulePanel(
-                    service: LocalTagRules(context: localFiles.context, instanceID: localFiles.context.instanceID),
-                    selection: LocalTagRules.sources(in: browser.selectedItems),
-                    loadedFiles: LocalTagRules.sources(in: browser.visibleItems)
-                )
-            }
-        }
-    }
-}
-
 struct SidebarTagTree: View {
     let browser: BrowserState
     let tags: TagSession

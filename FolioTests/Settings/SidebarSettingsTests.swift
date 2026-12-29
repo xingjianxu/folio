@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct SidebarSettingsTests {
     private let panels: [SettingKey] = [
-        .sidebarFavorites, .sidebarPins, .sidebarRecentFiles, .sidebarCollections, .sidebarLocations, .sidebarTree, .sidebarTagRules
+        .sidebarFavorites, .sidebarPins, .sidebarRecentFiles, .sidebarCollections, .sidebarLocations, .sidebarTree
     ]
 
     @Test func panelChoicesAreIndependentAndPersistPerProfile() throws {
@@ -36,6 +36,7 @@ struct SidebarSettingsTests {
         let archive = try SettingsArchive(json: SettingsArchive.export(reopened.active, groups: [.layout]))
         var expected = hidden
         expected[.locationItems] = .locationItems(.init())
+        expected[.statusBarTagRules] = .flag(true)
         #expect(archive.values == expected)
         try reopened.resetPage(.appearance)
         #expect(panels.allSatisfy { reopened.active[$0] == .flag(true) })
@@ -53,7 +54,7 @@ struct SidebarSettingsTests {
         try store.applyJSON(Data(mixed.utf8))
         #expect(store.active.overrides == [.sidebarTree: .flag(false)])
         let original = store.document
-        for key in panels.map(\.rawValue) + ["layout.showSingleSpace", "layout.sidebarWorkspace"] {
+        for key in (panels + [.statusBarTagRules]).map(\.rawValue) + ["layout.showSingleSpace", "layout.sidebarWorkspace"] {
             let invalid = """
             {"version":1,"values":{"appearance.mode":"dark","\(key)":1}}
             """

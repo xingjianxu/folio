@@ -31,6 +31,7 @@ final class ArchiveBrowserUITests: XCTestCase {
         XCTAssertTrue(rows["Sample.zip"].waitForExistence(timeout: 8))
         rows["Sample.zip"].doubleClick()
         XCTAssertTrue(rows["Notes"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(window.buttons["statusTagRules"].isEnabled)
         XCTAssertTrue(window.descendants(matching: .any)["archiveEdit"].exists)
         rows["Notes"].doubleClick()
         XCTAssertTrue(rows["Amber.txt"].waitForExistence(timeout: 5), app.debugDescription)
@@ -51,6 +52,7 @@ final class ArchiveBrowserUITests: XCTestCase {
         confirm.click()
         let extracted = window.outlines["源面板文件列表"].outlineRows.containing(.staticText, identifier: "Blue.txt").firstMatch
         XCTAssertTrue(extracted.wait(for: \.isSelected, toEqual: true, timeout: 8), app.debugDescription)
+        XCTAssertTrue(window.buttons["statusTagRules"].wait(for: \.isEnabled, toEqual: true, timeout: 4))
         captureWindow(window, named: "成功后选中提取文件")
         XCTAssertEqual(try String(contentsOf: fixture.directory.appending(path: "Blue.txt"), encoding: .utf8), "Preview Blue.txt")
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.directory.appending(path: "Amber.txt").path))

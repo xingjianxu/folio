@@ -108,7 +108,8 @@ enum SettingKey: String, CaseIterable, Identifiable {
     case sidebarLocations = "layout.sidebarLocations"
     case locationItems = "layout.locationItems"
     case sidebarTree = "layout.sidebarTree"
-    case sidebarTagRules = "layout.sidebarTagRules"
+    // Keep the original archive key so existing profiles retain their visibility preference.
+    case statusBarTagRules = "layout.sidebarTagRules"
     case toolbarLabels = "toolbar.showLabels"
     case contextMenus = "menus.contextMenus"
     case menuShortcuts = "menus.showShortcuts"
@@ -164,7 +165,7 @@ enum SettingKey: String, CaseIterable, Identifiable {
         case .sidebarLocations: .init(.layout, "显示位置", .toggle(true))
         case .locationItems: .init(.layout, "位置项目", .locationItems)
         case .sidebarTree: .init(.layout, "显示目录树", .toggle(true))
-        case .sidebarTagRules: .init(.layout, "显示规则打标", .toggle(true))
+        case .statusBarTagRules: .init(.layout, "显示规则打标", .toggle(true))
         case .toolbarLabels: .init(.toolbar, "显示按钮名称", .toggle(false))
         case .contextMenus: .init(.menus, "右键菜单", .contextMenus)
         case .menuShortcuts: .init(.menus, "显示快捷键", .toggle(true))

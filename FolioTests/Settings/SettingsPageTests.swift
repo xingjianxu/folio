@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Folio
 
@@ -11,6 +12,27 @@ struct SettingsPageTests {
         #expect(SettingsPage.layout.keys.contains(.fileTabStyle))
         let filter = SettingsFilter(query: "热键 关闭当前位置标签")
         #expect(filter.sections(in: SettingsProfile()).flatMap(\.keys) == [.shortcuts])
+    }
+
+    @Test func tagRuleVisibilityFollowsLayoutAndPreservesExistingProfiles() throws {
+        let store = SettingsStore(url: nil)
+        let key = SettingKey.statusBarTagRules
+        #expect(store.active[key] == .flag(true))
+        #expect(SettingsFilter(query: "状态栏 打标").sections(in: store.active).flatMap(\.keys) == [key])
+        #expect(!SettingsFilter(query: "侧边栏").sections(in: store.active).flatMap(\.keys).contains(key))
+
+        try store.applyJSON(Data(#"{"version":1,"values":{"layout.sidebarTagRules":false}}"#.utf8))
+        let first = store.active.id
+        try store.resetPage(.appearance)
+        #expect(store.active[key] == .flag(false))
+        let archive = try SettingsArchive(json: SettingsArchive.export(store.active, groups: [.layout]))
+        #expect(archive.values[key] == .flag(false))
+        try store.createProfile(name: "工作")
+        #expect(store.active[key] == .flag(true))
+        try store.selectProfile(first)
+        #expect(store.active[key] == .flag(false))
+        try store.resetPage(.layout)
+        #expect(store.active[key] == .flag(true))
     }
 
     @Test func pageResetPreservesOtherPagesAndProfiles() throws {
