@@ -51,10 +51,16 @@ final class FileContextMenuUITests: XCTestCase {
         // Sample empty space between the name and the pointer, in points.
         // The two edges distinguish an outline from a solid selection, and
         // the next pixels distinguish an inset selection from a plain one.
-        func samples(_ row: XCUIElement) throws -> [NSColor] {
+        func samples(_ row: XCUIElement, leading: Bool = false) throws -> [NSColor] {
             let image = try XCTUnwrap(NSBitmapImageRep(data: row.screenshot().pngRepresentation))
             let height = image.pixelsHigh
             let scale = CGFloat(height) / row.frame.height
+            if leading {
+                // Cross the left border and gap before the disclosure arrow.
+                return try [4.5, 5.5, 6.5, 8.5].map { x in
+                    try XCTUnwrap(image.colorAt(x: Int(x * scale), y: height / 2)?.usingColorSpace(.sRGB))
+                }
+            }
             let gap = Int(1.5 * scale)
             return try [0, gap, height / 2, height - 1 - gap, height - 1].map { y in
                 try XCTUnwrap(image.colorAt(x: image.pixelsWide / 4, y: y)?.usingColorSpace(.sRGB))
@@ -66,8 +72,8 @@ final class FileContextMenuUITests: XCTestCase {
         // Compare with the live selection, including graphite accents.
         let highlight = try samples(a)[2]
         let background = try samples(b)[2]
-        func stripe(_ row: XCUIElement) throws -> [Bool] {
-            try samples(row).map { color in
+        func stripe(_ row: XCUIElement, leading: Bool = false) throws -> [Bool] {
+            try samples(row, leading: leading).map { color in
                 func distance(to other: NSColor) -> CGFloat {
                     abs(color.redComponent - other.redComponent) + abs(color.greenComponent - other.greenComponent)
                         + abs(color.blueComponent - other.blueComponent)
@@ -80,6 +86,7 @@ final class FileContextMenuUITests: XCTestCase {
         let selected = [true, true, true, true, true]
         let inset = [true, false, true, false, true]
         XCTAssertEqual(try stripe(folder), outlined, "未选中目录")
+        XCTAssertEqual(try stripe(folder, leading: true), [true, true, false, false], "目录边框避开展开箭头")
         XCTAssertEqual(try stripe(a), selected, "原选区")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(window.menuItems["打开文件夹"].waitForNonExistence(timeout: 3))
@@ -87,12 +94,15 @@ final class FileContextMenuUITests: XCTestCase {
         XCUIElement.perform(withKeyModifiers: .control) { b.click() }
         XCTAssertTrue(window.menuItems["重命名…"].waitForExistence(timeout: 3))
         XCTAssertEqual(try stripe(b), outlined, "Control 单击文件")
+        XCTAssertEqual(try stripe(b, leading: true), [false, false, false, false], "纯文件保留原边距")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(a.isSelected)
         folder.click()
         folder.rightClick()
         XCTAssertTrue(window.menuItems["打开文件夹"].waitForExistence(timeout: 3))
         XCTAssertEqual(try stripe(folder), inset, "已选中目录")
+        let leadingInset = [true, false, false, true]
+        XCTAssertEqual(try stripe(folder, leading: true), leadingInset, "选中底色包住展开箭头")
         app.typeKey(.escape, modifierFlags: [])
         XCUIElement.perform(withKeyModifiers: .command) {
             a.click()
@@ -102,6 +112,8 @@ final class FileContextMenuUITests: XCTestCase {
         XCTAssertTrue(window.menuItems["已选择 3 项"].waitForExistence(timeout: 3))
         XCTAssertEqual(try stripe(folder), [true, false, true, true, true], "连续选区首行")
         XCTAssertEqual(try stripe(a), [true, true, true, false, true], "连续选区尾行")
+        XCTAssertEqual(try stripe(folder, leading: true), leadingInset, "混选目录左边缘")
+        XCTAssertEqual(try stripe(a, leading: true), leadingInset, "混选文件左边缘")
         XCTAssertEqual(try stripe(b), plain, "选区之间")
         XCTAssertEqual(try stripe(c), inset, "独立选中行")
         app.typeKey(.escape, modifierFlags: [])
