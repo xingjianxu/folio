@@ -3,6 +3,15 @@ import Darwin
 import Foundation
 import os
 
+extension FolioResource {
+    /// File operations and visibility rules use the directory entry, even when Finder shows a translation.
+    var fileName: String {
+        guard case let .local(local) = address.value, local.kind == .directory,
+              let slash = local.path.lastIndex(of: 0x2F), slash + 1 < local.path.endIndex else { return displayName }
+        return String(decoding: local.path[(slash + 1)...], as: UTF8.self)
+    }
+}
+
 enum LocalFiles {
     /// Hints only. Every open must compare the descriptor identity with the requested ID.
     private struct Locations {
@@ -117,6 +126,12 @@ enum LocalFiles {
         return "\(info.st_dev):\(info.st_ino):\(info.st_size):\(changed.tv_sec):\(changed.tv_nsec):\(modified.tv_sec):\(modified.tv_nsec)"
     }
 
+    static func directoryDisplayName(_ name: String, at path: @autoclosure () -> String) -> String {
+        guard name.utf8.count > ".localized".utf8.count, name.lowercased().hasSuffix(".localized") else { return name }
+        let displayName = FileManager.default.displayName(atPath: path())
+        return displayName.isEmpty ? name : displayName
+    }
+
     static func resource(at url: URL, source: FolioSourceKey, rememberLocation: Bool = true) throws -> FolioResource {
         let info = try metadata(url)
         let path = path(of: url)
@@ -132,8 +147,9 @@ enum LocalFiles {
         item.id.source = source
         item.address.local.path = path
         item.address.local.kind = kind
-        item.displayName = path.count == 1 ? "/" : url.lastPathComponent
-        item.isHidden = item.displayName.hasPrefix(".") || info.st_flags & UInt32(UF_HIDDEN) != 0
+        let name = path.count == 1 ? "/" : url.lastPathComponent
+        item.displayName = kind == .directory ? directoryDisplayName(name, at: url.path) : name
+        item.isHidden = name.hasPrefix(".") || info.st_flags & UInt32(UF_HIDDEN) != 0
         if kind == .file { item.sizeBytes = UInt64(max(info.st_size, 0)) }
         item.modifiedUnixMillis = Int64(info.st_mtimespec.tv_sec) * 1000 + Int64(info.st_mtimespec.tv_nsec / 1_000_000)
         let directory = kind == .directory

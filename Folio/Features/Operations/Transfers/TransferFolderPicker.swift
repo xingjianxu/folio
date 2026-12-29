@@ -31,7 +31,7 @@ struct TransferFolderPicker: View {
                 }
                 .disabled(parent == nil)
                 .accessibilityIdentifier("transferParent")
-                Text(path.components.last?.name ?? path.text)
+                Text(path.components.last?.displayName ?? path.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)

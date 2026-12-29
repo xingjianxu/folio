@@ -29,6 +29,8 @@ struct BrowserItem: Identifiable {
     var matched = false
     var flatOrigin: FlatOrigin?
 
+    var fileName: String { kind == .directory ? resource?.fileName ?? name : name }
+
     var isHidden: Bool { resource?.isHidden ?? name.hasPrefix(".") }
 
     var destination: BrowserLocation? {

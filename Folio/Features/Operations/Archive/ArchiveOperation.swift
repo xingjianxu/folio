@@ -65,7 +65,7 @@ enum ArchiveOperation {
         var settings = ArchiveSettings()
         switch self {
         case .create(let items):
-            settings.name = items.count == 1 ? items[0].name + ".zip" : "Archive.zip"
+            settings.name = items.count == 1 ? items[0].fileName + ".zip" : "Archive.zip"
         case .shelf(let shelf): settings.name = shelf.name + ".zip"
         case .rename(let member): settings.name = member.displayName
         case .extract(_, let root?): settings.name = root.extractionName

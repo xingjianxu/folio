@@ -2,6 +2,38 @@ import XCTest
 
 final class BrowserDirectoryUITests: XCTestCase {
     @MainActor
+    func testLocalizedFolderKeepsItsRealPathWhenOpened() throws {
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.directory.appending(path: "Examples.localized")
+        let translations = folder.appending(path: ".localized")
+        try FileManager.default.createDirectory(at: translations, withIntermediateDirectories: true)
+        try #""Examples" = "示例目录";"#.write(to: translations.appending(path: "zh_CN.strings"),
+                                           atomically: true, encoding: .utf16)
+        try #""Examples" = "Sample Folder";"#.write(to: translations.appending(path: "en.strings"),
+                                                   atomically: true, encoding: .utf16)
+        let nested = folder.appending(path: "Nested")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+        try Data().write(to: nested.appending(path: "Inside.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows.staticTexts
+        let translated = rows["示例目录"]
+        guard translated.waitForExistence(timeout: 8) else { return XCTFail("列表未显示中文目录名") }
+        translated.doubleClick()
+        guard rows["Nested"].waitForExistence(timeout: 5) else { return XCTFail("未打开本地化目录") }
+        let crumbs = window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'breadcrumb.'"))
+        XCTAssertTrue(crumbs["示例目录"].waitForExistence(timeout: 5))
+        XCTAssertEqual(window.buttons["editPath"].value as? String, folder.path)
+        rows["Nested"].doubleClick()
+        XCTAssertTrue(rows["Inside.txt"].waitForExistence(timeout: 5))
+        XCTAssertTrue(crumbs["示例目录"].exists)
+        XCTAssertEqual(window.buttons["editPath"].value as? String, nested.path)
+    }
+
+    @MainActor
     func testEmptyDirectoryAndReadFailureShowDifferentStates() {
         let app = XCUIApplication()
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "--test-sample-browser"]

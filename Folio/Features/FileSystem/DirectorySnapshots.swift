@@ -167,7 +167,8 @@ private struct DirectoryFilter {
     }
 
     func hidden(_ item: FolioResource) -> Bool {
-        let name = item.displayName
+        guard !visibility.isEmpty || repository != nil || !ignores.isEmpty else { return false }
+        let name = item.fileName
         for (rule, expression) in visibility {
             switch rule.kind {
             case .type:
@@ -188,17 +189,14 @@ private struct DirectoryFilter {
         entry.resource = item
         let name = item.displayName
         guard !terms.isEmpty, !query.skipFolders || item.address.local.kind != .directory else { return entry }
-        var highlights: [Range<String.Index>] = []
-        for (word, pattern) in terms {
-            if let pattern {
-                guard let match = pattern.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
-                      let range = Range(match.range, in: name) else { return query.mode == .locate ? entry : nil }
-                if !range.isEmpty { highlights.append(range) }
-            } else {
-                guard let ranges = NameMatcher.match(word, in: name, caseSensitive: query.caseSensitive)
-                else { return query.mode == .locate ? entry : nil }
-                highlights += ranges
+        guard let highlights = matches(in: name) else {
+            // A match on the disk name has no highlight offsets in the translated label.
+            let original = item.fileName
+            if original != name, matches(in: original) != nil {
+                entry.matched = true
+                return entry
             }
+            return query.mode == .locate ? entry : nil
         }
         entry.matched = true
         for range in highlights.sorted(by: { $0.lowerBound < $1.lowerBound }) {
@@ -209,5 +207,21 @@ private struct DirectoryFilter {
             } else { entry.highlights.append(.init(start: start, end: end)) }
         }
         return entry
+    }
+
+    private func matches(in name: String) -> [Range<String.Index>]? {
+        var highlights: [Range<String.Index>] = []
+        for (word, pattern) in terms {
+            if let pattern {
+                guard let match = pattern.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+                      let range = Range(match.range, in: name) else { return nil }
+                if !range.isEmpty { highlights.append(range) }
+            } else {
+                guard let ranges = NameMatcher.match(word, in: name, caseSensitive: query.caseSensitive)
+                else { return nil }
+                highlights += ranges
+            }
+        }
+        return highlights
     }
 }

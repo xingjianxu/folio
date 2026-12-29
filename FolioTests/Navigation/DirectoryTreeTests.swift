@@ -38,6 +38,7 @@ struct DirectoryTreeTests {
             page.directory.id.objectID = path
             page.directory.address = request.location.address
             page.eventCursor.streamID = Data(repeating: 1, count: 16)
+            page.eventCursor.sequence = 0
             page.version = version
             page.offset = request.window.offset
 

@@ -32,13 +32,13 @@ struct PathCompletion: Equatable {
 
     @MainActor
     func matches(using client: (any DirectoryEventClient)?) async throws -> [Place] {
-        func accepts(_ place: Place) -> Bool {
-            place.location != excluding && (prefix.isEmpty || place.name.range(
-                of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive]
-            ) != nil)
+        func matchesPrefix(_ name: String) -> Bool {
+            prefix.isEmpty || name.range(of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
         }
         guard let parent, let location = parent.fileLocation else {
-            return SampleDirectorySource.places.filter { $0.parent == self.parent && accepts($0) }
+            return SampleDirectorySource.places.filter {
+                $0.parent == self.parent && $0.location != excluding && matchesPrefix($0.name)
+            }
         }
         guard let client else { throw DirectoryFailure("当前目录不可用。") }
         let query = DirectoryQuery(location: parent, ascending: true, text: prefix, locate: false)
@@ -52,8 +52,8 @@ struct PathCompletion: Equatable {
                 guard let child = item.destination, child.fileLocation?.source == location.source,
                       child.fileLocation?.address.local.kind == .directory,
                       seen.insert(child).inserted else { continue }
-                let place = Place(location: child, name: item.name, parent: parent)
-                if accepts(place) { places.append(place) }
+                guard child != excluding, matchesPrefix(item.name) || matchesPrefix(item.fileName) else { continue }
+                places.append(Place(location: child, name: item.name, parent: parent))
             }
         }
         append(directory.items)
