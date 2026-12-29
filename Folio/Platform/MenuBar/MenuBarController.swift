@@ -8,7 +8,13 @@ final class MenuBarController: NSObject {
 
     override init() {
         super.init()
-        let feed = MenuBarFeed()
+        guard let button = item.button else { return }
+        let feed = MenuBarFeed(inbox: MacInbox.shared.inbox) { [weak button] count in
+            let label = "Folio，\(count) 条未读"
+            button?.setAccessibilityLabel(label)
+            button?.toolTip = label
+            button?.title = count == 0 ? "" : count > 99 ? " 99+" : " \(count)"
+        }
         popover.behavior = .transient
         let content = NSHostingController(rootView: MenuBarContent(feed: feed) { [weak self] action in
             self?.popover.close()
@@ -17,19 +23,11 @@ final class MenuBarController: NSObject {
         })
         popover.contentViewController = content
         popover.contentSize = content.view.fittingSize
-        guard let button = item.button else { return }
         button.image = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: "Folio")
         button.imagePosition = .imageLeading
         button.target = self
         button.action = #selector(toggle(_:))
-        updates = Task {
-            await feed.run { count in
-                let label = "Folio，\(count) 条未读"
-                button.setAccessibilityLabel(label)
-                button.toolTip = label
-                button.title = count == 0 ? "" : count > 99 ? " 99+" : " \(count)"
-            }
-        }
+        updates = Task { await feed.run() }
     }
 
     func stop() {
@@ -120,18 +118,29 @@ private struct MenuBarContent: View {
 
     @ViewBuilder private func row(_ section: MenuBarSection) -> some View {
         let data = feed.snapshot
-        Button { open(section.action) } label: {
-            HStack {
-                Label(section.title, systemImage: section.icon)
-                Spacer()
-                if let data {
-                    if section == .inbox { Text("\(data.unread) 条未读") }
-                    if section == .jobs { Text(data.jobs.isEmpty ? "暂无任务" : "\(data.jobs.count) 项") }
+        HStack(spacing: 12) {
+            Button { open(section.action) } label: {
+                HStack {
+                    Label(section.title, systemImage: section.icon)
+                    Spacer()
+                    if let data {
+                        if section == .inbox { Text("\(data.unread) 条未读") }
+                        if section == .jobs { Text(data.jobs.isEmpty ? "暂无任务" : "\(data.jobs.count) 项") }
+                    }
                 }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .accessibilityIdentifier("menu.\(section.id)")
+            if section == .inbox {
+                Button("清空") {
+                    guard let newest = data?.messages.first else { return }
+                    Task { await feed.clearMessages(through: newest) }
+                }
+                .disabled(!feed.canClear)
+                .help("清空全部消息，保留任务和操作历史")
+                .accessibilityIdentifier("menu.inbox.clear")
+            }
         }
-        .accessibilityIdentifier("menu.\(section.id)")
         if let data, section == .jobs {
             ForEach(data.jobs.prefix(3), id: \.jobID) { job in
                 VStack(alignment: .leading) {
@@ -147,6 +156,9 @@ private struct MenuBarContent: View {
             }
         }
         if let data, section == .inbox {
+            if let error = feed.clearError {
+                Text(error).font(.callout).foregroundStyle(.red)
+            }
             ForEach(data.messages, id: \.id) { message in
                 Button {
                     open(.message(instance: message.job.instanceID, id: message.id, job: message.job.jobID))

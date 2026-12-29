@@ -176,13 +176,17 @@ final class JobInbox {
     }
 
     func apply(_ update: MessageEdit) async {
+        await apply(update) { editError = $0 }
+    }
+
+    func apply(_ update: MessageEdit, onFailure: (String) -> Void) async {
         guard !writing else { return }
         writing = true
         defer { writing = false }
         do {
             try await source.actions.updateMessages(update)
         } catch {
-            editError = "未能确认消息更改，请刷新后重试。"
+            onFailure("未能确认消息更改，请刷新后重试。")
         }
         await refresh()
     }
