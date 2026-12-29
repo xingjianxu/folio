@@ -47,7 +47,7 @@ final class SpaceSwitcherUITests: XCTestCase {
         XCTAssertEqual(menu.value as? String, "Studio")
     }
 
-    func testSpaceShortcutAndDeleteReturnToHiddenSingleSpace() throws {
+    func testSpaceShortcutAndDeletePreserveSwitcherVisibility() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
@@ -66,15 +66,23 @@ final class SpaceSwitcherUITests: XCTestCase {
         app.typeKey("3", modifierFlags: [.control, .command])
         XCTAssertEqual(menu.value as? String, "Studio")
         menu.click()
+        menu.menuItems["在侧栏显示空间切换器"].click()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
+        app.menuBars.menuBarItems["浏览"].click()
+        app.menuBars.menuItems["工作空间"].hover()
+        app.menuBars.menuItems["在侧栏显示空间切换器"].click()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.click()
         menu.menuItems["编辑当前空间…"].click()
         XCTAssertTrue(app.textFields["spaceName"].waitForExistence(timeout: 5))
         captureWindow(window, named: "T111 共享的空间设置")
         app.buttons["删除空间…"].click()
         app.buttons["删除"].click()
-        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["spaceName"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(menu.value as? String, "默认空间")
         XCTAssertTrue(window.outlineRows.staticTexts["Sample.txt"].waitForExistence(timeout: 7))
         XCTAssertEqual(try Data(contentsOf: file), Data("sample".utf8))
-        captureWindow(window, named: "T111 删除后仅余默认空间，入口自动隐藏")
+        captureWindow(window, named: "T111 删除后仅余默认空间，切换器仍然显示")
     }
 
     func testTwoWindowsShareSpaceNameButKeepIndependentSorting() throws {
@@ -139,14 +147,14 @@ final class SpaceSwitcherUITests: XCTestCase {
         let b = window.outlineRows.staticTexts["B.txt"]
         let menu = window.descendants(matching: .any)["sidebarWorkspace"]
         XCTAssertTrue(a.waitForExistence(timeout: 7))
-        XCTAssertFalse(menu.exists)
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.click()
+        menu.menuItems["在侧栏显示空间切换器"].click()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
         app.menuBars.menuBarItems["浏览"].click()
         app.menuBars.menuItems["工作空间"].hover()
         app.menuBars.menuItems["在侧栏显示空间切换器"].click()
         XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
-        menu.click()
-        menu.menuItems["在侧栏显示空间切换器"].click()
-        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
         reverseNameSort(in: app)
         XCTAssertGreaterThan(a.frame.midY, b.frame.midY)
         createSpace("Studio", in: app)

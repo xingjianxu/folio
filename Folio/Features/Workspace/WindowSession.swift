@@ -96,8 +96,8 @@ final class WindowSessionStore {
     @ObservationIgnored private var openWindows: [UUID: WindowSession] = [:]
     private var terminating = false
     private(set) var spaces: [SpaceConfiguration]
+    // Round-trip the legacy field for v1 space backups only. Profiles now control the sidebar.
     private(set) var showsSingleSpace: Bool
-    var showsSwitcher: Bool { spaces.count > 1 || showsSingleSpace }
 
     init(url: URL) throws {
         self.url = url
@@ -142,10 +142,6 @@ final class WindowSessionStore {
             $0.spaces = merged
             $0.showsSingleSpace = showsSingleSpace
         }
-    }
-
-    func setShowsSingleSpace(_ value: Bool) throws {
-        try commit { $0.showsSingleSpace = value }
     }
 
     func addSpace(_ space: SpaceConfiguration, activatingIn session: WindowSession? = nil) throws {

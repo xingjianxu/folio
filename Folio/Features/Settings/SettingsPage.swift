@@ -41,9 +41,11 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance:
             [("外观", [.appearance, .accent]),
              ("文件列表", [.fontDesign, .fontSize, .rowHeight, .rowSpacing, .alternatingRows, .gridLines]),
-             ("侧边栏", [.sidebarRowHeight, .sidebarRowSpacing]), ("主题", [.reduceMotion])]
+             ("侧边栏", [.sidebarRowHeight, .sidebarRowSpacing, .sidebarWorkspace, .sidebarFavorites,
+                       .sidebarCollections, .sidebarLocations, .sidebarTree, .sidebarTagRules]),
+             ("主题", [.reduceMotion])]
         case .layout:
-            [("工作空间", [.showSingleSpace]), ("文件标签栏", [.fileTabStyle]), ("工具栏", [.toolbarLabels])]
+            [("文件标签栏", [.fileTabStyle]), ("工具栏", [.toolbarLabels])]
         case .rules:
             [("列表样式", [.formattingEnabled, .formatting]), ("文件可见性", [.respectGitignore, .visibility])]
         case .shortcuts:

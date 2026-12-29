@@ -20,12 +20,13 @@ struct SpaceMenu: View {
         Button("编辑当前空间…", systemImage: "pencil") {
             spaces.edit = .init(original: spaces.session.space)
         }
-        if spaces.store.spaces.count == 1 {
-            Toggle("在侧栏显示空间切换器", isOn: Binding(
-                get: { spaces.store.showsSingleSpace },
-                set: spaces.setShowsSingleSpace
-            ))
-        }
+        Toggle("在侧栏显示空间切换器", isOn: Binding(
+            get: { SettingsStore.shared.active[.sidebarWorkspace] == .flag(true) },
+            set: { visible in
+                do { try SettingsStore.shared.update([.sidebarWorkspace: .flag(visible)]) }
+                catch { spaces.failure = error.localizedDescription }
+            }
+        ))
     }
 
     private func shortcut(_ value: String?) -> KeyboardShortcut? {

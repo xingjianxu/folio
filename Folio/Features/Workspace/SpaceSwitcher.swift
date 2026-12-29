@@ -43,14 +43,6 @@ final class SpaceSwitcher {
         }
     }
 
-    func setShowsSingleSpace(_ value: Bool) {
-        do {
-            try store.setShowsSingleSpace(value)
-        } catch {
-            failure = "无法保存侧栏设置。请检查窗口配置能否写入。"
-        }
-    }
-
     func problem(_ draft: SpaceConfiguration, editing original: SpaceConfiguration?) -> String? {
         if let original, !store.spaces.contains(original) {
             return "此空间已在其他窗口更改或删除。请取消后重试。"

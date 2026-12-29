@@ -175,6 +175,13 @@ enum SettingsJSON {
                 throw SettingsError.invalid(path + ".appearance.reduceTransparency")
             }
         }
+        // Keep explicit profile choices when upgrading the single-space switcher setting.
+        if let legacy = fields.removeValue(forKey: "layout.showSingleSpace") {
+            guard let flag = legacy as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
+                throw SettingsError.invalid(path + ".layout.showSingleSpace")
+            }
+            values[.sidebarWorkspace] = .flag(flag.boolValue)
+        }
         let legacyDensity = fields.removeValue(forKey: "appearance.density")
         for (name, field) in fields {
             guard let key = SettingKey(rawValue: name) else { throw SettingsError.invalid(path + ".<unknown>") }

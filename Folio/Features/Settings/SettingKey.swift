@@ -97,7 +97,12 @@ enum SettingKey: String, CaseIterable, Identifiable {
     case alternatingRows = "appearance.alternatingRows"
     case gridLines = "appearance.gridLines"
     case reduceMotion = "appearance.reduceMotion"
-    case showSingleSpace = "layout.showSingleSpace"
+    case sidebarWorkspace = "layout.sidebarWorkspace"
+    case sidebarFavorites = "layout.sidebarFavorites"
+    case sidebarCollections = "layout.sidebarCollections"
+    case sidebarLocations = "layout.sidebarLocations"
+    case sidebarTree = "layout.sidebarTree"
+    case sidebarTagRules = "layout.sidebarTagRules"
     case toolbarLabels = "toolbar.showLabels"
     case contextMenus = "menus.contextMenus"
     case menuShortcuts = "menus.showShortcuts"
@@ -146,7 +151,12 @@ enum SettingKey: String, CaseIterable, Identifiable {
         case .alternatingRows: .init(.appearance, "交替行背景", .toggle(true))
         case .gridLines: .init(.appearance, "列表网格线", .toggle(false))
         case .reduceMotion: .init(.appearance, "减少动态效果", .toggle(false))
-        case .showSingleSpace: .init(.layout, "仅有一个空间时显示切换器", .toggle(false))
+        case .sidebarWorkspace: .init(.layout, "显示工作空间切换器", .toggle(true))
+        case .sidebarFavorites: .init(.layout, "显示收藏夹", .toggle(true))
+        case .sidebarCollections: .init(.layout, "显示集合", .toggle(true))
+        case .sidebarLocations: .init(.layout, "显示位置", .toggle(true))
+        case .sidebarTree: .init(.layout, "显示目录树", .toggle(true))
+        case .sidebarTagRules: .init(.layout, "显示规则打标", .toggle(true))
         case .toolbarLabels: .init(.toolbar, "显示按钮名称", .toggle(false))
         case .contextMenus: .init(.menus, "右键菜单", .contextMenus)
         case .menuShortcuts: .init(.menus, "显示快捷键", .toggle(true))
