@@ -121,6 +121,7 @@ struct SidebarView: View {
                 }
             }
             .padding(FolioVisualStyle.Spacing.medium)
+            .background { SidebarScrollerAppearance().allowsHitTesting(false) }
         }
     }
 
@@ -165,6 +166,31 @@ struct SidebarView: View {
             .overlay { if selected { SidebarSelectionOutline() } }
             .accessibilityValue(selected ? "已选中" : "")
             .accessibilityIdentifier("sidebar.\(id.id)")
+        }
+    }
+}
+
+private struct SidebarScrollerAppearance: NSViewRepresentable {
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+
+    func updateNSView(_ view: Anchor, context: Context) {}
+
+    final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateScroller()
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            updateScroller()
+        }
+
+        private func updateScroller() {
+            // The split view can give the sidebar a transient vibrant appearance during launch.
+            // Match the window from the first layout without changing the sidebar content.
+            guard let window else { return }
+            enclosingScrollView?.verticalScroller?.appearance = window.effectiveAppearance
         }
     }
 }
