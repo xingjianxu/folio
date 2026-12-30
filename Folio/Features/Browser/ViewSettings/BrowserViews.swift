@@ -107,20 +107,24 @@ struct BrowserViews {
 extension BrowserViews {
     /// Persist only the column edit. A named view can have unsaved changes
     /// to its current filter, grouping or presentation.
-    func setListLayout(_ columns: [FileListColumn]?, viewID: UUID?) throws {
+    func setListLayout(_ columns: [FileListColumn]?, viewID: UUID?, nameWidth: Int? = nil) throws {
         guard let state = browser as? BrowserState, canSave, browser.namedViewID == viewID else {
             throw SavedViewStore.Problem.invalidSource
         }
+        let width = columns == nil ? nil : nameWidth
         if let viewID {
             var view = try existing(viewID)
             view.configuration.listLayout = columns
+            view.configuration.listNameWidth = width
             try store.save(view, for: source)
         } else {
-            var configuration = state.viewConfiguration
+            var configuration = store.standardView(for: source) ?? FileViewConfiguration()
             configuration.listLayout = columns
+            configuration.listNameWidth = width
             try store.saveStandard(configuration, for: source)
             state.ordinaryView = configuration
         }
         state.listLayout = columns
+        state.listNameWidth = width
     }
 }

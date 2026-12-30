@@ -1,0 +1,154 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+import Testing
+@testable import Folio
+
+@MainActor
+struct FileTableColumnTests {
+    private func layout(_ browser: BrowserState, width: CGFloat, split: Bool = false) -> FileTableLayout {
+        let enabled = browser.isArchiveListing ? browser.archiveListColumns : browser.viewConfiguration.listColumns
+        let plan = BrowserListLayout(width: width, columns: enabled, split: split, automatic: browser.listLayout == nil,
+                                     flat: browser.flatOptions != nil, separatesFocus: false, horizontalOffset: 0)
+        return FileTableLayout(browser: browser, plan: plan, enabled: enabled)
+    }
+
+    @Test func automaticSplitDefersWithoutHidingThenKeepsManualWidths() throws {
+        let owner = BrowserState(items: [])
+        let browser = BrowserState(archiveOwner: owner)
+        let small = layout(browser, width: 420, split: true)
+        #expect(small.columns.prefix(2).map(\.field) == [.name, .file(.standard(.size))])
+        #expect(small.columns.prefix(2).reduce(0) { $0 + $1.width } == 420)
+        #expect(small.columns.count == 7)
+        let wide = layout(browser, width: 960)
+        #expect(wide.columns.reduce(0) { $0 + $1.width } == 960)
+        var resized = small.columns
+        resized[0].width += 40
+        resized.swapAt(1, 2)
+        try small.save(resized, in: browser)
+        #expect(layout(browser, width: 960).columns == resized)
+        #expect(layout(browser, width: 230).columns == resized)
+        #expect(owner.listLayout == nil && owner.listNameWidth == nil)
+        resized.swapAt(0, 1)
+        #expect(throws: SavedViewStore.Problem.invalidSource) { try small.save(resized, in: browser) }
+        browser.listLayout = nil
+        browser.listNameWidth = nil
+        #expect(layout(browser, width: 960).columns == wide.columns)
+    }
+
+    @Test func nameWidthsSurviveReloadAndRejectedWritesPreserveLastLayout() throws {
+        let suite = "NativeColumns." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SavedViewStore(defaults: defaults)
+        let browser = BrowserState(items: SampleDirectorySource.rootItems)
+        let views = try #require(BrowserViews(browser: browser, store: store))
+        let size = FileListColumn(.standard(.size), width: 125)
+        browser.updateFilter("Photo")
+        try views.setListLayout([size], viewID: nil, nameWidth: 260)
+        #expect(store.standardView(for: views.source)?.filter.text == "")
+        #expect(browser.filterQuery == "Photo")
+        try views.saveAs("精选")
+        let id = try #require(browser.namedViewID)
+        browser.updateFilter("Notes")
+        try views.setListLayout([], viewID: id, nameWidth: 300)
+        let fresh = SavedViewStore(defaults: defaults)
+        #expect(fresh.standardView(for: views.source)?.listNameWidth == 260)
+        #expect(fresh.namedViews(for: views.source).first?.configuration.listNameWidth == 300)
+        #expect(fresh.namedViews(for: views.source).first?.configuration.filter.text == "Photo")
+        try views.select(nil)
+        #expect(layout(browser, width: 900).columns == [FileTableColumn(.name, 260), FileTableColumn(.file(size.id), 125)])
+        defaults.set(Data("unreadable".utf8), forKey: "FolioSavedViews.v1")
+        let broken = try #require(BrowserViews(browser: browser, store: SavedViewStore(defaults: defaults)))
+        #expect(throws: SavedViewStore.Problem.unreadable) { try broken.setListLayout([], viewID: nil, nameWidth: 180) }
+        #expect(browser.listLayout == [size] && browser.listNameWidth == 260)
+        try views.setListLayout(nil, viewID: nil)
+        #expect(browser.listLayout == nil && browser.listNameWidth == nil)
+        let old = layout(browser, width: 740)
+        try #require(browser.navigate(to: SampleDirectorySource.empty))
+        #expect(throws: SavedViewStore.Problem.invalidSource) { try old.save(old.columns, in: browser) }
+    }
+
+    @Test func nativeTableHasIndependentColumnsAndKeepsNameFirstWhenEmpty() throws {
+        let browser = BrowserState(items: [])
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 220))
+        let table = BrowserOutline()
+        scroll.documentView = table
+        table.configure(multiple: true)
+        let plan = layout(browser, width: 420, split: true)
+        let display = NativeFileTable(browser: browser, viewport: BrowserViewport(), listing: browser.listing,
+                                      items: [], groups: nil, outline: nil, label: "文件列表",
+                                      metrics: .init(rowHeight: 20, spacing: 0), columns: plan) { _ in AnyView(EmptyView()) }
+        table.update(display)
+        scroll.layoutSubtreeIfNeeded()
+        #expect(table.headerView is FileTableHeader)
+        #expect(table.numberOfRows == 0)
+        #expect(table.numberOfColumns == 4)
+        #expect(table.hasColumnOverflow)
+        #expect(table.outlineTableColumn === table.tableColumns.first)
+        #expect(table.outlineView(table, shouldReorderColumn: 1, toColumn: -1))
+        #expect(table.outlineView(table, shouldReorderColumn: 1, toColumn: 2))
+        #expect(!table.outlineView(table, shouldReorderColumn: 0, toColumn: -1))
+        #expect(!table.outlineView(table, shouldReorderColumn: 0, toColumn: 1))
+        #expect(!table.outlineView(table, shouldReorderColumn: 2, toColumn: 0))
+        let original = table.displayedColumns
+        #expect(original == plan.columns)
+        table.tableColumns[0].width += 40
+        #expect(table.displayedColumns[0].width == original[0].width + 40)
+        #expect(table.displayedColumns.dropFirst() == original.dropFirst())
+        #expect(table.outlineView(table, sizeToFitWidthOfColumn: 0) >= CGFloat(FileListColumn.nameWidths.lowerBound))
+        table.delegate = nil
+        table.dataSource = nil
+    }
+
+    @Test func flatAndRecentAdjustmentsEndWithTheirOwnSession() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, folder in
+            let context = try #require(browser.localFiles?.context)
+            let original = try #require(browser.currentLocation)
+            let size = FileListColumn(.standard(.size), width: 112)
+            browser.listLayout = [size]
+            browser.listNameWidth = 350
+            browser.showFlat(FlatOptions())
+            await browser.loadPending()
+            let flat = layout(browser, width: 720)
+            #expect(flat.columns.map(\.field) == [.name, .origin, .file(.standard(.size)), .file(.standard(.modified))])
+            var edited = flat.columns
+            edited[0].width = 240
+            edited.swapAt(1, 2)
+            try flat.save(edited, in: browser)
+            #expect(layout(browser, width: 420).columns == edited)
+            browser.closeFlat()
+            await browser.loadPending()
+            #expect(browser.temporaryColumns == nil)
+            #expect(browser.listLayout == [size] && browser.listNameWidth == 350)
+
+            let file = RecentFile(url: folder.appending(path: "A.txt"), opened: .now)
+            context.recentFiles = RecentFiles { SpotlightRecentFiles.Results { $0.yield([file]) } }
+            browser.navigate(to: .recentFiles(source: context.source))
+            await browser.loadPending()
+            let recent = layout(browser, width: 720)
+            #expect(recent.columns.map(\.field) == [.name, .folder, .opened, .file(.standard(.size))])
+            #expect(!recent.sortable && recent.direction == .desc)
+            var reordered = recent.columns
+            reordered.swapAt(1, 2)
+            try recent.save(reordered, in: browser)
+            #expect(layout(browser, width: 320).columns == reordered)
+            #expect(browser.listLayout == nil && browser.listNameWidth == nil)
+            browser.navigate(to: original)
+            await browser.loadPending()
+            #expect(browser.temporaryColumns == nil)
+        }
+    }
+
+    @Test func overflowOwnsGestureThroughEdgesAndMomentum() {
+        var pointer = PointerScroll()
+        #expect(pointer.usesColumns(overflow: true, phase: .began, momentum: []) == true)
+        #expect(pointer.usesColumns(overflow: false, phase: .changed, momentum: []) == true)
+        #expect(pointer.usesColumns(overflow: false, phase: .ended, momentum: []) == true)
+        #expect(pointer.usesColumns(overflow: false, phase: [], momentum: .changed) == true)
+        #expect(pointer.usesColumns(overflow: false, phase: .began, momentum: []) == false)
+        #expect(pointer.step(x: 75, y: 0, phase: .began, momentum: [], horizontalOnly: true) == -1)
+        #expect(pointer.step(x: 80, y: 0, phase: .changed, momentum: [], horizontalOnly: true) == nil)
+    }
+}
+#endif

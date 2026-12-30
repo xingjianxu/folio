@@ -177,7 +177,7 @@ class FileDragView: NSView, NSDraggingSource, NSSpringLoadingDestination {
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         if let decision = archiveDrop(sender) { return decision }
         if navigation == nil, NSEvent.modifierFlags.contains(.shift),
-           let local = sender.fileDrag, let table = viewport?.table,
+           let local = sender.fileDrag, let table = viewport?.table, table.containsFilePoint(sender.draggingLocation),
            let item = file(at: table.row(at: table.convert(sender.draggingLocation, from: nil))) {
             local.shelfSelection.append(item)
             appendLabel = "拖至暂存区 · " + BrowserDrop.summary(local.shelfSelection.items)
@@ -211,6 +211,7 @@ class FileDragView: NSView, NSDraggingSource, NSSpringLoadingDestination {
         var row: Int?
         if navigation == nil, !browser.visibleItems.isEmpty, viewport?.table == nil { return [] }
         if let table = viewport?.table {
+            guard table.containsFilePoint(sender.draggingLocation) else { return [] }
             let index = table.row(at: table.convert(sender.draggingLocation, from: nil))
             if index >= 0 {
                 guard let item = file(at: index) else { return [] }
@@ -398,6 +399,7 @@ class FileDragView: NSView, NSDraggingSource, NSSpringLoadingDestination {
             ?? (sender.draggingSource as? FileDragView)?.archiveDrag?.members
         let session = navigation == nil ? browser?.archive : nil
         guard members != nil || session != nil else { return nil }
+        guard viewport?.table?.containsFilePoint(sender.draggingLocation) != false else { return [] }
         guard window?.attachedSheet == nil, let browser, let localFiles = browser.localFiles,
               sender.draggingSourceOperationMask.contains(.copy) else { return [] }
         if let session {

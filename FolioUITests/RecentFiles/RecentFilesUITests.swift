@@ -119,7 +119,7 @@ final class RecentFilesUITests: XCTestCase {
         XCTAssertTrue(firstRow.waitForExistence(timeout: 6), window.debugDescription)
         XCTAssertTrue(rows.staticTexts[names[5]].exists)
         XCTAssertTrue(firstRow.staticTexts["Other"].exists)
-        XCTAssertTrue(window.staticTexts["上次打开"].exists)
+        XCTAssertTrue(window.fileHeader("上次打开").exists)
         let today = window.buttons["groupToggle.text:recentFiles/text:今天"]
         today.click()
         XCTAssertTrue(firstRow.waitForNonExistence(timeout: 4))

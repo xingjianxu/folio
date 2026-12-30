@@ -57,7 +57,7 @@ final class CheckboxSelectionUITests: XCTestCase {
         let folderCheck = rows.checkBoxes["checkItem.Other"]
         XCTAssertTrue(disclosure.exists)
         XCTAssertLessThan(folderCheck.frame.maxX, disclosure.frame.minX)
-        XCTAssertEqual(window.staticTexts["名称"].frame.minX, disclosure.frame.maxX + 6, accuracy: 1)
+        XCTAssertEqual(window.fileHeader("名称").frame.minX + 53, disclosure.frame.maxX + 6, accuracy: 1)
         a.click()
         b.click()
         rows.staticTexts["C.txt"].click()

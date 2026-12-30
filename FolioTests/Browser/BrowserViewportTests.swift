@@ -76,6 +76,44 @@ struct BrowserViewportTests {
         return nil
     }
 
+    @Test func nativeHeaderSeparatesFileAndColumnHits() throws {
+        let browser = BrowserState(items: SampleDirectorySource.rootItems)
+        let frame = NSRect(x: 0, y: 0, width: 720, height: 420)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: BrowserFileList(browser: browser, items: browser.visibleItems))
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let table = try #require(descendant(BrowserOutline.self, in: host))
+        let header = try #require(table.headerView as? FileTableHeader)
+        #expect(header.tableView === table)
+        let name = header.headerRect(ofColumn: 0)
+        let edge = header.convert(NSPoint(x: name.maxX, y: name.midY), to: nil)
+        let button = header.convert(NSPoint(x: 74, y: name.midY), to: nil)
+        #expect(host.hitTest(edge) === header)
+        #expect(host.hitTest(button) !== header)
+        #expect(!table.containsFilePoint(edge))
+        #expect(!table.hasColumnOverflow)
+        #expect(table.displayedColumns == table.source?.columns?.columns)
+        #expect(table.tableColumns.allSatisfy { $0.resizingMask.contains(.userResizingMask) })
+
+        browser.listLayout = browser.viewConfiguration.listColumns
+        browser.listNameWidth = 700
+        host.layoutSubtreeIfNeeded()
+        let scroll = try #require(table.enclosingScrollView)
+        let clip = scroll.contentView
+        try #require(table.hasColumnOverflow)
+        clip.scroll(to: NSPoint(x: 175, y: clip.bounds.minY))
+        scroll.reflectScrolledClipView(clip)
+        host.layoutSubtreeIfNeeded()
+        #expect(clip.bounds.minX == 175)
+        let heading = header.convert(header.headerRect(ofColumn: 2), to: nil)
+        let body = table.convert(table.rect(ofColumn: 2), to: nil)
+        #expect(heading.minX == body.minX)
+        #expect(heading.width == body.width)
+        #expect(header.superview?.bounds.minX == clip.bounds.minX)
+    }
+
     @Test func locationTabsReuseTableAndRestoreIndependentRows() async throws {
         let items = (0..<80).map { BrowserItem(id: "\($0)", name: "File \($0).txt", kind: .file) }
         let pane = PaneState(browser: BrowserState(items: items))

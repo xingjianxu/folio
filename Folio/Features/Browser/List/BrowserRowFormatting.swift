@@ -129,6 +129,7 @@ struct BrowserFormattingScope: ViewModifier {
 struct FormattedBrowserRow<Content: View>: View {
     let item: BrowserItem
     let browser: BrowserState
+    var registersGit = true
     @ViewBuilder var content: (RowStyle) -> Content
     @Environment(\.rowFormatting) private var formatting
     @Environment(SidebarGitBadges.self) private var git
@@ -139,7 +140,7 @@ struct FormattedBrowserRow<Content: View>: View {
         if formatting.isEmpty {
             content(RowStyle())
         } else {
-            let folder = formatting.gitFolder(for: item)
+            let folder = registersGit ? formatting.gitFolder(for: item) : nil
             let style = resolved()
             content(style)
                 .opacity(style.opacity == .reduced ? 0.75 : style.opacity == .medium ? 0.9 : 1)

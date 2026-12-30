@@ -60,7 +60,7 @@ final class BrowserListColumnUITests: XCTestCase {
         XCTAssertFalse(app.buttons["inspectorAttrRating.rating.3"].exists)
         captureWindow(window, named: "T257 列表评分与只读公式")
         let project = window.buttons["sidebar.collection.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
-        project.click()
+        project.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).click()
         XCTAssertTrue(window.buttons["collectionEditRule"].waitForExistence(timeout: 8), window.debugDescription)
         XCTAssertTrue(row.waitForExistence(timeout: 6), window.debugDescription)
         show("看板")

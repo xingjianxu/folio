@@ -35,6 +35,7 @@ enum ArchiveColumn: String, CaseIterable, Hashable, Codable, Sendable {
 extension BrowserState {
     func inheritArchiveColumns(from parent: BrowserState) {
         viewColumns = parent.viewColumns
+        listNameWidth = parent.listNameWidth
         // Local attribute values never belong to a member of an archive.
         listLayout = parent.listLayout.map { _ in
             parent.viewConfiguration.listColumns.filter { $0.attributeID == nil }
@@ -55,6 +56,9 @@ struct FileListColumn: Identifiable, Equatable, Codable {
         case attribute(String)
     }
 
+    static let nameWidths = 140...4096
+    static let widths = 56...480
+
     let id: ID
     var width: Int
 
@@ -68,7 +72,7 @@ struct FileListColumn: Identifiable, Equatable, Codable {
         case .archive(.ratio), .archive(.encrypted): 76
         case .attribute: 120
         }
-        self.width = min(480, max(56, width ?? initial))
+        self.width = min(Self.widths.upperBound, max(Self.widths.lowerBound, width ?? initial))
     }
 
     // In a narrow split, the icon and suffix already identify the kind.

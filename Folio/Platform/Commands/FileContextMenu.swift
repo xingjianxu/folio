@@ -60,7 +60,7 @@ struct FileContextMenu: NSViewRepresentable {
             if !secondary, hit is FileDisclosure.Button { return event }
             let table = hit?.enclosingScrollView?.documentView as? NSTableView
             // Empty folders can extend beneath SwiftUI's sidebar and overlays.
-            guard source.acceptsHit(in: table),
+            guard table?.containsFilePoint(event.locationInWindow) != false, source.acceptsHit(in: table),
                   source.favorites?.pointerInside.isEmpty != false else { return event }
             if !secondary, source.gridItems != nil, !source.browser.isArchiveListing { return event }
             if !secondary, source.gridItems == nil, let outline {

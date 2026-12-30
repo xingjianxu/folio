@@ -14,6 +14,16 @@ extension NSEvent.ModifierFlags {
 struct PointerScroll {
     private var distance: CGFloat = 0
     private var committed = false
+    private var scrollingColumns = false
+
+    // Choose once for the entire gesture, including its momentum tail. A
+    // resize or reaching the last column cannot turn scrolling into Back.
+    mutating func usesColumns(overflow: Bool, phase: NSEvent.Phase, momentum: NSEvent.Phase) -> Bool {
+        if momentum.isEmpty && (phase.isEmpty || phase.contains(.began) || phase.contains(.mayBegin)) {
+            scrollingColumns = overflow
+        }
+        return scrollingColumns
+    }
 
     mutating func step(x: CGFloat, y: CGFloat, phase: NSEvent.Phase, momentum: NSEvent.Phase,
                        horizontalOnly: Bool, threshold: CGFloat = 24) -> Int? {
@@ -112,7 +122,6 @@ struct PointerInput: NSViewRepresentable {
             let needsBounds = source.tabs || event.type == .scrollWheel
             guard visibleRect.contains(point), !needsBounds || bounds.contains(point),
                   !source.tabs || window.contentLayoutRect.contains(location),
-                  let action = action(for: event, tabs: source.tabs),
                   let content = window.contentView,
                   let hit = content.hitTest(content.superview?.convert(location, from: nil)
                                             ?? location),
@@ -121,6 +130,14 @@ struct PointerInput: NSViewRepresentable {
             // A narrow tab strip can extend its background over the neighbouring
             // pane. A hit inside a table must never create or close a tab.
             if source.tabs, table != nil { return false }
+            if let outline = table as? BrowserOutline {
+                guard outline.containsFilePoint(location) else { return false }
+                if event.type == .scrollWheel,
+                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                   scroll.usesColumns(overflow: outline.hasColumnOverflow,
+                                      phase: event.phase, momentum: event.momentumPhase) { return false }
+            }
+            guard let action = action(for: event, tabs: source.tabs) else { return false }
             return source.handle(action, point.x, table, location)
         }
 
@@ -163,7 +180,6 @@ struct PointerInput: NSViewRepresentable {
 
 struct BrowserPointerInput: View {
     let browser: BrowserState
-    var scrollColumns: ((CGFloat) -> Void)?
     @Environment(PaneLayout.self) private var layout: PaneLayout?
     @Environment(\.folioTheme) private var theme
 
@@ -180,7 +196,7 @@ struct BrowserPointerInput: View {
             let command: BrowserCommand
             switch action {
             case .middle:
-                guard !browser.isArchiveListing, let outline, let display = outline.source, scrollColumns != nil,
+                guard !browser.isArchiveListing, let outline, let display = outline.source, display.columns != nil,
                       let item = display.pointerHit(at: outline.row(at: outline.convert(point, from: nil)))?.item
                 else { return false }
                 return layout.openDirectoryTab(item: item, in: browser)
@@ -203,8 +219,12 @@ struct BrowserPointerInput: View {
                 }
                 return true
             case let .scroll(delta):
-                guard let scrollColumns else { return false }
-                scrollColumns(delta)
+                guard let outline, outline.source?.columns != nil, let scroll = outline.enclosingScrollView else { return false }
+                let clip = scroll.contentView
+                var target = clip.bounds
+                target.origin.x += delta
+                clip.scroll(to: clip.constrainBoundsRect(target).origin)
+                scroll.reflectScrolledClipView(clip)
                 return true
             case .doubleClick, .switchTab: return false
             }

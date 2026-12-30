@@ -126,6 +126,11 @@ final class BrowserState {
     var calendarField: BrowserDateField?
     var timeline: TimelineConfiguration?
     var listLayout: [FileListColumn]?
+    var listNameWidth: Int?
+    #if os(macOS)
+    @ObservationIgnored var displayedNameWidth: Int?
+    var temporaryColumns: [FileTableColumn]?
+    #endif
     var boardFieldID: String?
     private var attributeUpdate: (item: BrowserItem, label: String)?
     var boardNotice: String?
@@ -163,7 +168,13 @@ final class BrowserState {
         }
     }
     private var restoring: SavedBrowser?
-    private(set) var flatOptions: FlatOptions?
+    private(set) var flatOptions: FlatOptions? {
+        didSet {
+            #if os(macOS)
+            if (oldValue == nil) != (flatOptions == nil) { temporaryColumns = nil }
+            #endif
+        }
+    }
     private var beforeFlat: (browser: SavedBrowser, history: SelectionHistory)?
     private var selection: SavedSelection {
         SavedSelection(ids: selectedIDs, focus: focusedID, row: topRow, hints: selectedRows.keys.sorted())
@@ -1139,6 +1150,10 @@ final class BrowserState {
             calendarField = nil
             timeline = nil
             listLayout = nil
+            listNameWidth = nil
+            #if os(macOS)
+            temporaryColumns = nil
+            #endif
             boardFieldID = nil
             attributeUpdate = nil
             boardNotice = nil
@@ -1296,7 +1311,8 @@ extension BrowserState {
         )
         return FileViewConfiguration(kind: viewKind, columns: viewColumns, sort: sortSpec,
                                      filter: filter, group: groupSpec, iconSize: iconSize, boardFieldID: boardFieldID,
-                                     calendarField: calendarField, timeline: timeline, listLayout: listLayout)
+                                     calendarField: calendarField, timeline: timeline, listLayout: listLayout,
+                                     listNameWidth: listNameWidth)
     }
 
     /// A missing or deleted ID must never fall back to another named view.
@@ -1327,6 +1343,7 @@ extension BrowserState {
         calendarField = configuration.calendarField
         timeline = configuration.timeline
         listLayout = configuration.listLayout
+        listNameWidth = configuration.listNameWidth
         viewColumns = configuration.columns
         groupSpec = configuration.group
         let filter = configuration.filter

@@ -428,7 +428,7 @@ extension ArchiveBrowserUITests {
         menu.click()
         app.menuItems["列表列设置…"].click()
         XCTAssertTrue(app.buttons["saveListColumns"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["压缩后大小"].exists)
+        XCTAssertTrue(app.fileHeader("压缩后大小").exists)
         app.buttons["saveListColumns"].click()
         window.buttons["closeArchive"].click()
         XCTAssertTrue(archive.waitForExistence(timeout: 4))

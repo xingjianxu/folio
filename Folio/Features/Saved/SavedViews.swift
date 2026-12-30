@@ -45,6 +45,8 @@ struct FileViewConfiguration: Codable, Equatable {
     var calendarField: BrowserDateField?
     var timeline: TimelineConfiguration?
     var listLayout: [FileListColumn]?
+    // Older layouts leave the name column flexible.
+    var listNameWidth: Int?
 }
 
 struct NamedFileView: Identifiable, Codable, Equatable {

@@ -54,6 +54,9 @@ struct FileMenuRows {
 
 final class FileMenuRowView: NSTableRowView {
     static let reuseID = NSUserInterfaceItemIdentifier("fileRow")
+    var focusWidth: CGFloat = 0 {
+        didSet { if focusWidth != oldValue { needsDisplay = true } }
+    }
     var segment: FileMenuRows.Segment? {
         didSet { if segment != oldValue { needsDisplay = true } }
     }
@@ -87,7 +90,17 @@ final class FileMenuRowView: NSTableRowView {
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
-        guard let segment else { return super.drawSelection(in: dirtyRect) }
+        guard let segment else {
+            super.drawSelection(in: dirtyRect)
+            if focusWidth > 0 {
+                NSColor.labelColor.setStroke()
+                let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: focusWidth / 2),
+                                          xRadius: 4, yRadius: 4)
+                border.lineWidth = focusWidth
+                border.stroke()
+            }
+            return
+        }
         // Keep AppKit's selection color, emphasis and text contrast.
         NSGraphicsContext.saveGraphicsState()
         path(segment, inset: segment.borderWidth + 2, fill: true).addClip()

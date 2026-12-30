@@ -22,7 +22,7 @@ final class DirectorySizeUITests: XCTestCase {
         defer { app.terminate() }
         let window = app.windows.firstMatch
         let menus = window.menuButtons
-        let sizeHeader = window.staticTexts["大小"]
+        let sizeHeader = window.fileHeader("大小")
         let viewMenu = menus["browserViewMenu"]
         let previewSettings = menus["previewSizeSettings"]
         let treemapSettings = menus["treemapSizeSettings"]
@@ -71,8 +71,8 @@ final class DirectorySizeUITests: XCTestCase {
         XCTAssertEqual(sizeHeader.value as? String, "升序")
         XCTAssertLessThan(names["A.txt"].frame.midY, names["B.txt"].frame.midY)
 
-        window.staticTexts["名称"].click()
-        XCTAssertEqual(window.staticTexts["名称"].value as? String, "升序")
+        window.fileHeader("名称").click()
+        XCTAssertEqual(window.fileHeader("名称").value as? String, "升序")
         XCTAssertNotEqual(sizeHeader.value as? String, "升序")
         names["Empty"].click()
         choose(viewMenu, "画廊")
