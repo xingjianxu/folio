@@ -24,11 +24,12 @@ struct BrowserFileList: View {
     @FocusState private var hasFocus: Bool
     @State private var horizontalOffset: CGFloat = 0
 
-    private var isSource: Bool { layout == nil || layout?.activePane.browser === browser }
+    private var isSource: Bool { layout == nil || layout?.activePane.browser === (browser.archiveOwner ?? browser) }
 
     private var inColumns: Bool { browser.viewKind == .columns && browser.viewSource != nil }
 
     private var listLabel: String {
+        if browser.isArchiveListing { return "压缩包成员" }
         if isSource { return "源面板文件列表" }
         return layout?.targetPane?.browser === browser ? "目标面板文件列表" : "文件列表"
     }
@@ -155,7 +156,7 @@ struct BrowserFileList: View {
                     }
                     #if os(macOS)
                     .overlay {
-                        if grid == nil, SettingsStore.shared.active[.hoverPreview] == .flag(true) {
+                        if !browser.isArchiveListing, grid == nil, SettingsStore.shared.active[.hoverPreview] == .flag(true) {
                             let groups = groupedSnapshot?.visibleRows(collapsedPaths: browser.collapsedGroupPaths)
                             let listing = browser.listing
                             HoverPreviewOverlay(session: hover, localFiles: browser.localFiles) { row in
@@ -226,6 +227,12 @@ struct BrowserFileList: View {
                             return .ignored
                         }
                         #if os(macOS)
+                        if browser.isArchiveListing {
+                            if let owner = browser.archiveOwner, let target = owner.archive?.openTarget {
+                                owner.activateMember(target, preview: true)
+                            }
+                            return .handled
+                        }
                         if browser.isLive {
                             quickLook = LocalPreview(browser: browser)
                             return .handled
@@ -747,6 +754,7 @@ struct BrowserFileList: View {
     // Keep the initial responsive layout. Shift-wheel reveals only the
     // columns hidden at this width, moving header and rows together.
     private var listColumns: [FileListColumn] {
+        if browser.isArchiveListing { return browser.archiveListColumns }
         if browser.showsRecentFiles { return [] }
         if browser.viewSource == nil { return FileViewConfiguration(columns: browser.viewColumns).listColumns }
         return browser.viewConfiguration.listColumns
@@ -797,7 +805,7 @@ struct BrowserFileList: View {
                         .foregroundStyle(.primary)
                         .help(item.recentFile?.url.path ?? item.name)
                     }
-                    if let tags {
+                    if let tags, !browser.isArchiveListing {
                         ListTagMarks(tags: tags.tags(for: item), showsSymbols: theme.marksSelection)
                     }
                     if browser.isExpanding(item) {
@@ -848,10 +856,9 @@ struct BrowserFileList: View {
                 RecentFileColumns(item: item, width: plan.width, rule: rule)
             }
             ForEach(plan.shown) { column in
-                let trailing = column.id == .standard(.size) || column.id == .standard(.modified)
                 metadata(column, item: item, style: style)
                     .minimumScaleFactor(item == nil ? 1 : theme.metadataScale)
-                    .frame(width: CGFloat(column.width), alignment: trailing ? .trailing : .leading)
+                    .frame(width: CGFloat(column.width), alignment: column.alignsTrailing ? .trailing : .leading)
                     .modifier(rule)
             }
         }
@@ -912,6 +919,14 @@ struct BrowserFileList: View {
                 Text(label).formatTint(style.modified).help(label)
             } else {
                 sortableColumnHeader(title: "修改时间", columnID: "modified", key: .modified,
+                                     defaultDirection: .desc, alignment: .trailing)
+            }
+        case let .archive(field):
+            if let item {
+                let label = field.label(for: item.resource)
+                Text(label).formatTint(style.size).help(label)
+            } else {
+                sortableColumnHeader(title: field.title, columnID: field.columnID, key: .archive(field),
                                      defaultDirection: .desc, alignment: .trailing)
             }
         case let .attribute(id):

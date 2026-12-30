@@ -8,7 +8,7 @@ struct ContextMenuTarget {
     let items: [BrowserItem]
     let isSource: Bool
     let result: BrowserResultSelection?
-    private let owningLayout: PaneLayout?
+    let owningLayout: PaneLayout?
     private let stillCurrent: () -> Bool
 
     init?(browser: BrowserState, item: BrowserItem?, layout: PaneLayout?, presentation: CommandPresentation?) {

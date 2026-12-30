@@ -168,8 +168,12 @@ struct CommandContext {
         focus = .browser
     }
 
-    var acceptsCommands: Bool {
-        guard browser.archive == nil, browser.archivePlan == nil, focus == .browser, presentation?.transfer == nil, presentation?.history == nil,
+    var displayedList: BrowserState { browser.archive?.list ?? browser }
+
+    var acceptsCommands: Bool { browser.archive == nil && acceptsBrowserCommands }
+
+    var acceptsBrowserCommands: Bool {
+        guard browser.archivePlan == nil, focus == .browser, presentation?.transfer == nil, presentation?.history == nil,
               browser.pendingSelection == nil,
               browser.nameEdit == nil, browser.deletion == nil,
               !browser.isOpening, browser.openFailures == nil else { return false }
@@ -225,6 +229,28 @@ enum BrowserCommand: Hashable {
         if case let .window(action, target) = self {
             return context.window?.canRun(action, target: target, in: context) == true
         }
+        if let session = context.browser.archive {
+            guard context.acceptsBrowserCommands else { return false }
+            switch self {
+            case .back, .parent: return !session.isNavigating
+            case .forward: return !session.isNavigating && session.canGoForward
+            case .open:
+                guard let item = session.openTarget else { return false }
+                return item.capabilities.list || item.capabilities.read
+            case .name(.rename):
+                return session.canEdit && session.selected.count == 1 && session.selected.first?.capabilities.write == true
+            case .selection, .select, .clearSelection:
+                guard session.canActOnMembers else { return false }
+            case .sortBy(.createdDesc), .groupBy(.createdMonth), .groupBy(.parent): return false
+            case .toggleHiddenItems, .reverseSort, .showSortGroupPanel, .sortBy, .groupBy, .clearGrouping,
+                 .collapseAllGroups, .expandAllGroups, .cycleDirectoryPlacement, .toggleSortNullPlacement,
+                 .resetSortSpec, .toggleQuickFind, .cycleFilterSyntax, .toggleFilterCaseSensitive,
+                 .toggleFilterMultipleTerms, .toggleFilterFolders:
+                guard !session.isNavigating else { return false }
+            default: return false
+            }
+            return isAvailable(in: CommandContext(browser: session.list), items: items)
+        }
         guard context.acceptsCommands else { return false }
         let browser = context.browser
         switch self {
@@ -251,7 +277,7 @@ enum BrowserCommand: Hashable {
         case .toggleSplit: return context.layout != nil
         case .switchPane: return (context.layout?.panes.count ?? 0) > 1
         case .back: return browser.canGoBack && browser.requestID == nil
-        case .forward: return browser.canGoForward && browser.requestID == nil
+        case .forward: return (browser.archiveForward != nil || browser.canGoForward) && browser.requestID == nil
         default: break
         }
 
@@ -292,6 +318,20 @@ enum BrowserCommand: Hashable {
     func perform(in context: CommandContext) {
         guard isAvailable(in: context) else { return }
         let browser = context.browser
+        if let session = browser.archive {
+            switch self {
+            case .back, .forward, .parent, .window: break
+            case .open:
+                if let member = session.openTarget { browser.activateMember(member) }
+                return
+            case .name(.rename):
+                if let member = session.selected.first { browser.prepareArchive(.rename(member)) }
+                return
+            default:
+                perform(in: CommandContext(browser: session.list))
+                return
+            }
+        }
         switch self {
         case let .window(action, target):
             context.window?.run(action, target: target, in: context)
@@ -305,10 +345,28 @@ enum BrowserCommand: Hashable {
             }
         case .shelfPopover: context.presentation?.shelf?.showsPopover.toggle()
         case .shelfPanel: context.layout?.openTool(.shelf)
-        case .back: browser.goBack()
-        case .forward: browser.goForward()
+        case .back:
+            if let session = browser.archive {
+                if session.canGoBack {
+                    browser.navigateArchive(session) { try await session.goBack() }
+                } else {
+                    browser.archiveForward = session.bookmark
+                    browser.archive = nil
+                }
+            } else { browser.goBack() }
+        case .forward:
+            if let session = browser.archive {
+                browser.navigateArchive(session) { try await session.goForward() }
+            } else if let bookmark = browser.archiveForward {
+                browser.openArchive(bookmark.file)
+                browser.archive?.resuming = bookmark
+            } else { browser.goForward() }
         case .parent:
-            if let parent = context.parent { browser.navigate(to: parent) }
+            if let session = browser.archive {
+                if session.path.count > 1 {
+                    browser.navigateArchive(session) { try await session.back() }
+                } else { browser.archive = nil }
+            } else if let parent = context.parent { browser.navigate(to: parent) }
         case .reverseSort: browser.reverseSortOrder()
         case let .name(command): command.begin(in: browser)
         case .delete: DeleteConfirmation.begin(in: browser)

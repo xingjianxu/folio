@@ -169,17 +169,18 @@ struct BrowserPointerInput: View {
 
     var body: some View {
         PointerInput { action, _, table, point in
+            let owner = browser.archiveOwner ?? browser
             guard let layout,
-                  let pane = layout.pane(showing: browser)
+                  let pane = layout.pane(showing: owner)
             else { return false }
             let outline = table as? BrowserOutline
             if let outline, outline.source?.browser !== browser { return false }
-            let context = CommandContext(browser: browser)
-            guard context.acceptsCommands else { return false }
+            let context = CommandContext(browser: owner)
+            guard context.acceptsBrowserCommands else { return false }
             let command: BrowserCommand
             switch action {
             case .middle:
-                guard let outline, let display = outline.source, scrollColumns != nil,
+                guard !browser.isArchiveListing, let outline, let display = outline.source, scrollColumns != nil,
                       let item = display.pointerHit(at: outline.row(at: outline.convert(point, from: nil)))?.item
                 else { return false }
                 return layout.openDirectoryTab(item: item, in: browser)
@@ -196,9 +197,9 @@ struct BrowserPointerInput: View {
             case let .navigate(direction): command = direction
             case let .zoom(step):
                 let rows = theme.listRows
-                let next = browser.rowZoom + step
-                if rows.zoom(by: next) != rows.zoom(by: browser.rowZoom) {
-                    browser.rowZoom = next
+                let next = owner.rowZoom + step
+                if rows.zoom(by: next) != rows.zoom(by: owner.rowZoom) {
+                    owner.rowZoom = next
                 }
                 return true
             case let .scroll(delta):

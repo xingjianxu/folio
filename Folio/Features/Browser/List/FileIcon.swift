@@ -12,7 +12,14 @@ struct ListFileIcon: View {
     let browser: BrowserState
 
     @ViewBuilder var body: some View {
-        if item.supportsListThumbnail, schedule.eligible.contains(position) {
+        if let archive = browser.archiveOwner?.archive, archive.list === browser,
+           item.resource?.capabilities.read == false || item.resource?.archiveEncrypted == true {
+            Image(systemName: "lock.doc").fileIconSize(points)
+        } else if item.supportsListThumbnail, schedule.eligible.contains(position),
+                  let archive = browser.archiveOwner?.archive, archive.list === browser {
+            ArchiveMemberPreview(item: item, session: archive)
+                .frame(width: points, height: points)
+        } else if item.supportsListThumbnail, schedule.eligible.contains(position) {
             LocalThumbnailView(item: item, context: browser.localFiles?.context, points: points)
                 .id(ObjectIdentifier(browser.listing))
         } else {

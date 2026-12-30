@@ -124,12 +124,21 @@ struct ShortcutWindow {
             switch action {
             case .closeTab, .closeWindow, .newTab, .previousTab, .nextTab, .newWindow: break
             case .closeArchive: return true
+            case .view(let kind): return kind.supportsArchive
+            case .iconSize: return archive.list.viewKind == .grid || archive.list.viewKind == .masonry
+            case .preview:
+                guard let item = archive.openTarget else { return false }
+                return item.capabilities.read && !item.capabilities.list
+            case .mode, .setModeDefault: return true
+            case .zoomIn, .zoomOut, .resetZoom: break
             case .archiveParent: return !archive.busy && archive.path.count > 1
-            case .extract: return !archive.busy && !archive.selected.isEmpty
+            case .extract: return archive.canExtractSelection
             case .extractAll: return !archive.busy && archive.root != nil
-            case .renameMember: return !archive.busy && archive.canEdit && archive.selected.count == 1
-            case .removeMembers: return !archive.busy && archive.canEdit && !archive.selected.isEmpty
-            case .previewMember: return !archive.busy && archive.selected.count == 1 && archive.selected.first?.capabilities.read == true
+            case .renameMember: return archive.canEdit && archive.selected.count == 1 && archive.selected.first?.capabilities.write == true
+            case .removeMembers: return archive.canEdit && !archive.selected.isEmpty && archive.selected.allSatisfy(\.capabilities.write)
+            case .previewMember:
+                return archive.selected.count == 1 && archive.selected.first?.capabilities.read == true
+                    && archive.selected.first?.capabilities.list == false
             case .addMembers: return !archive.busy && archive.canEdit && archive.directory != nil
             default: return false
             }
@@ -159,7 +168,7 @@ struct ShortcutWindow {
         case .refresh: return browser.isLive && browser.requestID == nil && browser.currentLocation != nil
         case .zoomIn, .zoomOut:
             let rows = FolioTheme(SettingsStore.shared.active).listRows
-            return browser.viewKind == .list && rows.zoom(by: browser.rowZoom + (action == .zoomIn ? 1 : -1)) != rows.zoom(by: browser.rowZoom)
+            return context.displayedList.viewKind == .list && rows.zoom(by: browser.rowZoom + (action == .zoomIn ? 1 : -1)) != rows.zoom(by: browser.rowZoom)
         case .resetZoom: return browser.rowZoom != 0
         case .closeTab: return pane.tabs.count > 1
         case .previousTab: return pane.tabs.first !== pane.selectedTab
@@ -260,9 +269,11 @@ struct ShortcutWindow {
         case .newTerminal: session.bottomPanel.start(in: layout)
         case .dock:
             for tool in layout.floatingTools { layout.setFloating(false, for: tool) }
-        case .preview: browser.requestQuickLook()
-        case .view(let kind): browser.viewKind = kind
-        case .iconSize(let size): browser.iconSize = size
+        case .preview:
+            if let member = browser.archive?.openTarget { browser.activateMember(member, preview: true) }
+            else if browser.archive == nil { browser.requestQuickLook() }
+        case .view(let kind): context.displayedList.viewKind = kind
+        case .iconSize(let size): context.displayedList.iconSize = size
         case .layoutStyle(let style): style.preset.apply(to: layout)
         case .mode(let mode): pane.selectionMode = mode
         case .setModeDefault: pane.selectionOverride = nil

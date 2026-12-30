@@ -3,8 +3,9 @@ import SwiftUI
 import Carbon.HIToolbox
 
 extension BrowserState {
-    func reservesSpace(_ key: KeyboardShortcut) -> Bool {
-        key == KeyboardShortcut(.space, modifiers: []) &&
+    @MainActor func reservesSpace(_ key: KeyboardShortcut) -> Bool {
+        if let archive { return archive.list.reservesSpace(key) }
+        return key == KeyboardShortcut(.space, modifiers: []) &&
             (selectionMode == .professional || (!filterQuery.isEmpty && filterOptions.acceptsSpaces))
     }
 }

@@ -121,7 +121,7 @@ struct DirectoryFilter {
     let repository: WorktreeIgnore?
     let ignores: [(String, Bool)]
 
-    init(_ request: DirectoryPageQuery, at url: URL) throws {
+    init(_ request: DirectoryPageQuery, at url: URL?) throws {
         let options = request.query
         query = options
         let words = options.multipleTerms ? options.text.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -146,6 +146,11 @@ struct DirectoryFilter {
                 return (rule, try NSRegularExpression(pattern: expression))
             }
         } catch { throw DirectoryFailure(.invalidVisibility) }
+        guard let url else {
+            repository = nil
+            ignores = []
+            return
+        }
         repository = request.visibility.respectGitignore ? WorktreeIgnore(url) : nil
         let git = url.appending(path: ".gitignore")
         if repository == nil, request.visibility.respectGitignore, let info = try? LocalFiles.metadata(git),
@@ -188,7 +193,7 @@ struct DirectoryFilter {
         var entry = FolioDirectoryEntry()
         entry.resource = item
         let name = item.displayName
-        guard !terms.isEmpty, !query.skipFolders || item.address.local.kind != .directory else { return entry }
+        guard !terms.isEmpty, !query.skipFolders || !(item.address.local.kind == .directory || item.capabilities.list) else { return entry }
         guard let highlights = matches(in: name) else {
             // A match on the disk name has no highlight offsets in the translated label.
             let original = item.fileName

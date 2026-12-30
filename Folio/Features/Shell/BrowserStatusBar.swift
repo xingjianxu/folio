@@ -52,23 +52,17 @@ struct BrowserStatusBar: View {
     private var browser: BrowserState { context.browser }
 
     var body: some View {
-        let summary = BrowserSummary(browser: browser)
+        let summary = BrowserSummary(browser: context.displayedList)
         HStack(spacing: 0) {
-            if let archive = browser.archive {
-                Text("包内已选 \(archive.selection.count) 项，共 \(archive.entries.count) 项")
-                    .lineLimit(1)
-                    .accessibilityIdentifier("browserSummary")
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    Text(summary.detail).fixedSize()
-                    Text(summary.counts).fixedSize()
-                    Text("已选 \(summary.selectedCount) 项")
-                }
-                .lineLimit(1)
-                .accessibilityLabel(summary.detail)
-                .accessibilityIdentifier("browserSummary")
-                .help(summary.detail)
+            ViewThatFits(in: .horizontal) {
+                Text(summary.detail).fixedSize()
+                Text(summary.counts).fixedSize()
+                Text("已选 \(summary.selectedCount) 项")
             }
+            .lineLimit(1)
+            .accessibilityLabel(summary.detail)
+            .accessibilityIdentifier("browserSummary")
+            .help(summary.detail)
             Spacer(minLength: FolioVisualStyle.Spacing.medium)
             if let layout = context.layout, layout.targetPane != nil || layout.lockedTargetID != nil {
                 TargetStatus(layout: layout, context: context)

@@ -60,6 +60,8 @@ final class ArchiveReader {
         let locked: Bool
         let size: UInt64
         let packed: UInt64?
+        let block: UInt32?
+        let modifiedUnixMillis: Int64?
     }
 
     private let file: FileHandle
@@ -69,6 +71,7 @@ final class ArchiveReader {
     let encoding: ArchiveEncoding
     let encodingChoice: ArchiveEncoding
     private var index: UInt32 = 0
+    private var compressedTar = false
 
     init(_ url: URL, password: String = "", encoding choice: ArchiveEncoding = .automatic,
          scratchLimit: UInt64 = .max) throws {
@@ -96,6 +99,7 @@ final class ArchiveReader {
             else if signature.starts(with: [0x28, 0xb5, 0x2f, 0xfd]) { filter = 0x0e }
             else { filter = nil }
             if let filter {
+                compressedTar = true
                 let temp = try archiveScratch()
                 try Self.unwrap(input, filter: filter, into: temp, limit: scratchLimit)
                 input = temp
@@ -167,7 +171,10 @@ final class ArchiveReader {
             guard !path.contains("\\"), FileScheduler.validPath(path), path.split(separator: "/").count <= 128,
                   !(path.utf8.dropFirst().first == 58 && path.first?.isASCII == true && path.first?.isLetter == true) else { throw Self.invalid }
             return Entry(index: current, path: path, directory: item.directory, readable: !item.directory && !item.unsafeType,
-                         locked: item.encrypted, size: item.size, packed: item.packed == .max ? nil : item.packed)
+                         locked: item.encrypted, size: item.size,
+                         packed: compressedTar || item.packed == .max ? nil : item.packed,
+                         block: item.block == .max ? nil : item.block,
+                         modifiedUnixMillis: item.modifiedUnixMillis == .min ? nil : item.modifiedUnixMillis)
         }
         return nil
     }

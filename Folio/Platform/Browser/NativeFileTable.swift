@@ -491,8 +491,9 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     }
 
     private(set) var fileDrag: FileDrag?
+    private(set) var archiveDrag: ArchiveDrag?
     private var dragSequence: Int?
-    private var writers: [BrowserItem.ID: NSPasteboardItem] = [:]
+    private var writers: [BrowserItem.ID: NSPasteboardWriting] = [:]
     private var contextClick: (NSEvent, ContextMenuTarget)?
 
     // AppKit calls this once for each row after deciding a drag should begin.
@@ -501,6 +502,19 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         guard let source, source.browser.listing === source.listing,
               let row = position(of: item), let file = source.item(at: row) else { return nil }
         let browser = source.browser
+        // A cancelled drag may still be animating back when AppKit asks
+        // for the next batch. Never reuse the preceding session's writers.
+        if dragSequence != nil { clearDrag() }
+        if browser.isArchiveListing {
+            if archiveDrag == nil {
+                guard let batch = ArchiveDrag(list: browser, hit: file) else { return nil }
+                archiveDrag = batch
+                writers = batch.providers
+                setDraggingSourceOperationMask(.copy, forLocal: true)
+                setDraggingSourceOperationMask(.copy, forLocal: false)
+            }
+            return writers[file.id]
+        }
         if !browser.isLive {
             let entry = NSPasteboardItem()
             let ref = TagSession.itemRef(for: file, instanceID: source.instanceID)
@@ -510,9 +524,6 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
             }
             return entry
         }
-        // A cancelled drag may still be animating back when AppKit asks
-        // for the next batch. Never reuse the preceding session's writers.
-        if dragSequence != nil { clearDrag() }
         if fileDrag == nil {
             guard browser.resultSelection == nil, CommandContext(browser: browser).acceptsCommands else { return nil }
             let selected = browser.selectedIDs.contains(file.id)
@@ -533,9 +544,10 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         let dragRows = IndexSet(draggedItems.compactMap { position(of: $0) })
         // Only the focus row belongs to AppKit's selection in checkbox and
         // professional modes. Publish the complete validated batch together.
-        if let fileDrag, fileDrag.entries.count > dragRows.count {
+        if writers.count > dragRows.count {
             let included = Set(dragRows.compactMap { source?.item(at: $0)?.id })
-            let additional = fileDrag.shelfSelection.items.compactMap { included.contains($0.id) ? nil : writers[$0.id] }
+            let ids = archiveDrag?.members.map(\.id.objectID) ?? fileDrag?.shelfSelection.items.map(\.id) ?? []
+            let additional = ids.compactMap { included.contains($0) ? nil : writers[$0] }
             guard session.draggingPasteboard.writeObjects(additional) else {
                 // A partial batch must not leave the focused item draggable.
                 session.draggingPasteboard.clearContents()
@@ -560,6 +572,8 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     private func clearDrag() {
         dragSequence = nil
         fileDrag = nil
+        archiveDrag = nil
+        setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         writers.removeAll()
         setDraggingSourceOperationMask([], forLocal: false)
     }

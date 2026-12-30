@@ -15,8 +15,9 @@ typedef bool (*FASink)(void *, const void *, uint32_t);
 typedef int (*FASource)(void *, uint32_t);
 typedef struct {
     const char *name;
-    uint32_t length;
+    uint32_t length, block;
     uint64_t size, packed;
+    int64_t modifiedUnixMillis; // INT64_MIN when the archive has no timestamp.
     bool legacy, directory, encrypted, unsafeType;
 } FAItem;
 

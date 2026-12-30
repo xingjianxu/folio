@@ -2,7 +2,8 @@ import Foundation
 
 extension SampleDirectorySource.Place {
     var displayName: String {
-        guard let path = location.fileLocation?.address.local.path else { return name }
+        guard case let .local(address) = location.fileLocation?.address.value else { return name }
+        let path = address.path
         return LocalFiles.directoryDisplayName(name, at: String(decoding: path, as: UTF8.self))
     }
 }
@@ -40,11 +41,28 @@ struct BreadcrumbPath {
         components = path.reversed()
     }
 
-    var text: String {
-        if let path = components.last?.location.fileLocation?.address.local.path {
-            return String(decoding: path, as: UTF8.self)
+    @MainActor
+    init(archive: ArchiveSession) {
+        var file = FolioLocation()
+        file.source = archive.file.id.source
+        file.address = archive.file.address
+        file.address.local.kind = .directory
+        var path = Array(Self(location: BrowserLocation(file)).components.dropLast())
+        for step in archive.path {
+            path.append(Place(location: step.directory.transferLocation, name: step.directory.displayName,
+                              parent: path.last?.location))
         }
-        return "/" + components.map(\.name).joined(separator: "/")
+        components = path
+    }
+
+    var text: String { components.last.map { text(through: $0) } ?? "/" }
+
+    func text(through place: Place) -> String {
+        if case let .local(address) = place.location.fileLocation?.address.value {
+            return String(decoding: address.path, as: UTF8.self)
+        }
+        let parts = components.prefix { $0.location != place.location }.map(\.name) + [place.name]
+        return "/" + parts.dropFirst(parts.first == "/" ? 1 : 0).joined(separator: "/")
     }
 
     static func resolve(_ text: String, from current: BrowserLocation? = nil,

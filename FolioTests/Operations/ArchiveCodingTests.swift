@@ -10,6 +10,12 @@ struct ArchiveCodingTests {
         let reader = try ArchiveReader(fixture)
         let bytes = try reader.read("sub/data.bin", limit: 1024)
         #expect(bytes == Data("Folio\0sample\n".utf8))
+        if format.hasPrefix("tar.") {
+            let metadata = try ArchiveReader(fixture)
+            while let entry = try metadata.next() {
+                #expect(entry.packed == nil)
+            }
+        }
     }
 
     @Test(arguments: ArchiveFormat.allCases)

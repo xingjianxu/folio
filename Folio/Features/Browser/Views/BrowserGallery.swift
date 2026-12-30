@@ -19,7 +19,17 @@ struct BrowserGallery<Strip: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             if let item {
-                FilePreviewContent(item: item, localFiles: browser.localFiles)
+                Group {
+                    #if os(macOS)
+                    if let archive = browser.archiveOwner?.archive, archive.list === browser {
+                        ArchiveMemberPreview(item: item, session: archive, gallery: true)
+                    } else {
+                        FilePreviewContent(item: item, localFiles: browser.localFiles)
+                    }
+                    #else
+                    FilePreviewContent(item: item, localFiles: browser.localFiles)
+                    #endif
+                }
                     .id(browser.directory?.window?.version)
                     .padding(8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
