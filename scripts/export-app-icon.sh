@@ -10,16 +10,24 @@ trap 'rm -rf "$work"' EXIT
 icons="$work/AppIcon.iconset"
 mkdir "$icons"
 
-if [[ $(xmllint --nonet --xpath 'boolean(/*[local-name()="svg"]/*)' "$source_svg") != true ]]; then
-    echo "无法读取 SVG 图形：$source_svg" >&2
-    exit 1
-fi
+xmllint --nonet --noout "$source_svg"
 master="$icons/icon_512x512@2x.png"
 sips -s format png "$source_svg" --out "$master" >/dev/null
-if [[ $(sips -1 -g pixelWidth -g pixelHeight "$master") != *'|pixelWidth: 1024|pixelHeight: 1024|' ]]; then
-    echo "请保留 1024 × 1024 的图标画布。" >&2
-    exit 1
-fi
+
+# An empty SVG can produce a valid, fully transparent PNG and ICNS.
+xcrun swift - "$master" <<'SWIFT'
+import AppKit
+
+let file = URL(fileURLWithPath: CommandLine.arguments[1])
+let corners = [(0, 0), (0, 1023), (1023, 0), (1023, 1023)]
+guard let data = try? Data(contentsOf: file), let icon = NSBitmapImageRep(data: data),
+      icon.pixelsWide == 1024, icon.pixelsHigh == 1024,
+      icon.colorAt(x: 512, y: 512)?.alphaComponent == 1,
+      corners.allSatisfy({ icon.colorAt(x: $0.0, y: $0.1)?.alphaComponent == 0 }) else {
+    FileHandle.standardError.write(Data("请检查 SVG 渲染结果，应为 1024 × 1024，中心不透明且角部透明。\n".utf8))
+    exit(1)
+}
+SWIFT
 
 for points in 16 32 128 256 512; do
     for scale in 1 2; do

@@ -61,7 +61,7 @@ xcodebuild -project Folio.xcodeproj -scheme Folio -showdestinations
 
 编辑 [AppIcon.svg](docs/assets/AppIcon.svg) 的背景、内折、文件夹标签和下折页，保留 1024 × 1024 画布和四周的透明留白。然后在仓库根目录运行 `./scripts/export-app-icon.sh`，将 SVG 和更新后的 [AppIcon 图标集](Folio/Resources/Assets.xcassets/AppIcon.appiconset/) 一起提交。
 
-脚本使用 macOS 自带的 `sips` 和 `iconutil`，导出并检查 16、32、128、256、512 pt 的 1× 和 2× PNG。仅 16 × 16 像素的版本会收窄留白，避免系统额外添加灰色底板。日常构建由 Xcode 直接打包这些资源。
+脚本使用 `sips`、Swift 和 `iconutil`，先检查渲染结果，再导出 16、32、128、256、512 pt 的 1× 和 2× PNG。仅 16 × 16 像素的版本会收窄留白，避免系统额外添加灰色底板。日常构建由 Xcode 直接打包这些资源。
 
 #### 按需调试
 
