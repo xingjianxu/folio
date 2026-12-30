@@ -43,17 +43,28 @@ struct SidebarRecentFiles: View {
                     }
                     if let context {
                         SidebarDirectoryButton(browser: browser, target: .recentFiles(source: context.source)) {
-                            FolioDensityLabel(title: "查看全部", systemImage: "clock")
+                            ViewAllLabel()
                         }
                         .accessibilityIdentifier("sidebar.recentFiles.all")
                     } else {
-                        FolioDensityLabel(title: "查看全部", systemImage: "clock").foregroundStyle(.secondary)
+                        ViewAllLabel().foregroundStyle(.secondary)
                     }
                 }
                 .transaction { $0.disablesAnimations = true }
                 .task(id: Request(id: listing?.id, retry: listing?.retry ?? 0)) {
                     if let context, let listing { await listing.observe(context.recentFiles) }
                 }
+            }
+        }
+    }
+
+    struct ViewAllLabel: View {
+        @Environment(\.folioRowMetrics) private var metrics
+
+        var body: some View {
+            FolioDensityLabel(title: Text("查看全部")) {
+                FolioRowIcon(image: Image(systemName: "clock"), isFile: false)
+                    .frame(width: metrics.fileIconSize)
             }
         }
     }
