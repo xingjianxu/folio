@@ -75,11 +75,21 @@ final class TitleBarUITests: XCTestCase {
         XCTAssertEqual(movedX - files.frame.minX, offset, accuracy: 2)
         captureWindow(window, named: "调整侧边栏宽度")
         let toggle = bar.buttons.firstMatch
+        if #available(macOS 26, *) {
+            XCTAssertEqual(toggle.identifier, "toggleSidebar")
+            XCTAssertEqual(toggle.label, "隐藏侧边栏")
+            XCTAssertLessThanOrEqual(toggle.frame.maxX, files.frame.minX)
+        }
         toggle.click()
         expectation(for: NSPredicate { _, _ in
             files.frame.minX < window.frame.minX + 5 && first.frame.minX < movedX - 10
         }, evaluatedWith: window)
         waitForExpectations(timeout: 4)
+        if #available(macOS 26, *) {
+            XCTAssertEqual(toggle.label, "显示侧边栏")
+            XCTAssertLessThanOrEqual(toggle.frame.maxX, first.frame.minX)
+        }
+        files.hover()
         captureWindow(window, named: "收起侧边栏")
         toggle.click()
         expectation(for: NSPredicate { _, _ in

@@ -84,7 +84,7 @@ struct MainWindowShell: View {
                 detail(session, workspace: workspace, tools: tools)
             } else {
                 NavigationSplitView(columnVisibility: $columns) {
-                    SidebarView(browser: browser, tree: tree, space: session.space)
+                    sidebar(session, browser: browser)
                         .navigationSplitViewColumnWidth(min: 140, ideal: 168, max: 240)
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { sidebarWidth = $0 }
                 } detail: {
@@ -166,6 +166,7 @@ struct MainWindowShell: View {
                     ToolbarItem(placement: .navigation) {
                         floatingSidebarButton(session, browser: browser)
                     }
+                    .withoutTitleBarBackground()
                 }
                 if hasBookmarks, let store = bookmarks {
                     ToolbarItem(placement: .navigation) {
@@ -182,6 +183,7 @@ struct MainWindowShell: View {
                                 .fixedSize()
                         }
                     }
+                    .withoutTitleBarBackground()
                 }
                 // Let the window handle dragging and double-clicks in the space between items.
                 ToolbarItem(placement: .principal) { Spacer() }
@@ -201,6 +203,7 @@ struct MainWindowShell: View {
                     .id(layout.width.floatsSidebar)
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { toolsWidth = $0 }
                 }
+                .withoutTitleBarBackground()
             }
             #if DEBUG
             .overlay {
@@ -244,9 +247,31 @@ struct MainWindowShell: View {
         return windowWidth - leading - 64
     }
 
+    @ViewBuilder
+    private func sidebar(_ session: WindowSession, browser: BrowserState) -> some View {
+        let sidebar = SidebarView(browser: browser, tree: tree, space: session.space)
+        if #available(macOS 26, *) {
+            // The system sidebar toggle keeps its own glass even when shared backgrounds are hidden.
+            sidebar
+                .toolbar(removing: .sidebarToggle)
+                .toolbar {
+                    ToolbarItem { sidebarButton.accessibilityIdentifier("toggleSidebar") }
+                        .sharedBackgroundVisibility(.hidden)
+                }
+        } else {
+            sidebar
+        }
+    }
+
+    private var sidebarButton: some View {
+        let collapsed = layout.width.floatsSidebar || columns == .detailOnly
+        let title = collapsed ? "显示侧边栏" : "隐藏侧边栏"
+        return Button(title, systemImage: "sidebar.left", action: toggleSidebar)
+            .help(SettingsStore.shared.active.hint(title, for: .window(.sidebar)))
+    }
+
     private func floatingSidebarButton(_ session: WindowSession, browser: BrowserState) -> some View {
-        Button("显示侧边栏", systemImage: "sidebar.left", action: toggleSidebar)
-            .help(SettingsStore.shared.active.hint("显示侧边栏", for: .window(.sidebar)))
+        sidebarButton
             .accessibilityIdentifier("floatingSidebar")
             .popover(isPresented: $showsSidebarPopover) {
                 SidebarView(browser: browser, tree: tree, space: session.space)
@@ -327,6 +352,17 @@ struct MainWindowShell: View {
             }
             Divider()
             BrowserStatusBar(context: tools.context, jobs: session.jobs, panel: session.bottomPanel)
+        }
+    }
+}
+
+private extension ToolbarContent {
+    @ToolbarContentBuilder
+    func withoutTitleBarBackground() -> some ToolbarContent {
+        if #available(macOS 26, *) {
+            sharedBackgroundVisibility(.hidden)
+        } else {
+            self
         }
     }
 }
