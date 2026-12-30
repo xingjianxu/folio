@@ -15,6 +15,11 @@ enum ShortcutPreset {
 
     static let itemPin = ShortcutBinding(.toggleItemPin, [.init("p", modifiers: [.option, .command])])
 
+    static let favorites: [ShortcutBinding] = [
+        .init(.window(.favoriteDirectory), [.init("d")]),
+        .init(.window(.favoriteSelection), [.init("d", modifiers: [.shift, .command])])
+    ]
+
     static let defaults: [ShortcutBinding] = {
         let table: [(BrowserCommand, String)] = [
             (.window(.newWindow), "⌘N"), (.window(.closeWindow), "⇧⌘W"),
@@ -35,7 +40,7 @@ enum ShortcutPreset {
             (.transfer(.copy), "⌃⇧⌘C"), (.transfer(.move), "⌃⇧⌘M"),
             (.toggleSplit, "⌃⇧⌘D"), (.switchPane, "⌥⌘]"), (.reverseSort, "⌃⌘R")
         ]
-        return table.map { ShortcutBinding($0.0, ShortcutNotation.parse($0.1)!) } + terminal + [itemPin]
+        return table.map { ShortcutBinding($0.0, ShortcutNotation.parse($0.1)!) } + terminal + [itemPin] + favorites
     }()
 }
 
@@ -177,7 +182,7 @@ struct ShortcutOverrides: Equatable {
         else { return nil }
         // Older profiles may already own a new default key (or its chord prefix).
         // Keep their explicit bindings and respect the 256-row limit.
-        let candidates = (ShortcutPreset.terminal + [ShortcutPreset.itemPin]).filter { !removed.contains($0) }
+        let candidates = (ShortcutPreset.terminal + [ShortcutPreset.itemPin] + ShortcutPreset.favorites).filter { !removed.contains($0) }
         removed += candidates.filter { added.contains(where: $0.conflicts) }
         var count = ShortcutPreset.defaults.filter { !removed.contains($0) }.count + added.count
         for binding in candidates.reversed() where count > 256 && !removed.contains(binding) {

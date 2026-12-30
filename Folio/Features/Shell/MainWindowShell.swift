@@ -93,6 +93,7 @@ struct MainWindowShell: View {
         }
         .modifier(ShortcutDialogs(request: $request, context: context))
         .focusedSceneValue(\.shortcutContext, context)
+        .environment(\.favoriteDestination, context.window?.favoriteDestination)
         .modifier(FavoritePanel(browser: browser, space: session.space, presentation: favorites))
         .inspector(isPresented: inspector) {
             SelectionInspector(browser: browser, tags: tags, close: { inspector.wrappedValue = false })

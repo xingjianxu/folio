@@ -12,6 +12,7 @@ struct FileContextMenu: NSViewRepresentable {
     var preview: ((BrowserItem.ID) -> Void)?
     @Environment(PaneDropSurface.self) private var surface: PaneDropSurface?
     @Environment(PaneLayout.self) private var layout: PaneLayout?
+    @Environment(\.favoriteDestination) private var favoriteDestination
     @Environment(FavoritePresentation.self) private var favorites: FavoritePresentation?
     @Environment(CommandPresentation.self) private var presentation: CommandPresentation?
 
@@ -168,7 +169,8 @@ struct FileContextMenu: NSViewRepresentable {
         func showMenu(_ event: NSEvent, target: ContextMenuTarget) {
             let menu = FileMenu(target: target, preview: source?.preview,
                                 shortcuts: window?.isKeyWindow == true ? .current : nil,
-                                listHasFocus: source?.listHasFocus == true).makeMenu()
+                                listHasFocus: source?.listHasFocus == true,
+                                favoriteDestination: source?.favoriteDestination).makeMenu()
             guard !menu.items.isEmpty else { return }
             self.target = menu.allowsContextMenuPlugIns ? target : nil
             let outline = source?.gridItems == nil ? source?.viewport?.table as? BrowserOutline : nil
@@ -218,6 +220,7 @@ struct FileMenu {
     let preview: ((BrowserItem.ID) -> Void)?
     var shortcuts: MenuShortcuts?
     var listHasFocus = false
+    var favoriteDestination: FavoriteDestination?
     var applications: @MainActor (URL) -> (preferred: URL?, candidates: [URL]) = { url in
         let workspace = NSWorkspace.shared
         return (workspace.urlForApplication(toOpen: url), workspace.urlsForApplications(toOpen: url))
@@ -255,6 +258,21 @@ struct FileMenu {
         let context = target.context
         let browser = context.browser
         switch action {
+        case .favorite:
+            guard let favoriteDestination else { return [] }
+            let background = target.items.isEmpty
+            let command = BrowserCommand.window(background ? .favoriteDirectory : .favoriteSelection)
+            func resources() -> [FavoriteResource]? {
+                if background { return FavoriteResource.directory(in: browser).map { [$0] } }
+                return FavoriteResource.selection(in: browser, items: target.items)
+            }
+            guard let captured = resources() else { return [] }
+            let item = actionItem(action.title, command, enabled: target.isCurrent) {
+                guard target.isCurrent, resources() == captured else { return }
+                favoriteDestination.add(captured)
+            }
+            item.image = NSImage(systemSymbolName: "star", accessibilityDescription: nil)
+            return [item]
         case .openWith: return [openWithMenu()]
         case .compressFiles:
             guard target.isSource, browser.localFiles != nil, target.urls != nil else { return [] }
