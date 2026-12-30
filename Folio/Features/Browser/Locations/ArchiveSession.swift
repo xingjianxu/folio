@@ -34,8 +34,17 @@ extension BrowserState {
     }
 
     func prepareArchive(_ operation: ArchiveOperation, layout: PaneLayout? = nil, shelf: ShelfSession? = nil, drop: FolioResource? = nil) {
+        guard archivePlan == nil else { return }
         do {
-            archivePlan = try ArchivePlan(operation, browser: self, layout: layout, shelf: shelf, drop: drop)
+            let plan = try ArchivePlan(operation, browser: self, layout: layout, shelf: shelf, drop: drop)
+            if case .rename(let member) = operation {
+                guard let list = archive?.list, let directory = list.directory,
+                      let item = list.visibleItems.first(where: { $0.resource == member }) else { return }
+                list.nameEdit = BrowserNameEdit(command: .rename, directory: directory, selection: nil,
+                                                item: item, parent: nil)
+                list.revealID = item.id
+            }
+            archivePlan = plan
         } catch { archiveError = error.localizedDescription }
     }
 

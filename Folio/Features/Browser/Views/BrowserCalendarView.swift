@@ -287,7 +287,7 @@ private struct CalendarMonth: View {
 
     @ViewBuilder private func card(_ item: BrowserItem, day: Date?, grid: Grid) -> some View {
         let selected = browser.isSelected(item.id)
-        let text = Text(verbatim: item.name)
+        let text = Text(verbatim: item.name).renamable(item, in: browser)
             .font(.caption).lineLimit(1).truncationMode(.middle).padding(.horizontal, 3).padding(.vertical, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(selected ? .white : .primary)

@@ -1,5 +1,20 @@
 import SwiftUI
 
+private extension BrowserState {
+    var creationSheet: BrowserNameEdit? {
+        get { nameEdit?.command == .rename ? nil : nameEdit }
+        set { if nameEdit?.command != .rename { nameEdit = newValue } }
+    }
+
+    var archiveSheet: ArchivePlan? {
+        get {
+            if case .rename = archivePlan?.operation { return nil }
+            return archivePlan
+        }
+        set { if archiveSheet != nil { archivePlan = newValue } }
+    }
+}
+
 struct BrowserView: View {
     let browser: BrowserState
     @Environment(\.folioTheme) private var theme
@@ -18,7 +33,8 @@ struct BrowserView: View {
                     ProgressView().controlSize(.small).padding(4)
                 }
             }
-            .sheet(item: $browser.archivePlan) { plan in
+            .modifier(RenamePresentation(browser: browser.archive?.list ?? browser))
+            .sheet(item: $browser.archiveSheet) { plan in
                 ArchiveSheet(plan: plan)
             }
             .alert("置顶", isPresented: Binding(get: { browser.pinError != nil }, set: {
@@ -62,7 +78,7 @@ struct BrowserView: View {
                 .frame(width: 380)
                 .padding(20)
             }
-            .sheet(item: $browser.nameEdit) { edit in
+            .sheet(item: $browser.creationSheet) { edit in
                 BrowserNameSheet(browser: browser, edit: edit)
             }
             .sheet(item: $browser.deletion) { confirmation in

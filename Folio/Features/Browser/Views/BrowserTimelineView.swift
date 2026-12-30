@@ -141,7 +141,7 @@ struct BrowserTimelineView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(item: item).fileIconSize()
-                    Text(verbatim: item.name).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: item.name).renamable(item, in: browser).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
                     Text(label).font(.caption.monospacedDigit()).lineLimit(1).foregroundStyle(.secondary)
                 }.contentShape(Rectangle())

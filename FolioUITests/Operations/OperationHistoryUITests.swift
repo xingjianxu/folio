@@ -20,7 +20,7 @@ final class OperationHistoryUITests: XCTestCase {
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(window.outlineRows.staticTexts["Archive"].waitForExistence(timeout: 6))
         draft.click()
-        app.typeKey(.return, modifierFlags: [])
+        app.typeKey(.F2, modifierFlags: [])
         XCTAssertTrue(app.textFields["itemName"].waitForExistence(timeout: 4))
         app.typeKey("a", modifierFlags: .command)
         app.typeText("Final.txt")

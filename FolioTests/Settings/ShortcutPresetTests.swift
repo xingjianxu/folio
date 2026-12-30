@@ -16,13 +16,27 @@ struct ShortcutPresetTests {
         }
         for (key, command) in [("⌘W", BrowserCommand.window(.closeTab)), ("⇧⌘W", .window(.closeWindow)),
                                ("⌘2", .window(.view(.list))), ("⌘Y", .window(.preview)),
-                               ("↩", .name(.rename)), ("⌘↓", .open)] {
+                               ("F2", .name(.rename)), ("⌘↓", .open)] {
             #expect(rows.first { $0.keyTitle == key }?.command == command)
         }
+        #expect(!rows.contains { $0.keyTitle == "↩" })
         #expect(BrowserCommand.window(.collection).targeting("wrong") == nil)
         #expect(BrowserCommand.window(.space).targeting("Studio") == nil)
         #expect(BrowserCommand.open.targeting(UUID().uuidString) == nil)
         #expect(try ShortcutArchive(json: ShortcutArchive.export(store.active)).rows == rows)
+    }
+
+    @Test func renameDefaultRespectsPreviousRemovalsAndF2Bindings() throws {
+        let old = ShortcutBinding(.name(.rename), [.init(.return, modifiers: [])])
+        let custom = ShortcutBinding(.name(.rename), [.init("r")])
+        let occupied = ShortcutBinding(.reverseSort, ShortcutPreset.rename.keys)
+        for additions in [[], [custom], [occupied]] {
+            let removed = additions == [occupied] ? [] : [old.fields]
+            let decoded = try #require(ShortcutOverrides(fields: ["removed": removed, "added": additions.map(\.fields)]))
+            #expect(!decoded.rows.contains(ShortcutPreset.rename))
+            #expect(additions.allSatisfy(decoded.rows.contains))
+            #expect(ShortcutOverrides(fields: decoded.fields) == decoded)
+        }
     }
 
     @Test func menuKeysAndHintsKeepIndependentPrioritiesAcrossProfileChanges() throws {

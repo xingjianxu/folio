@@ -87,6 +87,36 @@ struct BrowserNameTests {
         }
     }
 
+    @Test func renameSelectsOnlyTheStemInUTF16() {
+        for (name, stem) in [("截图📷.png", "截图📷"), ("a.b.txt", "a.b"), (".env", ".env"), ("README", "README")] {
+            let file = BrowserItem(id: "file", name: name, kind: .file)
+            #expect((name as NSString).substring(with: file.renameSelection) == stem)
+        }
+        let folder = BrowserItem(id: "folder", name: "Work.2026", kind: .directory)
+        #expect(folder.renameSelection == NSRange(location: 0, length: 9))
+    }
+
+    @Test func renameRejectsAChangedTargetAndSkipsUnchangedNames() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.txt"]) { browser, _ in
+            let a = try #require(browser.visibleItems.first { $0.name == "A.txt" })
+            let b = try #require(browser.visibleItems.first { $0.name == "B.txt" })
+            browser.select([a.id])
+            BrowserNameCommand.rename.begin(in: browser)
+            let edit = try #require(browser.nameEdit)
+            await edit.confirmRename(in: browser)
+            #expect(browser.nameEdit == nil && browser.selectedIDs == [a.id])
+            BrowserNameCommand.rename.begin(in: browser)
+            let changed = try #require(browser.nameEdit)
+            changed.name = "Wrong.txt"
+            browser.select([b.id])
+            await changed.confirmRename(in: browser)
+            #expect(changed.message != nil && changed.pendingRequest == nil)
+            #expect(browser.selectedIDs == [b.id])
+            changed.cancelRename(in: browser)
+            #expect(browser.nameEdit == nil)
+        }
+    }
+
     @Test func renameChecksPermissionsAndRechecksSelectionAtInvocation() async throws {
         let client = Client()
         client.snapshot.entries = [client.entry("A", id: "1"), client.entry("B", id: "2")]

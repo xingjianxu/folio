@@ -119,7 +119,7 @@ struct BrowserMapView: View {
                     LocalThumbnailView(item: item, context: browser.localFiles?.context, points: 32)
                     #endif
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: item.name).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: item.name).renamable(item, in: browser).lineLimit(1).truncationMode(.middle)
                         Text(label).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     .frame(width: 152, alignment: .leading)
