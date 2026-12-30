@@ -15,6 +15,9 @@ struct MainWindowShell: View {
     #endif
     @State private var tree = DirectoryTree()
     @State private var layout = WindowLayout()
+    @State private var windowWidth: CGFloat = 720
+    @State private var sidebarWidth: CGFloat = 168
+    @State private var toolsWidth: CGFloat = 200
     @State private var tags = TagSession.shared
     @State private var collections = CollectionNavigator()
     @State private var columns: NavigationSplitViewVisibility = .all
@@ -83,7 +86,7 @@ struct MainWindowShell: View {
                 NavigationSplitView(columnVisibility: $columns) {
                     SidebarView(browser: browser, tree: tree, space: session.space)
                         .navigationSplitViewColumnWidth(min: 140, ideal: 168, max: 240)
-                        .toolbar(removing: .sidebarToggle)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { sidebarWidth = $0 }
                 } detail: {
                     detail(session, workspace: workspace, tools: tools)
                 }
@@ -152,15 +155,37 @@ struct MainWindowShell: View {
             Text(spaces?.failure ?? "")
         }
 
-        let windowContent = VStack(spacing: 0) {
-            BrowserTitleBar {
-                HStack(spacing: 6) {
-                    sidebarButton(session, browser: browser)
-                    if browser.isLive, let store = FavoriteStore.shared {
-                        FavoriteList(browser: browser, store: store, space: session.space, placement: .toolbar)
-                            .id(session.space.id)
+        let bookmarks = browser.isLive ? FavoriteStore.shared : nil
+        let hasBookmarks = bookmarks?.entries.contains {
+            $0.parentID == nil && $0.placements.contains(.toolbar) && session.space.includesFavorite(root: $0)
+        } == true
+        let minimumBookmarks: CGFloat = hasBookmarks ? 100 : 0
+        return shell
+            .toolbar {
+                if layout.width.floatsSidebar {
+                    ToolbarItem(placement: .navigation) {
+                        floatingSidebarButton(session, browser: browser)
                     }
-                    Spacer(minLength: 24)
+                }
+                if hasBookmarks, let store = bookmarks {
+                    ToolbarItem(placement: .navigation) {
+                        BookmarkHost {
+                            FavoriteList(browser: browser, store: store, space: session.space, placement: .toolbar)
+                                .id(session.space.id)
+                                .environment(favorites)
+                                .environment(commands)
+                                .environment(spaces)
+                                .environment(tags)
+                                .environment(collections)
+                                .modifier(FolioThemeModifier())
+                                .frame(maxWidth: max(minimumBookmarks, toolbarWidth - toolsWidth), alignment: .leading)
+                                .fixedSize()
+                        }
+                    }
+                }
+                // Let the window handle dragging and double-clicks in the space between items.
+                ToolbarItem(placement: .principal) { Spacer() }
+                ToolbarItem(placement: .primaryAction) {
                     MainToolbar(
                         layout: workspace.layout, context: toolbarContext,
                         isInspectorPresented: inspector,
@@ -171,20 +196,12 @@ struct MainWindowShell: View {
                         mode: toolbar?.displayMode(profile: SettingsStore.shared.active) ?? .automatic,
                         edit: { editingToolbar = true }, favorites: favorites
                     )
+                    .frame(maxWidth: max(180, toolbarWidth - minimumBookmarks))
+                    .fixedSize()
+                    .id(layout.width.floatsSidebar)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { toolsWidth = $0 }
                 }
-                .padding(.leading, 80)
-                .padding(.trailing, 10)
-                .environment(favorites)
-                .environment(commands)
-                .environment(spaces)
-                .environment(tags)
-                .environment(collections)
-                .modifier(FolioThemeModifier())
             }
-            shell.clipped()
-        }
-        return windowContent
-            .ignoresSafeArea(.container, edges: .top)
             #if DEBUG
             .overlay {
                 if WindowTimingProbe.enabled {
@@ -214,32 +231,33 @@ struct MainWindowShell: View {
             }
             .onDisappear { jobs.disconnect() }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { points in
+                windowWidth = points
                 let width = WindowLayout.Width(points)
                 layout.resize(to: width)
                 if !width.floatsSidebar { showsSidebarPopover = false }
             }
     }
 
-    private func sidebarButton(_ session: WindowSession, browser: BrowserState) -> some View {
-        let floating = layout.width.floatsSidebar
-        let visible = !floating && columns != .detailOnly
-        let title = visible ? "隐藏侧边栏" : "显示侧边栏"
-        return Button(action: toggleSidebar) {
-            Label(title, systemImage: "sidebar.left")
-                .labelStyle(.iconOnly)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .font(.system(size: 15))
-        .tint(.primary)
-        .help(SettingsStore.shared.active.hint(title, for: .window(.sidebar)))
-        .accessibilityIdentifier(floating ? "floatingSidebar" : "toggleSidebar")
-        .popover(isPresented: $showsSidebarPopover) {
-            SidebarView(browser: browser, tree: tree, space: session.space)
-                .frame(width: 200, height: 380)
-                .onChange(of: browser.currentLocation) { showsSidebarPopover = false }
-        }
+    private var toolbarWidth: CGFloat {
+        let leading = layout.width.floatsSidebar || columns == .detailOnly ? 130 : sidebarWidth
+        // Leave room for the native item margins and a draggable gap between the two groups.
+        return windowWidth - leading - 64
+    }
+
+    private func floatingSidebarButton(_ session: WindowSession, browser: BrowserState) -> some View {
+        Button("显示侧边栏", systemImage: "sidebar.left", action: toggleSidebar)
+            .help(SettingsStore.shared.active.hint("显示侧边栏", for: .window(.sidebar)))
+            .accessibilityIdentifier("floatingSidebar")
+            .popover(isPresented: $showsSidebarPopover) {
+                SidebarView(browser: browser, tree: tree, space: session.space)
+                    .environment(favorites)
+                    .environment(commands)
+                    .environment(spaces)
+                    .environment(tags)
+                    .environment(collections)
+                    .frame(width: 200, height: 380)
+                    .onChange(of: browser.currentLocation) { showsSidebarPopover = false }
+            }
     }
 
     private func toggleSidebar() {
