@@ -15,6 +15,8 @@ final class FolioApplicationDelegate: NSObject, NSApplicationDelegate {
         MacInbox.shared.start()
         MenuBarConfiguration.startIfEnabled()
         if !FolioConfiguration.usesSamples {
+            let network = FolioContext.shared.network
+            Task { await network.monitor() }
             Task { await FolioContext.shared.information.startIndex() }
         }
     }

@@ -53,9 +53,23 @@ extension FileScheduler {
                     }
                     if job.record.job.items[index].state == .skipped { try commit(&job); continue }
                     job.record.job.items[index].state = .running
+                    let replacing = job.choices[index] == .replace ||
+                        [.saveEdit, .addToArchive, .renameArchiveMember, .removeFromArchive].contains(job.kind)
+                    if replacing, let target = job.targets[index], try NetworkVolumes.check(target, writing: true) != nil {
+                        try await NetworkFileSafety.confirm(target)
+                        try Task.checkCancellation()
+                        guard jobs[id]?.state == .running else { return }
+                        try verify(job, at: index)
+                    }
                     try captureSafety(&job, index)
                     try commit(&job)
-                    let result = try await perform(job, index: index)
+                    let result = try await NetworkFileSafety.$replacement.withValue(job.safety[index]) {
+                        try await perform(job, index: index)
+                    }
+                    if let output = result.url, !job.action.relativePaths.isEmpty || job.kind == .createDirectory ||
+                        job.kind == .moveToNewDirectory || job.kind == .createSymlink {
+                        try NetworkVolumes.check(output, writing: true)?.ftp?.verify(output)
+                    }
                     guard let current = jobs[id] else { return }
                     job = current
                     let input = job.record.job.items[index].source
@@ -101,7 +115,11 @@ extension FileScheduler {
                     }
                     guard job.active else { return }
                     job.record.job.items[index].state = .failed
-                    job.record.job.items[index].failure = error.localizedDescription
+                    var message = error.localizedDescription
+                    if let copy = job.safety[index], NetworkVolumes.known(copy.file) != nil {
+                        message += " 本机备份位于 \(copy.contents.path)"
+                    }
+                    job.record.job.items[index].failure = message
                     job.offsets[index] = nil
                     try commit(&job)
                 }
@@ -175,7 +193,9 @@ extension FileScheduler {
         case .trash:
             return Output(url: try moveToTrash(LocalFiles.resolve(input)))
         case .permanentDelete:
-            try removeReviewed(LocalFiles.resolve(input), review: reviews[job.id])
+            let url = try LocalFiles.resolve(input)
+            try removeReviewed(url, review: reviews[job.id])
+            try NetworkVolumes.check(url)?.ftp?.verify(url, removed: true)
             return Output(url: nil)
         case .createArchive, .addToArchive, .renameArchiveMember, .removeFromArchive:
             let output = try await archives.perform(job.action, index: index, target: target, password: passwords[job.id] ?? "")
@@ -224,7 +244,10 @@ extension FileScheduler {
                 try verify(job, at: index)
                 guard preserved else { throw ActionFailure.rejected("副本权限不一致，已保留源文件。") }
                 try Self.verifyTree(url, target)
+                try NetworkVolumes.check(target)?.ftp?.verify(target)
+                try Task.checkCancellation()
                 try removeReviewed(url, review: removal)
+                try NetworkVolumes.check(url)?.ftp?.verify(url, removed: true)
             } catch {
                 return Output(url: target, preserved: preserved, failure: "已保留副本。\(error.localizedDescription)")
             }

@@ -284,7 +284,10 @@ struct FileOperationsTests {
 
     private func withFiles(_ check: (LocalDirectorySource, BrowserDirectory, URL) async throws -> Void) async throws {
         let files = FileManager.default
-        let root = files.temporaryDirectory.appending(path: "a\(UUID().uuidString.prefix(8))")
+        // Permit testing rename and move on a dedicated, disposable test volume.
+        let base = ProcessInfo.processInfo.environment["FOLIO_TEST_FILES_DIR"].map { URL(filePath: $0) }
+            ?? files.temporaryDirectory
+        let root = base.appending(path: "a\(UUID().uuidString.prefix(8))")
         try files.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? files.removeItem(at: root) }
         let initial = root.appending(path: "fixture")

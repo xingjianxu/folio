@@ -19,7 +19,7 @@ extension LocalDirectorySource: DirectorySizeClient {
     private static func measure(_ request: DirectorySizeQuery) async throws -> FolioDirectorySize? {
         let url = try LocalFiles.url(request.location.address)
         if !request.refresh {
-            if request.policy == .manual { return nil }
+            if request.policy == .manual || NetworkVolumes.known(url) != nil || NetworkVolumes.reserved(url) { return nil }
             if request.policy == .default,
                (try? url.resourceValues(forKeys: [.volumeIsInternalKey]).volumeIsInternal) != true { return nil }
         }
@@ -31,6 +31,7 @@ extension LocalDirectorySource: DirectorySizeClient {
             guard try LocalFiles.metadata(folder).st_mode & S_IFMT == S_IFDIR else { throw DirectoryFailure(.stale) }
             for file in try LocalFiles.children(of: folder) {
                 try Task.checkCancellation()
+                if !request.refresh && (NetworkVolumes.known(file) != nil || NetworkVolumes.reserved(file)) { continue }
                 let info = try LocalFiles.metadata(file)
                 if info.st_mode & S_IFMT == S_IFDIR {
                     sizes.directoryCount += 1

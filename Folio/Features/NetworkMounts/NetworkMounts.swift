@@ -1,0 +1,238 @@
+import AppKit
+import Observation
+
+@MainActor protocol NetworkMountProvider {
+    func mount(_ connection: NetworkConnection, password: String?) async throws -> [String]
+    func unmount(_ volume: VolumeReceipt) async throws
+}
+
+struct SystemMountProvider: NetworkMountProvider {
+    func mount(_ connection: NetworkConnection, password: String?) async throws -> [String] {
+        switch connection.kind {
+        case .smb: try await SMBMount().connect(connection, password: password)
+        case .sftp, .ftp: try await MountTools().connect(connection, password: password)
+        }
+    }
+
+    func unmount(_ volume: VolumeReceipt) async throws {
+        guard VolumeReceipt.current()[volume.path] == volume else { throw MountFailure.offline }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            FileManager.default.unmountVolume(at: volume.url, options: [.withoutUI]) { error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume() }
+            }
+        }
+    }
+}
+
+@MainActor @Observable
+final class NetworkMounts {
+    private let settings: SettingsStore
+    private let provider: any NetworkMountProvider
+    private let volumes: () -> [String: VolumeReceipt]
+    private var catalog: NetworkCatalog
+    private var mounted = [UUID: VolumeReceipt]()
+    private var tasks = [UUID: Task<Void, Never>]()
+    private var saving = Set<UUID>()
+    private(set) var disconnecting = Set<UUID>()
+    private(set) var messages = [UUID: String]()
+    private(set) var queues = [UUID: FTPControl.Queue]()
+    private(set) var tools = MountTools()
+    var showSettings = false
+    weak var browser: BrowserState?
+    var unreadable: Bool { catalog.unreadable }
+
+    init(directory: URL, settings: SettingsStore, provider: any NetworkMountProvider = SystemMountProvider(),
+         volumes: @escaping () -> [String: VolumeReceipt] = VolumeReceipt.current) {
+        self.settings = settings
+        self.provider = provider
+        self.volumes = volumes
+        catalog = NetworkCatalog(directory: directory)
+        refresh()
+    }
+
+    var connections: [NetworkConnection] {
+        catalog.records.map(\.connection).filter { $0.profile == settings.active.id }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func refresh() {
+        let current = volumes()
+        var live = [UUID: VolumeReceipt]()
+        for record in catalog.records {
+            guard let volume = record.receipt else { continue }
+            let spec = record.connection
+            if current[volume.path] == volume {
+                live[record.id] = volume
+                NetworkVolumes.register(.init(connection: spec, volume: volume))
+            } else if current[volume.path] == nil {
+                NetworkVolumes.register(.init(connection: spec, volume: volume))
+            }
+        }
+        if mounted != live { mounted = live }
+        let detected = MountTools()
+        if detected != tools { tools = detected }
+    }
+
+    func busy(_ id: UUID) -> Bool { tasks[id] != nil || saving.contains(id) }
+    func volume(_ id: UUID) -> VolumeReceipt? { mounted[id] }
+    func listed(_ path: String) -> Bool { connections.contains { mounted[$0.id]?.path == path } }
+
+    private func checkEditable(_ spec: NetworkConnection) throws {
+        refresh()
+        guard settings.active.id == spec.profile, !busy(spec.id), mounted[spec.id] == nil else { throw MountFailure.busy }
+        if let old = catalog.records.first(where: { $0.id == spec.id })?.connection {
+            guard old.profile == spec.profile else { throw MountFailure.offline }
+            if old.kind == .ftp && FileManager.default.fileExists(atPath: FTPControl(old).directory) {
+                throw MountFailure.pending
+            }
+        }
+    }
+
+    func save(_ draft: NetworkConnection, password: String?) async throws {
+        var spec = try draft.validated()
+        try checkEditable(spec)
+        guard !connections.contains(where: { $0.id != spec.id && $0.name == spec.name }) else {
+            throw MountFailure("当前配置方案中已有同名连接。")
+        }
+        try settings.persistProfile()
+        let old = connections.first { $0.id == spec.id }
+        saving.insert(spec.id)
+        defer { saving.remove(spec.id) }
+        if let old, !old.sameAccount(as: spec) {
+            // Clear first. An interrupted edit must never send an old password to a new server.
+            if old.usesPassword { try await ProfileCredentials.shared.remove(old.account) }
+        }
+        if let old, !old.sameAccount(as: spec) || old.directory != spec.directory {
+            spec.session = UUID()
+        }
+        guard settings.active.id == spec.profile else { throw MountFailure.offline }
+        try catalog.update(spec.id, to: .init(connection: spec))
+        messages[spec.id] = nil
+        if spec.usesPassword, let password, !password.isEmpty {
+            try await ProfileCredentials.shared.save(Data(password.utf8), for: spec.account)
+        }
+    }
+
+    func remove(_ spec: NetworkConnection, passwordOnly: Bool = false) async throws {
+        try checkEditable(spec)
+        guard connections.contains(spec) else { throw MountFailure.offline }
+        saving.insert(spec.id)
+        defer { saving.remove(spec.id) }
+        if spec.usesPassword { try await ProfileCredentials.shared.remove(spec.account) }
+        if !passwordOnly { try catalog.update(spec.id, to: nil) }
+        messages[spec.id] = nil
+    }
+
+    func open(_ spec: NetworkConnection, in target: BrowserState? = nil) {
+        refresh()
+        guard let url = mounted[spec.id]?.url else { return }
+        if let browser = target ?? browser, let destination = browser.initialLocation?.replacingPath(LocalFiles.path(of: url)) {
+            _ = browser.navigate(to: destination)
+        } else { NSWorkspace.shared.open(url) }
+    }
+
+    func connect(_ spec: NetworkConnection, in target: BrowserState? = nil) {
+        refresh()
+        guard !busy(spec.id), connections.contains(spec) else { return }
+        if mounted[spec.id] != nil { open(spec, in: target); return }
+        messages[spec.id] = nil
+        tasks[spec.id] = Task { [weak target] in
+            defer { tasks[spec.id] = nil }
+            do {
+                if spec.kind != .smb && provider is SystemMountProvider {
+                    _ = try tools.executable(for: spec.kind)
+                }
+                let password = try await credentials(spec)
+                try Task.checkCancellation()
+                guard connections.contains(spec) else { throw CancellationError() }
+                let paths = try await provider.mount(spec, password: password)
+                let current = volumes()
+                guard let path = paths.first, let volume = current[path], volume.valid,
+                      spec.kind == .smb || path == spec.mountPath else { throw MountFailure.offline }
+                let record = NetworkCatalog.Record(connection: spec, receipt: volume)
+                try catalog.update(spec.id, to: record)
+                refresh()
+                if let target, connections.contains(spec) { open(spec, in: target) }
+                if paths.count > 1 { messages[spec.id] = "其余共享已列在侧边栏的网络位置。" }
+            } catch is CancellationError {
+            } catch { messages[spec.id] = error.localizedDescription }
+        }
+    }
+
+    private func credentials(_ spec: NetworkConnection) async throws -> String? {
+        if spec.kind == .ftp && spec.transport == .plain {
+            let warning = NSAlert()
+            warning.messageText = "使用明文 FTP 连接到 \(spec.host)？"
+            warning.informativeText = "账号、密码和文件内容都可能被网络中的其他人读取。建议使用 FTPS。"
+            warning.addButton(withTitle: "取消")
+            warning.addButton(withTitle: "仍然连接")
+            guard warning.runModal() == .alertSecondButtonReturn else { throw CancellationError() }
+        }
+        guard spec.usesPassword else { return nil }
+        if let saved = try await ProfileCredentials.shared.read(spec.account) { return String(decoding: saved, as: UTF8.self) }
+        guard spec.kind == .ftp else { return nil }
+        let alert = NSAlert()
+        alert.messageText = "连接到 \(spec.host)"
+        alert.informativeText = "输入 \(spec.user) 的 FTP 密码，仅用于本次连接。"
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "连接")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { throw CancellationError() }
+        return field.stringValue
+    }
+
+    func cancel(_ id: UUID) { if !disconnecting.contains(id) { tasks[id]?.cancel() } }
+
+    func disconnect(_ spec: NetworkConnection) {
+        refresh()
+        let id = spec.id
+        guard let volume = mounted[id], !busy(id), connections.contains(spec) else { return }
+        messages[id] = nil
+        disconnecting.insert(id)
+        tasks[id] = Task {
+            defer { tasks[id] = nil; disconnecting.remove(id); refresh() }
+            do {
+                let ftp = spec.kind == .ftp ? FTPControl(spec) : nil
+                if let ftp {
+                    let status = try await Task.detached { try ftp.queue() }.value
+                    guard status.idle else { throw MountFailure.pending }
+                }
+                guard await FolioContext.initializedShared?.operations.uses(volume) != true,
+                      !TerminalSession.uses(volume), !EditableSourceText.uses(volume), !ImageEditActivity.uses(volume)
+                else { throw MountFailure.busy }
+                try await provider.unmount(volume)
+                guard volumes()[volume.path] != volume else { throw MountFailure.busy }
+                if let ftp { await Task.detached { ftp.stop() }.value }
+                if spec.kind != .smb { rmdir(volume.path) }
+                queues[id] = nil
+            } catch { messages[id] = error.localizedDescription }
+        }
+    }
+
+    func monitor() async {
+        while !Task.isCancelled {
+            if !catalog.records.isEmpty { refresh() }
+            for spec in catalog.records.map(\.connection) where spec.kind == .ftp && !busy(spec.id) {
+                let ftp = FTPControl(spec)
+                guard mounted[spec.id] != nil || FileManager.default.fileExists(atPath: ftp.directory) else { continue }
+                if mounted[spec.id] == nil {
+                    guard volumes()[spec.mountPath] == nil else { continue }
+                    saving.insert(spec.id)
+                    let retired = await Task.detached { ftp.retireIfUnused() }.value
+                    saving.remove(spec.id)
+                    if retired {
+                        rmdir(spec.mountPath)
+                        queues[spec.id] = nil
+                    } else { messages[spec.id] = MountFailure.pending.message }
+                } else {
+                    let status = await Task.detached { try? ftp.queue() }.value
+                    if !busy(spec.id), queues[spec.id] != status { queues[spec.id] = status }
+                }
+            }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+}

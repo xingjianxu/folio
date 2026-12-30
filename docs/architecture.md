@@ -14,6 +14,14 @@
 | [Inspector](../Folio/Features/Inspector/) 与 [Search](../Folio/Features/Search/) | `FileInformation` 管理资料库、文件关联和可选索引。搜索可以按需遍历或使用 SQLite FTS5。 |
 | [Platform](../Folio/Platform/) | AppKit 交互、菜单栏、通知、系统文件关联、Quick Look、拖放和终端进程。 |
 
+## 网络挂载
+
+每个 `FolioContext` 共享一个 [NetworkMounts](../Folio/Features/NetworkMounts/NetworkMounts.swift)。界面共用挂载、取消、打开和卸载操作。连接文件保存卷所在路径、启动会话、文件系统 ID 和挂载来源摘要。重开和写入时核对系统挂载表。外部卸载后保留旧路径保护，不自动登录。
+
+[系统适配](../Folio/Platform/NetworkMounts/) 使用 Bonjour 和 NetFS 管理 SMB。仅为挂载调用固定路径的 SSHFS 和 rclone-mac，参数以数组传递。SSHFS 由 OpenSSH 负责认证，同一应用可作为 SSH_ASKPASS 处理单次确认和密码输入。FTP 每个连接启动一个 rclone 控制进程，控制套接字只在所属用户的私有目录内监听。配置保留在内存中，写入由 VFS 缓存，文件任务通过 [rclone 远程控制接口](https://rclone.org/rc/) 核对队列、远端对象和回读摘要。应用退出不终止已挂载的服务。
+
+文件仍通过 [FileTransfer](../Folio/Features/Operations/Transfers/FileTransfer.swift) 发布。网络覆盖须先确认并核对本机备份，不能依赖远端支持 RENAME_SWAP。普通卸载前检查相关任务、终端、编辑器和 FTP 写入状态，不强制卸载。
+
 ## 启动与生命周期
 
 日常版使用 `~/Library/Application Support/FolioNative/`，Debug 使用 `~/Library/Application Support/FolioNative-Debug/`。测试通过独立的临时目录运行。每个目录有自己的 `library-id`，用来识别文件引用和历史的归属。文件布局见[数据归属](data-model.md#数据归属)。

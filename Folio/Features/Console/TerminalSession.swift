@@ -18,6 +18,11 @@ final class TerminalSession: Identifiable {
     // the child even after its tab or window has gone away.
     private static var processes: [UUID: TerminalSession] = [:]
     static var hasRunningShells: Bool { !processes.isEmpty }
+    static func uses(_ volume: VolumeReceipt) -> Bool {
+        processes.values.contains { session in
+            volume.contains(String(decoding: session.prompt?.directory ?? session.directory.address.local.path, as: UTF8.self))
+        }
+    }
     static func closeAll() { processes.values.forEach { $0.close() } }
 
     let directory: FolioLocation

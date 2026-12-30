@@ -28,7 +28,14 @@ final class ImageEditActivity {
     var saving = false
     var confirmClose = false
 
-    func register() { Self.editors.add(self) }
+    private var path = ""
+    func register(item: BrowserItem? = nil) {
+        if let bytes = item?.resource?.address.local.path { path = String(decoding: bytes, as: UTF8.self) }
+        Self.editors.add(self)
+    }
+    static func uses(_ volume: VolumeReceipt) -> Bool {
+        editors.allObjects.contains { ($0.saving || $0.crop.changed) && volume.contains($0.path) }
+    }
     func unregister() { Self.editors.remove(self) }
 
     static func canTerminate() -> Bool {
@@ -114,7 +121,7 @@ private struct ImageEditor: View {
         .disabled(saving)
         .interactiveDismissDisabled(saving || crop.changed)
         .background(ImageEditKeys(activity: activity))
-        .onAppear { activity.register() }
+        .onAppear { activity.register(item: item) }
         .onDisappear { activity.unregister() }
         .alert("要保存图片的调整吗？", isPresented: $activity.confirmClose) {
             Button("继续编辑", role: .cancel) {}

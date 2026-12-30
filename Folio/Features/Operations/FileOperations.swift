@@ -44,6 +44,11 @@ final class FileOperations {
         }
     }
 
+    func uses(_ volume: VolumeReceipt) async -> Bool {
+        guard hasActiveJobs else { return false }
+        return (try? await ready.uses(volume)) ?? true
+    }
+
     func prepareToQuit() async throws {
         // A scheduler that failed to initialize never accepted any work.
         // A running scheduler must finish saving its progress before exit.

@@ -18,6 +18,7 @@ final class FolioContext {
     let instanceID: String
     let directories = DirectorySnapshots()
     var localReads = [ObjectIdentifier: LocalRead]()
+    lazy var network = NetworkMounts(directory: dataDirectory, settings: .shared)
     lazy var operations = FileOperations(context: self)
     lazy var directoryPins = DirectoryPinStore(fileURL: dataDirectory.appending(path: "manual-order.json"))
     lazy var information = FileInformation(context: self)

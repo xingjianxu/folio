@@ -27,6 +27,9 @@ extension FileScheduler {
         func visit(_ url: URL) throws {
             try Task.checkCancellation()
             let path = LocalFiles.path(of: url)
+            if let network = try NetworkVolumes.check(url, writing: true), network.volume.path == url.path {
+                throw ActionFailure.rejected("请使用卸载操作断开网络卷。")
+            }
             let stamp = try DeleteStamp(LocalFiles.metadata(url))
             guard path.count > 1, entries[path] == nil else { throw DirectoryFailure(.stale) }
             entries[path] = stamp
@@ -89,6 +92,7 @@ extension FileScheduler {
         var root: URL?
         if action.hasDestination {
             let url = try LocalFiles.url(action.destination.address)
+            try NetworkVolumes.check(url, writing: true)
             let folder = try LocalFiles.resource(at: url, source: source)
             guard folder.capabilities.list && folder.capabilities.write,
                   folder.address.local.kind == .directory, action.destination.source == source else {
@@ -213,10 +217,17 @@ extension FileScheduler {
     }
 
     func verify(_ job: Job, at index: Int) throws {
+        if let target = job.targets[index] {
+            try NetworkVolumes.check(target, writing: true)
+        }
         if let original = job.targetRoot { _ = try LocalFiles.resolve(original) }
         let item = job.record.job.items[index]
         if item.hasSource && item.source.address.archiveMember.member.isEmpty {
             let url = try LocalFiles.resolve(item.source)
+            let mutating = [.move, .rename, .moveToNewDirectory, .saveEdit, .trash, .permanentDelete].contains(job.kind)
+            if let network = try NetworkVolumes.check(url, writing: mutating), network.volume.path == url.path && mutating {
+                throw MountFailure.busy
+            }
             if let original = job.versions[index], try LocalFiles.version(at: url) != original {
                 throw ActionFailure.rejected("源项目已更改，请重新选择。")
             }

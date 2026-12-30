@@ -51,7 +51,8 @@ enum LocalFiles {
     /// Build child paths from the displayed folder so saved addresses, PTY working
     /// directories and file operations all refer to the same spelling.
     static func children(of directory: URL) throws -> [URL] {
-        try FileManager.default.contentsOfDirectory(atPath: directory.path).map {
+        try NetworkVolumes.check(directory)
+        return try FileManager.default.contentsOfDirectory(atPath: directory.path).map {
             directory.appending(component: $0, directoryHint: .notDirectory)
         }
     }
