@@ -78,7 +78,7 @@ final class PaneTreeUITests: XCTestCase {
         XCTAssertEqual(marker.label, "当前浏览面板：右栏")
         XCTAssertEqual(left.frame.minY, bottom.frame.minY, accuracy: 2)
         captureWindow(window, named: "T112 关闭右上面板后右下接管焦点")
-        window.buttons["goBack"].click()
+        window.buttons.matching(identifier: "goBack").element(boundBy: 1).click()
         XCTAssertTrue(rows["Bottom"].waitForExistence(timeout: 5))
         XCTAssertTrue(left.exists)
     }

@@ -23,8 +23,10 @@ final class FavoriteStore {
         do {
             let document = try JSONDecoder().decode(Document.self, from: Data(contentsOf: url))
             guard document.version == 1 else { throw Failure.unsupportedVersion }
-            try Self.validate(document.entries)
-            entries = document.entries
+            // Drop obsolete separators in memory. Only a subsequent user edit rewrites the file.
+            let favorites = document.entries.filter { $0.target != .separator }
+            try Self.validate(favorites)
+            entries = favorites
         } catch CocoaError.fileReadNoSuchFile {
             entries = []
         }
@@ -136,6 +138,7 @@ final class FavoriteStore {
         for entry in entries {
             guard byID.updateValue(entry, forKey: entry.id) == nil else { throw Failure.invalidTree }
             switch entry.target {
+            case .separator: throw Failure.invalidTarget
             case .collection(let location, _):
                 guard location.collectionID != nil else { throw Failure.invalidTarget }
             case .directoryView(let directory, _):

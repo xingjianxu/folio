@@ -5,8 +5,8 @@ final class NavigationHistoryUITests: XCTestCase {
     func testParentArrowNavigatesOneLevelAndRecordsHistory() {
         let app = launchFolio(location: "cover")
         let window = app.windows.firstMatch
-        let back = window.toolbars.buttons["goBack"]
-        let parent = window.toolbars.buttons["toolbar-parent"]
+        let back = window.buttons["goBack"]
+        let parent = window.buttons["toolbar-parent"]
         XCTAssertTrue(window.staticTexts["封面草稿.pdf"].waitForExistence(timeout: 5))
         XCTAssertFalse(back.isEnabled)
         XCTAssertTrue(parent.isEnabled)
@@ -28,8 +28,8 @@ final class NavigationHistoryUITests: XCTestCase {
     func testBreadcrumbAndSidebarShareToolbarHistory() {
         let app = launchFolio()
         let window = app.windows.firstMatch
-        let back = window.toolbars.buttons["goBack"]
-        let forward = window.toolbars.buttons["goForward"]
+        let back = window.buttons["goBack"]
+        let forward = window.buttons["goForward"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         XCTAssertFalse(back.isEnabled)
         XCTAssertFalse(forward.isEnabled)

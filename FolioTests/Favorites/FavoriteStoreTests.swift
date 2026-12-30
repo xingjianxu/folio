@@ -33,23 +33,50 @@ struct FavoriteStoreTests {
         favorite.shortcut = "⌘1"
         let app = Favorite(.application(try SavedResource(resource(Data("/Editor.app".utf8)))), name: "编辑器")
         let command = Favorite(.command("reverseSort"), name: "反转排序", in: folder.id)
-        let separator = Favorite(.separator, name: "", in: folder.id)
         let site = Favorite(.url(try #require(URL(string: "https://example.org"))), name: "文档")
-        for entry in [group, folder, favorite, app, command, separator, site] {
+        for entry in [group, folder, favorite, app, command, site] {
             try store.add(entry)
         }
         try store.move(command.id, into: folder.id, before: favorite.id)
-        try store.move(site.id, into: folder.id, before: separator.id)
+        try store.move(site.id, into: folder.id)
         try store.move(app.id, into: nil, before: group.id)
 
         let reloaded = try FavoriteStore(url: url)
         #expect(reloaded.children() == [app, group])
         #expect(reloaded.children(of: group.id) == [folder])
-        #expect(reloaded.children(of: folder.id).map(\.id) == [command.id, favorite.id, site.id, separator.id])
+        #expect(reloaded.children(of: folder.id).map(\.id) == [command.id, favorite.id, site.id])
         #expect(reloaded.entries == store.entries)
         #expect(try reloaded.resolve(favorite.id, current: file) == file)
         try reloaded.remove(group.id)
         #expect(try FavoriteStore(url: url).entries == [app])
+    }
+
+    @Test func legacySeparatorsAreIgnoredWithoutLosingFavoritesOrRewritingOnOpen() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        struct LegacyDocument: Encodable {
+            let version = 1
+            let entries: [Favorite]
+        }
+        var group = Favorite(.group, name: "项目")
+        group.placements = [.sidebar, .toolbar, .floating]
+        let first = Favorite(.location(try SavedResource(resource(Data("/Album".utf8)))), name: "相册", in: group.id)
+        let last = Favorite(.file(try SavedResource(resource(Data("/Draft".utf8), directory: false))),
+                            name: "草稿", in: group.id)
+        let separator = Favorite(.separator, name: "")
+        let nested = Favorite(.separator, name: "", in: group.id)
+        let data = try JSONEncoder().encode(LegacyDocument(entries: [separator, group, first, nested, last]))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try data.write(to: url)
+
+        let store = try FavoriteStore(url: url)
+        for placement in Favorite.Placement.allCases {
+            #expect(store.rows(at: placement).map(\.entry) == [group, first, last])
+        }
+        #expect(throws: FavoriteStore.Failure.invalidTarget) { try store.add(separator) }
+        #expect(try Data(contentsOf: url) == data)
+        try store.move(last.id, into: group.id, before: first.id)
+        #expect(try FavoriteStore(url: url).entries == [group, last, first])
+        #expect(try !String(contentsOf: url, encoding: .utf8).contains("separator"))
     }
 
     @Test func invalidMovesNeverChangeMemoryOrDisk() throws {
@@ -57,7 +84,7 @@ struct FavoriteStoreTests {
         let store = try FavoriteStore(url: url)
         let group = Favorite(.group, name: "组")
         let child = Favorite(.group, name: "子组", in: group.id)
-        let leaf = Favorite(.separator, name: "")
+        let leaf = Favorite(.command("reverseSort"), name: "反转排序")
         let original = [group, child, leaf]
         for entry in original { try store.add(entry) }
         #expect(throws: FavoriteStore.Failure.invalidTree) { try store.move(group.id, into: child.id) }
@@ -141,15 +168,15 @@ extension FavoriteStoreTests {
         hidden.placements = [.toolbar]
         let parent = Favorite(.group, name: "作品")
         let child = Favorite(.group, name: "封面", in: parent.id)
-        let line = Favorite(.separator, name: "", in: child.id)
-        for entry in [hidden, parent, child, line] { try store.add(entry) }
+        let item = Favorite(.command("reverseSort"), name: "排序", in: child.id)
+        for entry in [hidden, parent, child, item] { try store.add(entry) }
         let source = try SavedResource(resource(Data("/Album".utf8)))
         let drag = FavoriteDrag.directory(source, name: "Album")
-        try store.drop(drag, into: child.id, before: line.id)
+        try store.drop(drag, into: child.id, before: item.id)
         try store.drop(drag, into: child.id)
         let favorite = try #require(store.children(of: child.id).first)
         #expect(favorite.target == .location(source))
-        #expect(store.children(of: child.id) == [favorite, line])
+        #expect(store.children(of: child.id) == [favorite, item])
         #expect(store.sidebarRows(collapsed: [child.id]).map(\.id) == [parent.id, child.id])
         #expect(store.sidebarRows(collapsed: []).map(\.depth) == [0, 1, 2, 2])
         #expect(throws: FavoriteStore.Failure.invalidTree) {
@@ -157,8 +184,8 @@ extension FavoriteStoreTests {
         }
         try store.drop(.favorite(favorite.id), into: nil, before: parent.id)
         let restored = try FavoriteStore(url: url)
-        #expect(restored.sidebarRows(collapsed: []).map(\.id) == [favorite.id, parent.id, child.id, line.id])
-        #expect(restored.children(of: child.id) == [line])
+        #expect(restored.sidebarRows(collapsed: []).map(\.id) == [favorite.id, parent.id, child.id, item.id])
+        #expect(restored.children(of: child.id) == [item])
     }
 
     @Test func deniedLocationIsPersistedAndCanBeRetried() async throws {
@@ -196,9 +223,9 @@ extension FavoriteStoreTests {
         let two = SpaceConfiguration(name: "二", favoriteScope: .space)
         var group = Favorite(.group, name: "组")
         group.workspaceID = one.id
-        let line = Favorite(.separator, name: "", in: group.id)
+        let item = Favorite(.command("reverseSort"), name: "排序", in: group.id)
         let global = Favorite(.group, name: "共享")
-        for entry in [global, group, line] { try store.add(entry) }
+        for entry in [global, group, item] { try store.add(entry) }
         let drag = FavoriteDrag.directory(try SavedResource(resource(Data("/Draft".utf8))), name: "Draft")
         try store.drop(drag, into: nil, space: one)
         try store.drop(drag, into: nil, space: two)
@@ -207,14 +234,14 @@ extension FavoriteStoreTests {
         func rows(_ space: SpaceConfiguration) -> [String] {
             restored.sidebarRows(collapsed: [], space: space).map(\.entry.name)
         }
-        #expect(rows(one) == ["组", "", "Draft"])
+        #expect(rows(one) == ["组", "排序", "Draft"])
         #expect(rows(two) == ["Draft"])
         #expect(throws: FavoriteStore.Failure.invalidTree) {
-            try restored.drop(.favorite(line.id), into: nil, space: two)
+            try restored.drop(.favorite(item.id), into: nil, space: two)
         }
         one.favoriteScope = .combined
-        #expect(rows(one) == ["共享", "组", "", "Draft"])
-        try restored.drop(.favorite(line.id), into: nil, space: one)
+        #expect(rows(one) == ["共享", "组", "排序", "Draft"])
+        try restored.drop(.favorite(item.id), into: nil, space: one)
         #expect(restored.children().last?.workspaceID == one.id)
         one.favoriteScope = .global
         #expect(rows(one) == ["共享"])

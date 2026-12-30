@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The field lives in the title bar, but suggestions belong over the detail view.
-/// Keep both bound to the browser that began the edit, never the next active tab.
+/// Keep the field and suggestions bound to the browser that began the edit.
 @MainActor @Observable
 final class PathEdit {
     let browser: BrowserState

@@ -22,19 +22,10 @@ struct FavoriteList: View {
         Group {
             if placement == .toolbar {
                 if !rows.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 6) {
-                            ForEach(rows) { row in
-                                entryView(row.entry)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                    }
-                    .frame(height: 32)
-                    .accessibilityIdentifier("favorite.toolbar")
-                    .modifier(FavoriteRegion(placement: placement))
-                    Divider()
+                    bookmarks(rows)
+                        .frame(height: 28)
+                        .environment(\.folioRowMetrics, FolioRowMetrics(rowHeight: 26, spacing: 4))
+                        .modifier(FavoriteRegion(placement: placement))
                 }
             } else {
                 verticalList(rows)
@@ -48,6 +39,44 @@ struct FavoriteList: View {
                 add(Favorite(.group, name: trimmedName, in: groupParent))
             }
             .disabled(trimmedName.isEmpty)
+        }
+    }
+
+    private func bookmarks(_ rows: [FavoriteStore.Row]) -> some View {
+        let items = HStack(spacing: 4) {
+            ForEach(rows) { row in
+                entryView(row.entry)
+                    .frame(maxWidth: 172)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help(row.entry.name)
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
+            items.fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 2) {
+                ScrollView(.horizontal) { items }
+                    .scrollIndicators(.hidden)
+                    .mask {
+                        HStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 12)
+                        }
+                    }
+                Menu("全部书签", systemImage: "chevron.right.2") {
+                    ForEach(rows) { row in
+                        Button(row.entry.name, systemImage: row.entry.icon ?? row.entry.target.symbol) {
+                            activate(row.entry)
+                        }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .labelStyle(.iconOnly)
+                .menuIndicator(.hidden)
+                .frame(width: 22)
+                .help("全部书签")
+                .accessibilityIdentifier("favorite.overflow")
+            }
         }
     }
 
@@ -140,7 +169,6 @@ struct FavoriteList: View {
             groupName = ""
             creatingGroup = true
         }
-        Button("添加分隔线") { add(Favorite(.separator, name: "", in: parent)) }
     }
 
     private func add(_ favorite: Favorite) {
@@ -172,40 +200,36 @@ struct FavoriteList: View {
         return false
     }
 
+    private func activate(_ entry: Favorite) {
+        if entry.target == .group {
+            if collapsed.contains(entry.id) { collapsed.remove(entry.id) }
+            else { collapsed.insert(entry.id) }
+        } else {
+            presentation.open(entry, in: browser, space: space, store: store, commands: commands)
+        }
+    }
+
     private func entryView(_ entry: Favorite) -> some View {
         let group = entry.target == .group
         let selected = !entry.isUnavailable && isCurrent(entry.target)
         let status = entry.isUnavailable ? "已失效" : selected ? "已选中" : ""
         return Button {
-            if group {
-                if collapsed.contains(entry.id) { collapsed.remove(entry.id) }
-                else { collapsed.insert(entry.id) }
-            } else if entry.target != .separator {
-                presentation.open(entry, in: browser, space: space, store: store, commands: commands)
-            }
+            activate(entry)
         } label: {
             HStack(spacing: 0) {
-                if entry.target == .separator {
-                    if placement == .toolbar {
-                        Rectangle().fill(.separator).frame(width: 1, height: 18).padding(.horizontal, 6)
-                    } else {
-                        Rectangle().fill(.separator).frame(height: 1).padding(.vertical, 10)
-                    }
+                if placement != .sidebar, entry.icon == nil, case .location = entry.target {
+                    FolioDensityLabel(title: Text(entry.name),
+                                      fileIcon: Image(directoryAt: entry.isUnavailable ? nil : entry.target.location))
                 } else {
-                    if placement != .sidebar, entry.icon == nil, case .location = entry.target {
-                        FolioDensityLabel(title: Text(entry.name),
-                                          fileIcon: Image(directoryAt: entry.isUnavailable ? nil : entry.target.location))
-                    } else {
-                        FolioDensityLabel(title: entry.name, systemImage: entry.icon ?? entry.target.symbol)
-                    }
-                    if group {
-                        Image(systemName: collapsed.contains(entry.id) ? "chevron.forward" : "chevron.down")
-                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    } else if entry.isUnavailable {
-                        Text("已失效").font(.caption).foregroundStyle(.secondary)
-                    } else if selected && placement != .sidebar {
-                        Image(systemName: "checkmark").font(.caption.bold())
-                    }
+                    FolioDensityLabel(title: entry.name, systemImage: entry.icon ?? entry.target.symbol)
+                }
+                if group {
+                    Image(systemName: collapsed.contains(entry.id) ? "chevron.forward" : "chevron.down")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                } else if entry.isUnavailable {
+                    Text("已失效").font(.caption).foregroundStyle(.secondary)
+                } else if selected && placement != .sidebar {
+                    Image(systemName: "checkmark").font(.caption.bold())
                 }
             }
             .contentShape(Rectangle())
@@ -217,7 +241,7 @@ struct FavoriteList: View {
             boundaries: .init(contrast: contrast, reduceTransparency: reduceTransparency)
         ))
         .overlay { if selected && placement == .sidebar { SidebarSelectionOutline() } }
-        .accessibilityLabel(entry.target == .separator ? "分隔线" : entry.name)
+        .accessibilityLabel(entry.name)
         .accessibilityValue(group ? (collapsed.contains(entry.id) ? "已折叠" : "已展开") : status)
         .accessibilityIdentifier("favorite.\(placement == .sidebar ? "row" : placement.rawValue).\(entry.id)")
         .contextMenu { actions(for: entry) }
@@ -315,7 +339,7 @@ private extension Favorite.Placement {
     var label: String {
         switch self {
         case .sidebar: "显示在侧边栏"
-        case .toolbar: "显示在书签栏"
+        case .toolbar: "显示在标题栏"
         case .floating: "显示在快速收藏"
         }
     }

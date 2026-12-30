@@ -67,7 +67,7 @@ final class CommandCenterUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 3))
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(window.staticTexts["Notes.md"].waitForExistence(timeout: 3))
-        XCTAssertTrue(window.toolbars.buttons["goForward"].isEnabled)
+        XCTAssertTrue(window.buttons["goForward"].isEnabled)
         XCTAssertGreaterThan(window.staticTexts["Notes.md"].frame.midY, window.staticTexts["Report.pdf"].frame.midY)
         captureWindow(window, named: "T026 排序后通过命令历史后退")
     }

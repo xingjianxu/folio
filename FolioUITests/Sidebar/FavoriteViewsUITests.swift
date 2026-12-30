@@ -24,11 +24,13 @@ final class FavoriteViewsUITests: XCTestCase {
         defer { fixture.cleanUp() }
         try Data().write(to: fixture.directory.appending(path: "Ready.txt"))
         try fixture.start()
-        let app = fixture.launch()
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
         defer { app.terminate() }
         let window = app.windows.firstMatch
         let ready = window.outlineRows.staticTexts["Ready.txt"]
         XCTAssertTrue(ready.waitForExistence(timeout: 8))
+        let tab = window.buttons["newLocationTab"]
+        let originalTop = tab.frame.minY - window.frame.minY
         let add = window.menuButtons["favorite.add"]
         add.click()
         app.menuItems["新建分组…"].click()
@@ -58,13 +60,32 @@ final class FavoriteViewsUITests: XCTestCase {
         let album = row("Album", in: window)
         XCTAssertTrue(album.waitForExistence(timeout: 4))
         captureWindow(window, named: "T254 默认仅侧栏显示分组")
-        for action in ["显示在书签栏", "显示在快速收藏"] {
+        for action in ["显示在标题栏", "显示在快速收藏"] {
             group.rightClick()
             app.menuItems[action].click()
         }
         XCTAssertTrue(toolbar.waitForExistence(timeout: 4), window.debugDescription)
         let toolbarAlbum = row("Album", at: "toolbar", in: window)
+        let bar = window.toolbars.firstMatch
+        let first = row("Design", at: "toolbar", in: bar)
+        XCTAssertTrue(first.isHittable, bar.debugDescription)
+        XCTAssertEqual(bar.frame.height, 34, accuracy: 1)
+        XCTAssertEqual(tab.frame.minY - window.frame.minY, originalTop, accuracy: 1)
+        XCTAssertLessThan(first.frame.minX - window.frame.minX, 140)
+        XCTAssertLessThan(first.frame.maxX, toolbar.frame.minX + 1)
         XCTAssertLessThan(toolbar.frame.midX, toolbarAlbum.frame.midX)
+        XCTAssertEqual(toolbar.frame.midY, bar.frame.midY, accuracy: 1)
+        XCTAssertLessThanOrEqual(toolbarAlbum.frame.maxX, window.workspaceSwitcher.frame.minX)
+        resizeWindow(window, toWidth: 520)
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertTrue(window.workspaceSwitcher.isHittable)
+        let overflow = bar.menuButtons["favorite.overflow"]
+        XCTAssertTrue(overflow.isHittable, bar.debugDescription)
+        overflow.click()
+        XCTAssertTrue(app.menuItems["Album"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+        resizeWindow(window, toWidth: 720)
+        XCTAssertTrue(toolbarAlbum.wait(for: \.isHittable, toEqual: true, timeout: 4))
         toolbarAlbum.rightClick()
         app.menuItems["上移"].click()
         XCTAssertLessThan(album.frame.midY, row("Fixture", in: window).frame.midY)
@@ -76,7 +97,7 @@ final class FavoriteViewsUITests: XCTestCase {
         XCTAssertTrue(quick.waitForExistence(timeout: 3), window.debugDescription)
         let quickAlbum = row("Album", at: "floating", in: window)
         XCTAssertLessThan(quickAlbum.frame.midY, quick.frame.midY)
-        captureWindow(window, named: "T254 书签栏上移后侧栏与快速收藏同步")
+        captureWindow(window, named: "标题栏重排后侧栏与快速收藏同步")
         quickAlbum.click()
         XCTAssertTrue(rule.waitForExistence(timeout: 5), window.debugDescription)
         XCTAssertFalse(quick.exists)

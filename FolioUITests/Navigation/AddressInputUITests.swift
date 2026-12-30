@@ -55,7 +55,10 @@ final class AddressInputUITests: XCTestCase {
         app.typeKey("l", modifierFlags: .command)
         let field = window.textFields["pathEditor"]
         XCTAssertTrue(field.waitForExistence(timeout: 3))
-        XCTAssertTrue(window.toolbars.textFields["pathEditor"].exists)
+        XCTAssertFalse(window.toolbars.textFields["pathEditor"].exists)
+        XCTAssertGreaterThan(field.frame.minX, target.frame.maxX)
+        XCTAssertLessThan(field.frame.maxY, source.frame.minY)
+        XCTAssertEqual(window.buttons.matching(identifier: "editPath").count, 1)
         XCTAssertEqual(window.textFields.matching(identifier: "pathEditor").count, 1)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(field.waitForNonExistence(timeout: 3))
@@ -95,6 +98,7 @@ final class AddressInputUITests: XCTestCase {
         enter("$PWD/Design D")
         let match = window.buttons["completePath.Design Drafts"]
         XCTAssertTrue(match.waitForExistence(timeout: 5), window.debugDescription)
+        XCTAssertGreaterThanOrEqual(match.frame.minY, field.frame.maxY)
         XCTAssertFalse(window.buttons["completePath.Design Document"].exists)
         captureWindow(window, named: "T082 补全带空格目录")
         app.typeKey(.tab, modifierFlags: [])

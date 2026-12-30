@@ -38,12 +38,8 @@ struct BreadcrumbBar: View {
         }
         .buttonStyle(.plain)
         .labelStyle(.iconOnly)
-        .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32)
-        .background {
-            if #unavailable(macOS 26.0, iOS 26.0) {
-                Capsule().fill(.background).strokeBorder(.separator)
-            }
-        }
+        .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
+        .background { Capsule().fill(.background).strokeBorder(.separator) }
         .overlay {
             if edit != nil {
                 Capsule().strokeBorder(Color.accentColor, lineWidth: 2)
@@ -76,7 +72,7 @@ struct BreadcrumbBar: View {
                             guard let current = browser.currentLocation else { return }
                             edit = PathEdit(browser: browser, current: current, spaces: spaces, tags: tags)
                         } label: {
-                            Color.clear.frame(minWidth: 40, maxWidth: .infinity, minHeight: 32)
+                            Color.clear.frame(minWidth: 40, maxWidth: .infinity, minHeight: 28)
                                 .contentShape(Rectangle())
                         }
                         .help(SettingsStore.shared.active.hint("编辑路径", for: .window(.path)))
@@ -88,11 +84,13 @@ struct BreadcrumbBar: View {
                     }
                 }
                 .padding(.leading, 9)
-                .frame(minWidth: geometry.size.width, minHeight: 32)
+                .frame(minWidth: geometry.size.width, minHeight: 28)
             }
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(.trailing)
             .id(path.components.last?.location)
+            // After a split or resize the trailing path and edit target must stay visible.
+            .id(geometry.size.width)
             .clipShape(Capsule())
             #if os(macOS)
             .overlayPreferenceValue(BreadcrumbBounds.self) { anchors in

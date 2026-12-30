@@ -109,7 +109,7 @@ final class SidebarFavoritesUITests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), Data("original".utf8))
     }
 
-    func testAddGroupSeparatorAndDragToReorder() throws {
+    func testAddGroupAndDragToReorderWithoutSeparators() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
@@ -126,14 +126,7 @@ final class SidebarFavoritesUITests: XCTestCase {
         let folder = rows["Fixture"]
         XCTAssertTrue(folder.waitForExistence(timeout: 3))
         add.click()
-        app.menuItems["添加分隔线"].click()
-        let line = rows["分隔线"]
-        XCTAssertTrue(line.waitForExistence(timeout: 3))
-        XCTAssertGreaterThan(line.frame.midY, folder.frame.midY)
-        drag(line, to: folder)
-        XCTAssertTrue(rows.element(boundBy: 0).wait(for: \.identifier, toEqual: line.identifier, timeout: 3))
-        XCTAssertLessThan(line.frame.midY, folder.frame.midY)
-        add.click()
+        XCTAssertFalse(app.menuItems["添加分隔线"].exists)
         app.menuItems["新建分组…"].click()
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 3))
@@ -142,13 +135,18 @@ final class SidebarFavoritesUITests: XCTestCase {
         app.buttons["创建"].click()
         let group = rows["Design"]
         XCTAssertTrue(group.waitForExistence(timeout: 3), window.debugDescription)
+        group.rightClick()
+        XCTAssertFalse(app.menuItems["添加分隔线"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertGreaterThan(group.frame.midY, folder.frame.midY)
+        drag(group, to: folder)
+        XCTAssertTrue(rows.element(boundBy: 0).wait(for: \.identifier, toEqual: group.identifier, timeout: 3))
         drag(folder, to: group)
-        XCTAssertTrue(rows.element(boundBy: 1).wait(for: \.identifier, toEqual: group.identifier, timeout: 3))
         XCTAssertGreaterThan(folder.frame.midY, group.frame.midY)
         group.click()
         XCTAssertTrue(folder.waitForNonExistence(timeout: 3))
         group.click()
         XCTAssertTrue(folder.waitForExistence(timeout: 3))
-        captureWindow(window, named: "T084 分隔线重排与分组")
+        captureWindow(window, named: "收藏重排与分组")
     }
 }
