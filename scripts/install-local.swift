@@ -21,11 +21,12 @@ let running = NSRunningApplication.runningApplications(withBundleIdentifier: ins
 guard running.allSatisfy({ matches($0, destination) }) else {
     fail("另一份 \(destination.lastPathComponent) 正在运行，请先退出该副本。")
 }
-// A shell started by the built-in terminal is a direct child of Folio.
+// Folio only spawns direct children for terminal sessions. A login shell
+// may also exec another program, so its process name is not a reliable guard.
 for app in running where !app.isTerminated {
     let shells = Process()
     shells.executableURL = URL(filePath: "/usr/bin/pgrep")
-    shells.arguments = ["-P", String(app.processIdentifier), "-x", "zsh"]
+    shells.arguments = ["-P", String(app.processIdentifier)]
     shells.standardOutput = FileHandle.nullDevice
     do { try shells.run() } catch { fail("无法核对终端会话。") }
     shells.waitUntilExit()

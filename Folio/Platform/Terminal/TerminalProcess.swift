@@ -2,8 +2,7 @@ import Darwin
 import Foundation
 import SwiftTerm
 
-/// SwiftTerm runs the shell in a local pseudoterminal. Two private FIFOs let
-/// ZLE consume navigation and drop edits only while the prompt is active.
+/// Keep directory changes and dropped paths off the terminal input stream.
 @MainActor
 final class TerminalProcess: @preconcurrency LocalProcessDelegate {
     private weak var session: TerminalSession?
@@ -15,37 +14,62 @@ final class TerminalProcess: @preconcurrency LocalProcessDelegate {
 
     init(session: TerminalSession) { self.session = session }
 
-    func start(at directory: URL) throws {
+    func start(at directory: URL, using login: TerminalShell) throws -> Bool {
         guard try LocalFiles.metadata(directory).st_mode & S_IFMT == S_IFDIR else { throw DirectoryFailure(.stale) }
-        let files = FileManager.default
-        try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        var env = login.environment
+        env["TERM"] = "xterm-256color"
+        env["LANG"] = env["LANG"] ?? "en_US.UTF-8"
+        env["SHELL"] = login.executable
+        env["PWD"] = directory.path
+        var arguments = [String]()
         do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            #if DEBUG
+            if env["HOME"] == nil && FolioConfiguration.isTesting {
+                let home = folder.appending(path: "home")
+                try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+                env["HOME"] = home.path
+            }
+            #endif
+            if login.integration != .none {
+                try openChannels(for: login.integration)
+                arguments = try login.configure(in: folder, environment: &env)
+            }
+        } catch {
+            cleanup()
+            #if DEBUG
+            if FolioConfiguration.isTesting { throw error }
+            #endif
+        }
+        env["HOME"] = env["HOME"] ?? URL.homeDirectory.path
+        // A leading dash in argv[0] selects login mode even for shells without
+        // a -l option. The PTY supplies interactive mode.
+        let name = URL(filePath: login.executable).lastPathComponent
+        shell.startProcess(executable: login.executable, args: arguments,
+                           environment: env.map { "\($0.key)=\($0.value)" },
+                           execName: "-" + name, currentDirectory: directory.path)
+        guard shell.running else { cleanup(); throw DirectoryFailure(.io) }
+        return reader != nil
+    }
+
+    private func openChannels(for integration: TerminalShell.Integration) throws {
+        if integration == .zsh {
             let input = folder.appending(path: "commands").path
-            let output = folder.appending(path: "prompt").path
-            guard mkfifo(input, 0o600) == 0, mkfifo(output, 0o600) == 0 else { throw LocalFiles.error() }
+            guard mkfifo(input, 0o600) == 0 else { throw LocalFiles.error() }
             let writeFD = open(input, O_RDWR | O_NONBLOCK | O_CLOEXEC)
             guard writeFD >= 0 else { throw LocalFiles.error() }
             commands = FileHandle(fileDescriptor: writeFD, closeOnDealloc: true)
-            let readFD = open(output, O_RDWR | O_NONBLOCK | O_CLOEXEC)
-            guard readFD >= 0 else { throw LocalFiles.error() }
-            let source = DispatchSource.makeReadSource(fileDescriptor: readFD, queue: .main)
-            source.setEventHandler { [weak self] in self?.readPrompt(readFD) }
-            source.setCancelHandler { Darwin.close(readFD) }
-            reader = source
-            source.resume()
-            try Self.setup.write(to: folder.appending(path: ".zshrc"), atomically: true, encoding: .utf8)
-            var env = ProcessInfo.processInfo.environment
-            env["ZDOTDIR"] = folder.path
-            env["TERM"] = "xterm-256color"
-            env["LANG"] = env["LANG"] ?? "en_US.UTF-8"
-            env["PWD"] = directory.path
-            shell.startProcess(executable: "/bin/zsh", args: ["-d", "-i"],
-                               environment: env.map { "\($0.key)=\($0.value)" }, currentDirectory: directory.path)
-            guard shell.running else { throw DirectoryFailure(.io) }
-        } catch {
-            cleanup()
-            throw error
         }
+        let output = folder.appending(path: "prompt").path
+        guard mkfifo(output, 0o600) == 0 else { throw LocalFiles.error() }
+        let readFD = open(output, O_RDWR | O_NONBLOCK | O_CLOEXEC)
+        guard readFD >= 0 else { throw LocalFiles.error() }
+        let source = DispatchSource.makeReadSource(fileDescriptor: readFD, queue: .main)
+        source.setEventHandler { [weak self] in self?.readPrompt(readFD) }
+        source.setCancelHandler { Darwin.close(readFD) }
+        reader = source
+        source.resume()
     }
 
     private func cleanup() {
@@ -75,6 +99,9 @@ final class TerminalProcess: @preconcurrency LocalProcessDelegate {
             guard let colon = message.firstIndex(of: 58), colon + 1 < end,
                   let number = UInt64(String(decoding: message[..<colon], as: UTF8.self)) else { continue }
             let kind = message[colon + 1]
+            if kind == 69 && commands == nil {
+                try? FileManager.default.removeItem(at: folder.appending(path: "commands"))
+            }
             let path = kind == 66 ? Data() : Data(message[(colon + 2)...])
             session?.receive(.init(prompt: number, directory: path, fromEdit: kind == 69))
         }
@@ -83,9 +110,18 @@ final class TerminalProcess: @preconcurrency LocalProcessDelegate {
 
     func send(_ bytes: Data) { shell.send(data: Array(bytes)[...]) }
     func edit(_ bytes: Data) -> Bool {
-        guard let commands, bytes.count <= 16_420 else { return false }
-        do { try commands.write(contentsOf: bytes); return true }
-        catch { return false }
+        guard reader != nil, bytes.count <= 16_420 else { return false }
+        do {
+            if let commands {
+                try commands.write(contentsOf: bytes)
+                return true
+            }
+            // fish has no ZLE-style fd watcher. Publish one complete request
+            // before waking only the owning shell, never the foreground group.
+            guard shell.shellPid > 0, tcgetpgrp(shell.childfd) == shell.shellPid else { return false }
+            try bytes.write(to: folder.appending(path: "commands"), options: .atomic)
+            return kill(shell.shellPid, SIGWINCH) == 0
+        } catch { return false }
     }
 
     func resize() {
@@ -104,40 +140,4 @@ final class TerminalProcess: @preconcurrency LocalProcessDelegate {
         winsize(ws_row: UInt16(session?.size.rows ?? 24), ws_col: UInt16(session?.size.cols ?? 80),
                 ws_xpixel: 0, ws_ypixel: 0)
     }
-
-    private static let setup = #"""
-    PS1='$ '
-    unsetopt prompt_sp beep
-    typeset -gi _folio_generation=0
-    zmodload zsh/system || exit 1
-    sysopen -o cloexec -u _folio_input -rw "$ZDOTDIR/commands" || exit 1
-    sysopen -o cloexec -u _folio_output -rw "$ZDOTDIR/prompt" || exit 1
-    unset ZDOTDIR
-    _folio_prompt() {
-      (( ++_folio_generation ))
-      builtin printf '%d:%s%s\0' $_folio_generation "${1:-P}" "${PWD:A}" >&$_folio_output
-    }
-    zle-line-init() {
-      [[ $CONTEXT == start ]] && _folio_prompt
-    }
-    zle-line-finish() {
-      builtin printf '%d:B\0' $_folio_generation >&$_folio_output
-    }
-    _folio_edit() {
-      local message
-      IFS= builtin read -r -d '' -u "$1" message || { zle -F "$1"; return; }
-      [[ $CONTEXT == start && ${message%%:*} == $_folio_generation ]] || return
-      message=${message#*:}
-      case ${message[1]} in
-        D) builtin cd -P -- "${message[2,-1]}" 2>/dev/null ;;
-        I) LBUFFER+="${message[2,-1]}" ;;
-      esac
-      _folio_prompt E
-      zle -R
-    }
-    zle -N zle-line-init
-    zle -N zle-line-finish
-    zle -N _folio_edit
-    zle -F -w $_folio_input _folio_edit
-    """#
 }
