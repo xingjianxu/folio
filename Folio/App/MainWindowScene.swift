@@ -22,6 +22,7 @@ struct MainWindowScene: Scene {
         } defaultValue: {
             UUID()
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 720, height: 480)
         .onChange(of: policy.pendingMenu?.id, initial: true) {
             if let request = policy.pendingMenu {

@@ -21,6 +21,23 @@ struct ToolbarLayoutTests {
         #expect(try ToolbarLayout.decode(JSONEncoder().encode(layout)) == layout)
     }
 
+    @Test func paneNavigationPreservesCustomButtonsAndLeavesMenusIntact() throws {
+        var parent = ToolbarEntry.button(.parent)
+        parent.title = "上级"
+        parent.symbol = "folder"
+        parent.hideUnavailable = true
+        let back = ToolbarEntry.button(.back)
+        let menu = ToolbarEntry(.menu, actions: [.forward, .reverseSort])
+        let space = ToolbarEntry(.space)
+        let split = ToolbarEntry.button(.split)
+        let saved = ToolbarLayout(mode: .both, entries: [parent, menu, space, back, split])
+        let layout = try ToolbarLayout.decode(JSONEncoder().encode(saved))
+        #expect(layout.navigationEntries == [parent, back])
+        #expect(layout.titleBarEntries == [menu, space, split])
+        #expect(layout.entries == saved.entries)
+        #expect(ToolbarLayout().navigationEntries.flatMap(\.actions) == [.back, .forward, .parent])
+    }
+
     @Test func customizedSortButtonKeepsItsTitle() throws {
         var layout = ToolbarLayout()
         var sort = ToolbarEntry.button(.reverseSort)

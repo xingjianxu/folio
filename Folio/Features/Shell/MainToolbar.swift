@@ -1,15 +1,12 @@
 import SwiftUI
 
-struct MainToolbar: ToolbarContent {
+struct MainToolbar: View {
     let layout: PaneLayout
     let context: CommandContext
-    @Binding var pathEdit: PathEdit?
-    let tags: TagSession?
     @Binding var isInspectorPresented: Bool
     @Binding var savingLayout: Bool
     @Binding var removingLayout: LayoutPreset?
     let compact: Bool
-    let availableWidth: CGFloat
     let controls: [ToolbarEntry.Control]?
     let mode: ToolbarLayout.Mode
     let edit: () -> Void
@@ -20,112 +17,58 @@ struct MainToolbar: ToolbarContent {
         ToolbarButtons(context: context, isInspectorPresented: $isInspectorPresented)
     }
 
-    // Reserve a capped title plus the symbol and menu arrow, or just the latter two.
-    private var compactSwitcher: Bool { availableWidth < 490 }
-
-    private var remainingWidth: CGFloat {
-        guard context.spaces != nil else { return availableWidth }
-        return availableWidth - (compactSwitcher ? 54 : 132)
-    }
-
-    private var showsLabels: Bool {
-        remainingWidth >= 740 && SettingsStore.shared.active[.toolbarLabels] == .flag(true)
-    }
-
-    // Leave room for navigation, the trailing icon group and native toolbar insets.
-    private var addressWidth: CGFloat {
-        if let controls {
-            // Custom items can also include text, spacers and user-defined groups.
-            let itemWidth: CGFloat = mode == .icons ? 42 : 108
-            return max(86, remainingWidth - 96 - CGFloat(controls.count) * itemWidth)
-        }
-        let reserve: CGFloat = showsLabels ? 662 : (compact ? 246 : 256)
-        return max(86, remainingWidth - reserve)
-    }
-
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            let pane = layout.activePane
-            let path = SpringNavigation.shared.path(in: pane)
-            BreadcrumbBar(browser: path, edit: $pathEdit)
-                .id(ObjectIdentifier(path))
-                .environment(pane)
-                .environment(layout)
-                .environment(context.spaces)
-                .environment(tags)
-                .frame(width: addressWidth)
-                // Refresh the native item's cached size on resize, keeping the
-                // same field editor (and insertion point) during a live edit.
-                .id(pathEdit == nil ? addressWidth : 0)
-        }
-        if let controls {
-            ToolbarItem(placement: .navigation) { viewMenu }
-            ForEach(controls) { control in
-                let entry = control.entry
-                if entry.kind == .space {
-                    if #available(macOS 26.0, iOS 26.0, *) {
-                        ToolbarSpacer(.flexible, placement: .primaryAction)
-                    } else {
-                        ToolbarItem(placement: .primaryAction) { Spacer(minLength: 16) }
-                    }
-                } else if entry.kind == .divider {
-                    ToolbarItem(placement: .primaryAction) {
-                        HStack { Divider() }.frame(height: 18)
-                    }
-                } else if !control.actions.isEmpty {
-                    ToolbarItem(placement: .primaryAction) { buttons.item(control, mode: mode) }
-                }
-            }
-        } else {
-            if tight {
-                // With both switchers in a narrow window, native inter-item padding
-                // would push the workspace button into the toolbar overflow menu.
-                ToolbarItem(placement: .navigation) {
-                    HStack(spacing: 0) {
-                        ForEach(ToolbarLayout.navigationActions, id: \.self) { action in
-                            standard(action, iconWidth: iconWidth)
+    var body: some View {
+        HStack(spacing: 6) {
+            viewMenu.frame(width: 28)
+            if let controls {
+                ViewThatFits(in: .horizontal) {
+                    customButtons(controls, mode: mode)
+                    if mode != .icons { customButtons(controls, mode: .icons) }
+                    Menu("更多工具", systemImage: "ellipsis.circle") {
+                        ForEach(controls) { control in
+                            if control.entry.kind == .divider {
+                                Divider()
+                            } else if !control.actions.isEmpty {
+                                buttons.item(control, mode: .both)
+                            }
                         }
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 16))
+                    .menuIndicator(.hidden)
+                    .frame(width: 28)
                 }
             } else {
-                ToolbarItemGroup(placement: .navigation) {
-                    ForEach(ToolbarLayout.navigationActions, id: \.self) { action in
-                        standard(action, iconWidth: nil)
-                    }
-                }
+                standard(.split)
+                    .foregroundStyle(layout.isSplit ? Color.accentColor : .primary)
+                    .help(SettingsStore.shared.active.hint(layout.isSplit ? "保留当前栏" : "左右分栏", for: .toggleSplit))
+                standard(.inspector)
+                    .foregroundStyle(isInspectorPresented ? Color.accentColor : .primary)
             }
-            ToolbarItem(placement: .primaryAction) {
-                HStack(spacing: 0) {
-                    viewMenu.menuStyle(.borderlessButton).frame(width: iconWidth)
-                    Divider().frame(height: 18).padding(.horizontal, 3)
-                    standard(.split, iconWidth: iconWidth)
-                        .foregroundStyle(layout.isSplit ? Color.accentColor : .primary)
-                        .help(SettingsStore.shared.active.hint(layout.isSplit ? "保留当前栏" : "左右分栏", for: .toggleSplit))
-                    standard(.inspector, iconWidth: iconWidth)
-                        .foregroundStyle(isInspectorPresented ? Color.accentColor : .primary)
-                }
-                .buttonStyle(.plain)
-                .labelStyle(.iconOnly)
-                .font(.system(size: 16, weight: .regular))
-                .tint(.primary)
+            if let spaces = context.spaces {
+                ToolbarSpaceSwitcher(spaces: spaces, compact: compact)
+                    .fixedSize()
             }
         }
-        if let spaces = context.spaces {
-            let switcher = ToolbarItem(placement: .primaryAction) {
-                ToolbarSpaceSwitcher(spaces: spaces, compact: compactSwitcher)
-            }
-            if #available(macOS 26.1, iOS 27.0, *) {
-                switcher.visibilityPriority(.high)
-            } else {
-                switcher
-            }
-        }
+        .buttonStyle(.borderless)
+        .menuStyle(.borderlessButton)
+        .labelStyle(.iconOnly)
+        .font(.system(size: 15))
+        .tint(.primary)
     }
 
-    private var tight: Bool { remainingWidth < 330 }
-    private var iconWidth: CGFloat { tight ? 25 : (compact ? 32 : 36) }
+    private func customButtons(_ controls: [ToolbarEntry.Control], mode: ToolbarLayout.Mode) -> some View {
+        HStack(spacing: 8) {
+            ForEach(controls) { control in
+                if control.entry.kind == .space {
+                    Spacer(minLength: 16)
+                } else if control.entry.kind == .divider {
+                    Divider().frame(height: 16)
+                } else if !control.actions.isEmpty {
+                    buttons.item(control, mode: mode)
+                }
+            }
+        }
+        .lineLimit(1)
+    }
 
     private var viewMenu: some View {
         Menu("视图", systemImage: "list.bullet") {
@@ -158,11 +101,11 @@ struct MainToolbar: ToolbarContent {
         .accessibilityIdentifier("viewOptions")
     }
 
-    private func standard(_ action: ToolbarAction, iconWidth: CGFloat?) -> some View {
-        let mode: ToolbarLayout.Mode = showsLabels ? .both : .icons
+    private func standard(_ action: ToolbarAction) -> some View {
+        let mode: ToolbarLayout.Mode = !compact && SettingsStore.shared.active[.toolbarLabels] == .flag(true) ? .both : .icons
         let label = action.label(in: layout, inspector: isInspectorPresented)
         return buttons.button(action, title: label.title, symbol: label.symbol,
-                              mode: mode, enabled: action.isAvailable(in: context), iconWidth: iconWidth)
+                              mode: mode, enabled: action.isAvailable(in: context), iconWidth: 28)
     }
 }
 
@@ -171,9 +114,10 @@ struct ToolbarButtons {
     let context: CommandContext
     @Binding var isInspectorPresented: Bool
     var prefix = ""
+    var activate: (() -> Void)?
 
     @ViewBuilder
-    func item(_ control: ToolbarEntry.Control, mode: ToolbarLayout.Mode) -> some View {
+    func item(_ control: ToolbarEntry.Control, mode: ToolbarLayout.Mode, iconWidth: CGFloat? = nil) -> some View {
         let layout = context.layout
         let entry = control.entry
         let label = entry.label(in: layout, inspector: isInspectorPresented)
@@ -192,13 +136,14 @@ struct ToolbarButtons {
             .help(label.title)
         } else if let action = control.actions.first {
             button(action, title: label.title, symbol: label.symbol, mode: mode,
-                   enabled: control.id.enabled.contains(action))
+                   enabled: control.id.enabled.contains(action), iconWidth: iconWidth)
         }
     }
 
     func button(_ action: ToolbarAction, title: String, symbol: String, mode: ToolbarLayout.Mode,
                 enabled: Bool, iconWidth: CGFloat? = nil) -> some View {
         Button {
+            activate?()
             if let command = action.command {
                 command.perform(in: context)
             } else {
@@ -206,7 +151,7 @@ struct ToolbarButtons {
             }
         } label: {
             caption(title, symbol: symbol, mode: mode)
-                .frame(width: mode == .icons ? iconWidth : nil, height: iconWidth == nil ? nil : 32)
+                .frame(width: mode == .icons ? iconWidth : nil, height: iconWidth == nil ? nil : 28)
                 .contentShape(Rectangle())
         }
         .disabled(!enabled)

@@ -17,6 +17,7 @@ struct BrowserFileList: View {
 
     @Environment(\.folioTheme) private var theme
     @Environment(\.folioRowMetrics) private var metrics
+    @Environment(\.paneNavigation) private var navigation
     @Environment(\.showsMultipleBrowserPanes) private var showsMultipleBrowserPanes
     @Environment(PaneLayout.self) private var layout: PaneLayout?
     @Environment(TagSession.self) private var tags: TagSession?
@@ -189,7 +190,8 @@ struct BrowserFileList: View {
                         guard isSource else { return }
                         // A restored task may be installing both native lists this turn.
                         await Task.yield()
-                        if !Task.isCancelled { hasFocus = true }
+                        // Clicking another pane’s address activates it and starts editing in the same turn.
+                        if !Task.isCancelled, navigation?.edit?.browser !== browser { hasFocus = true }
                     }
                     .environment(\.defaultMinListRowHeight, metrics.rowHeight)
                     .sheet(item: $preview, onDismiss: { hasFocus = true }) { session in

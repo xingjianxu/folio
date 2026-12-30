@@ -131,30 +131,26 @@ final class PointerInputUITests: XCTestCase {
         XCTAssertTrue(file.exists)
         blank.doubleClick()
         XCTAssertTrue(file.exists)
-        XCTAssertFalse(window.toolbars.buttons["goBack"].isEnabled)
+        XCTAssertFalse(window.buttons["goBack"].isEnabled)
     }
 
     func testClickAndDoubleClickBesideAddressBarKeepTabCount() {
         let app = launchFolio()
         let window = app.windows.firstMatch
-        let toolbar = window.toolbars.firstMatch
-        let address = toolbar.buttons["editPath"]
-        let view = toolbar.descendants(matching: .any)["viewOptions"].firstMatch
+        let address = window.buttons["editPath"]
         XCTAssertTrue(address.waitForExistence(timeout: 5))
-        XCTAssertTrue(view.exists)
-        XCTAssertLessThan(address.frame.maxX, view.frame.minX, toolbar.debugDescription)
         let blank = address.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: (view.frame.minX - address.frame.maxX) / 2, dy: 0))
+            .withOffset(CGVector(dx: 4, dy: 0))
         let tabs = window.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
         ))
         XCTAssertEqual(tabs.count, 1)
         blank.click()
         XCTAssertEqual(tabs.count, 1)
-        XCTAssertFalse(toolbar.textFields["pathEditor"].exists)
+        XCTAssertFalse(window.textFields["pathEditor"].exists)
         blank.doubleClick()
         XCTAssertEqual(tabs.count, 1)
-        XCTAssertFalse(toolbar.textFields["pathEditor"].exists)
+        XCTAssertFalse(window.textFields["pathEditor"].exists)
     }
 
     func testDoubleClickBlankTabStripAddsTab() {

@@ -4,17 +4,17 @@ import Testing
 
 @MainActor
 struct ExtraToolbarTests {
-    @Test func nativeDefaultsAndLegacyLayoutsDoNotOptIn() throws {
+    @Test func standardDefaultsAndLayoutsWithoutExtrasDoNotOptIn() throws {
         let layout = ToolbarLayout()
-        #expect(layout.usesNativeMain)
+        #expect(layout.usesStandardMain)
         #expect(layout.extra == nil && layout.showsActivity == nil)
-        let old = try ToolbarLayout.decode(Data(#"{"mode":"icons","entries":[]}"#.utf8))
+        let old = try ToolbarLayout.decode(Data(#"{"version":1,"mode":"icons","entries":[]}"#.utf8))
         #expect(old.extra == nil && old.showsActivity == nil)
-        #expect(!old.usesNativeMain)
+        #expect(!old.usesStandardMain)
         var enabled = ToolbarLayout(extra: .init(placement: .left), showsActivity: true)
-        #expect(enabled.usesNativeMain)
+        #expect(enabled.usesStandardMain)
         enabled.entries[0].title = "返回"
-        #expect(!enabled.usesNativeMain)
+        #expect(!enabled.usesStandardMain)
     }
 
     @Test func multiSelectionAndViewConditionsUseCurrentPane() throws {

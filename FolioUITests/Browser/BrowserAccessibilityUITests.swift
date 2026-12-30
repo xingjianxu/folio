@@ -75,7 +75,8 @@ final class BrowserAccessibilityUITests: XCTestCase {
         XCTAssertEqual(window.staticTexts["paneTarget"].label, "目标面板")
         XCTAssertEqual(window.staticTexts["paneTarget"].value as? String, "/示例文件")
         let paths = window.buttons.matching(identifier: "editPath").allElementsBoundByIndex
-        XCTAssertEqual(paths.compactMap { $0.value as? String }, ["/设计项目/画册"])
+        XCTAssertEqual(paths.sorted { $0.frame.midX < $1.frame.midX }.compactMap { $0.value as? String },
+                       ["/示例文件", "/设计项目/画册"])
         captureWindow(window, named: "T028 工作空间恢复到右栏旅行照片")
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(title.waitForExistence(timeout: 3), window.debugDescription)
@@ -93,13 +94,14 @@ final class BrowserAccessibilityUITests: XCTestCase {
         let marker = window.descendants(matching: .any)["activePaneMarker"]
         XCTAssertTrue(marker.waitForExistence(timeout: 3), window.debugDescription)
         let editors = window.buttons.matching(identifier: "editPath").allElementsBoundByIndex
-        XCTAssertEqual(editors.count, 1)
-        window.outlines["目标面板文件列表"].outlineRows.firstMatch.click()
-        window.buttons["editPath"].click()
+        XCTAssertEqual(editors.count, 2)
+        let left = editors.min { $0.frame.midX < $1.frame.midX }
+        XCTAssertTrue(left?.isHittable == true)
+        left?.click()
         let field = window.textFields["pathEditor"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(field.waitForExistence(timeout: 3), window.debugDescription)
         app.typeText("abc")
-        XCTAssertTrue((field.value as? String)?.contains("abc") == true)
+        XCTAssertEqual(field.value as? String, "abc", window.debugDescription)
         XCTAssertFalse(window.staticTexts["filterQuery"].exists)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(field.waitForNonExistence(timeout: 3))

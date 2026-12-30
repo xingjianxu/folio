@@ -54,7 +54,9 @@ struct ToolbarEditor: View {
             } else {
                 ToolbarEntriesEditor(mode: $draft.mode, entries: $draft.entries)
             }
-            Text("拖动列表项调整顺序。“视图”菜单始终保留，面板设置优先于空间设置。")
+            Text(editingExtra
+                 ? "拖动列表项调整顺序。面板设置优先于空间设置。"
+                 : "拖动调整顺序。导航按钮显示在各面板的地址栏旁，其他工具和“视图”菜单在标题栏。")
                 .foregroundStyle(.secondary)
             if store.readError {
                 Text("无法读取工具栏配置。请检查 toolbars.json 并重新启动。").foregroundStyle(.red)

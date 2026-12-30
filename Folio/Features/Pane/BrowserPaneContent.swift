@@ -5,6 +5,7 @@ struct BrowserPaneContent: View {
     let layout: PaneLayout
     @State private var compactActions = false
     @FocusState private var browserFocused: Bool
+    @Environment(\.paneNavigation) private var navigation
     @Environment(\.folioTheme) private var theme
     @Environment(SpaceSwitcher.self) private var spaces: SpaceSwitcher?
     #if os(macOS)
@@ -57,6 +58,10 @@ struct BrowserPaneContent: View {
                 }
             }
             if !integrated { Divider() }
+            if let navigation {
+                PaneNavigationBar(pane: pane, layout: layout, navigation: navigation, compact: compactActions)
+                    .zIndex(1)
+            }
             if pane.selectedTab.peek != nil {
                 PeekBar(pane: pane, layout: layout)
                 Divider()
