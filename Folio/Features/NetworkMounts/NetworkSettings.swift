@@ -131,6 +131,7 @@ private struct ConnectionEditor: View {
     @State private var hosts = [String]()
     @State private var query = ""
     @State private var discovery = SMBDiscovery()
+    @State private var discovering = false
     @State private var failure: String?
     @State private var saving = false
 
@@ -198,7 +199,12 @@ private struct ConnectionEditor: View {
 
     private var discoveryPicker: some View {
         Group {
-            if let failure = discovery.failure { Text(failure).foregroundStyle(.secondary) }
+            if !discovering {
+                Button("发现附近的 SMB 设备", systemImage: "network") {
+                    discovering = true
+                    discovery.start()
+                }
+            } else if let failure = discovery.failure { Text(failure).foregroundStyle(.secondary) }
             else {
                 Picker("附近的设备", selection: Binding(get: { draft.host }, set: { host in
                     if let server = discovery.servers.first(where: { $0.host == host }) {
@@ -210,7 +216,7 @@ private struct ConnectionEditor: View {
                     ForEach(discovery.servers.filter { $0.host != draft.host }) { Text($0.name).tag($0.host) }
                 }
             }
-        }.onAppear { discovery.start() }.onDisappear { discovery.stop() }
+        }.onDisappear { discovery.stop(); discovering = false }
     }
 
     private var sshPicker: some View {

@@ -110,6 +110,11 @@ struct NetworkMountTests {
             counters[value] = nil
             #expect(throws: MountFailure.self) { try FTPControl.Queue(["diskCache": counters]) }
         }
+        let stats = ["diskCache": ["uploadsQueued": 0, "uploadsInProgress": 0, "erroredFiles": 0]]
+        let retry = try FTPControl.Queue(stats, jobs: [["tries": 1, "uploading": false]])
+        #expect(!retry.idle && retry.errors == 1)
+        let uploading = try FTPControl.Queue(stats, jobs: [["tries": 1, "uploading": true]])
+        #expect(!uploading.idle && uploading.errors == 0)
         #expect(throws: MountFailure.self) { try FTPControl.Queue([:]) }
         let spec = NetworkConnection(profile: UUID(), kind: .ftp, host: "ftp.invalid", user: "test")
         let remote = FTPControl(spec)
@@ -139,6 +144,40 @@ struct NetworkMountTests {
         #expect(try Data(contentsOf: file) == data)
     }
 
+    @Test func refusesToRemoveLiveSocketThenRecoversAfterCrash() throws {
+        let control = FTPControl(NetworkConnection(profile: UUID(), kind: .ftp, host: "test", guest: true))
+        _ = try control.arguments()
+        defer { _ = control.retireIfUnused() }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(fd >= 0)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) {
+            $0.copyBytes(from: control.socket.path.utf8CString.map(UInt8.init(bitPattern:)))
+        }
+        let result = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        try #require(result == 0 && listen(fd, 2) == 0)
+        #expect(!control.socket.removeIfOrphaned())
+        close(fd)
+        #expect(control.retireIfUnused())
+        #expect(!FileManager.default.fileExists(atPath: control.directory))
+    }
+
+    @Test func publishingEditKeepsExecutablePermissions() throws {
+        _ = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "executable")
+        try Data("old".utf8).write(to: file)
+        try #require(chmod(file.path, 0o755) == 0)
+        let version = try LocalFiles.version(at: file)
+        #expect(try FileTransfer.write(Data("new".utf8), to: file, replacing: version))
+        #expect(try LocalFiles.metadata(file).st_mode & 0o777 == 0o755)
+    }
+
     private final class Provider: NetworkMountProvider {
         var count = 0
         var volumes = [String: VolumeReceipt]()
@@ -151,6 +190,42 @@ struct NetworkMountTests {
             return [path]
         }
         func unmount(_ volume: VolumeReceipt) async throws { volumes[volume.path] = nil }
+    }
+
+    @Test func coldStartProtectsReusedSMBPathBeforeFirstWrite() throws {
+        let settings = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let spec = try NetworkConnection(profile: settings.active.id, host: "server").validated()
+        let original = VolumeReceipt(path: "/Volumes/" + UUID().uuidString, identity: "old")
+        let current = VolumeReceipt(path: original.path, identity: "new")
+        var catalog = NetworkCatalog(directory: root)
+        try catalog.update(spec.id, to: .init(connection: spec, receipt: original))
+        let mounts = NetworkMounts(directory: root, settings: settings, volumes: { [current.path: current] })
+        #expect(mounts.volume(spec.id) == nil)
+        #expect(throws: MountFailure.self) {
+            try NetworkVolumes.check(current.url.appending(path: "doc"), writing: true)
+        }
+    }
+
+    @Test func catalogWriteFailureStillAllowsEjectingNewVolume() async throws {
+        let settings = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let provider = Provider()
+        let mounts = NetworkMounts(directory: root, settings: settings, provider: provider,
+                                   volumes: { provider.volumes })
+        let spec = try NetworkConnection(profile: settings.active.id, kind: .sftp, host: "work").validated()
+        try await mounts.save(spec, password: nil)
+        try Data("changed".utf8).write(to: root.appending(path: "network-connections.json"))
+        mounts.connect(spec)
+        while mounts.busy(spec.id) { await Task.yield() }
+        #expect(mounts.messages[spec.id]?.contains("未能保存") == true)
+        #expect(mounts.volume(spec.id) != nil)
+        #expect(!mounts.canTerminate)
+        mounts.disconnect(spec)
+        while mounts.busy(spec.id) { await Task.yield() }
+        #expect(mounts.volume(spec.id) == nil)
+        #expect(provider.volumes.isEmpty)
+        #expect(mounts.canTerminate)
     }
 
     @Test func duplicateConnectCancelReopenAndReusedMountPath() async throws {
@@ -167,6 +242,7 @@ struct NetworkMountTests {
         mounts.connect(spec)
         mounts.connect(spec)
         while provider.count == 0 { await Task.yield() }
+        #expect(!mounts.canTerminate)
         mounts.cancel(spec.id)
         while mounts.busy(spec.id) { await Task.yield() }
         #expect(provider.count == 1)
@@ -176,6 +252,7 @@ struct NetworkMountTests {
         while mounts.busy(spec.id) { await Task.yield() }
         let reopened = manager()
         #expect(reopened.volume(spec.id) != nil)
+        #expect(reopened.canTerminate)
         #expect(provider.count == 2)
         await #expect(throws: MountFailure.self) { try await reopened.remove(spec) }
         provider.volumes[spec.mountPath] = .init(path: spec.mountPath, identity: "another-device")

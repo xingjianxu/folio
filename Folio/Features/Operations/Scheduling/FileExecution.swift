@@ -188,8 +188,8 @@ extension FileScheduler {
             return Output(url: target)
         case .saveEdit:
             guard let target, let data = edits[job.id], let original = job.versions[index] else { throw stale }
-            try FileTransfer.write(data, to: target, replacing: original)
-            return Output(url: target)
+            let preserved = try FileTransfer.write(data, to: target, replacing: original)
+            return Output(url: target, preserved: preserved)
         case .trash:
             return Output(url: try moveToTrash(LocalFiles.resolve(input)))
         case .permanentDelete:

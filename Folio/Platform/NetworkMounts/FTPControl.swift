@@ -5,13 +5,16 @@ struct FTPControl {
         let uploads: Int
         let errors: Int
         var idle: Bool { uploads == 0 && errors == 0 }
-        init(_ json: [String: Any]) throws {
+        init(_ json: [String: Any], jobs: [[String: Any]] = []) throws {
             guard let cache = json["diskCache"] as? [String: Any],
                   let queued = cache["uploadsQueued"] as? Int,
                   let active = cache["uploadsInProgress"] as? Int,
                   let failed = cache["erroredFiles"] as? Int else { throw MountFailure.pending }
-            uploads = queued + active
-            errors = failed
+            uploads = max(queued + active, jobs.count)
+            errors = failed + jobs.filter { job in
+                let tries = job["tries"] as? Int ?? 0
+                return tries > 1 || (tries == 1 && job["uploading"] as? Bool == false)
+            }.count
         }
     }
 
@@ -58,7 +61,7 @@ struct FTPControl {
             guard (root["item"] as? [String: Any])?["IsDir"] as? Bool == true else { throw MountFailure.offline }
         } catch { throw MountFailure("FTP 登录失败。请检查地址、端口、账号、远程目录及 TLS 证书。") }
         try Task.checkCancellation()
-        let vfs: [String: Any] = ["CacheMode": "writes", "WriteBack": 0, "ReadOnly": spec.readOnly,
+        let vfs: [String: Any] = ["CacheMode": "writes", "WriteBack": 500_000_000, "ReadOnly": spec.readOnly,
                                   "DirCacheTime": 3_000_000_000, "Umask": 0o077]
         let optionsForMount: [String: Any] = ["ExtraOptions": MountTools.backend, "VolumeName": spec.name]
         do {
@@ -67,7 +70,12 @@ struct FTPControl {
         } catch { throw MountTools.mountError }
     }
 
-    func queue() throws -> Queue { try Queue(socket.post("vfs/stats", timeout: 4)) }
+    func queue() throws -> Queue {
+        let stats = try socket.post("vfs/stats", timeout: 4)
+        guard let jobs = try socket.post("vfs/queue", timeout: 4)["queue"] as? [[String: Any]]
+        else { throw MountFailure.pending }
+        return try Queue(stats, jobs: jobs)
+    }
 
     func waitForUploads() throws {
         for _ in 0..<300 {
@@ -115,17 +123,29 @@ struct FTPControl {
     /// controller when its own mount list is empty and no writes remain.
     func retireIfUnused() -> Bool {
         if let mounts = try? socket.post("mount/listmounts", timeout: 2)["mountPoints"] as? [Any] {
-            guard mounts.isEmpty, (try? queue())?.idle != false else { return false }
-            stop()
-            return true
+            guard mounts.isEmpty,
+                  let active = try? socket.post("vfs/list", timeout: 2)["vfses"] as? [String],
+                  active.isEmpty || (try? queue())?.idle == true else { return false }
+            return stop()
         }
-        // A socket that stopped responding may still be flushing data.
+        return cleanOrphan()
+    }
+
+    private func cleanOrphan() -> Bool {
+        var folder = stat()
+        guard lstat(directory, &folder) == 0 else { return errno == ENOENT }
+        guard folder.st_mode & S_IFMT == S_IFDIR, folder.st_uid == getuid(), folder.st_mode & 0o077 == 0,
+              socket.removeIfOrphaned() else { return false }
         return rmdir(directory) == 0 || errno == ENOENT
     }
 
-    func stop() {
+    @discardableResult
+    func stop() -> Bool {
         _ = try? socket.post("core/quit", timeout: 2)
-        unlink(socket.path)
-        rmdir(directory)
+        for _ in 0..<25 {
+            if cleanOrphan() { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return false
     }
 }

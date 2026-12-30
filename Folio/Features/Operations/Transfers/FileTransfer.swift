@@ -86,7 +86,8 @@ enum FileTransfer {
         guard unlink(work.path) == 0 else { throw LocalFiles.error() }
     }
 
-    static func write(_ data: Data, to target: URL, replacing expected: String? = nil) throws {
+    @discardableResult
+    static func write(_ data: Data, to target: URL, replacing expected: String? = nil) throws -> Bool {
         let remote = try NetworkVolumes.check(target, writing: true)
         let temporary = staging(at: target)
         let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -96,12 +97,17 @@ enum FileTransfer {
         let staged = try StagingEntry(temporary)
         defer { staged.cleanUp() }
         try file.write(contentsOf: data)
-        if expected != nil && remote == nil {
-            guard try fchmod(fd, LocalFiles.metadata(target).st_mode & 0o777) == 0 else { throw LocalFiles.error() }
+        var preserved = true
+        if expected != nil {
+            let permissions = try LocalFiles.metadata(target).st_mode & 0o777
+            if fchmod(fd, permissions) != 0 && remote == nil { throw LocalFiles.error() }
+            var written = stat()
+            preserved = fstat(fd, &written) == 0 && written.st_mode & 0o777 == permissions
         }
         try file.synchronize()
         try file.close()
         try publish(temporary, to: target, replacing: expected)
+        return preserved
     }
 
     /// Resolve intermediate creation components relative to open directory

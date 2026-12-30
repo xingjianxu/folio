@@ -160,7 +160,8 @@ extension FileScheduler {
             url = target
         }
         let network = try NetworkVolumes.check(url, writing: true)
-        let defaultBackup: UInt64? = network == nil ? nil : 7 * 86_400_000
+        let protectReplacement = network != nil && ![.trash, .permanentDelete].contains(job.kind)
+        let defaultBackup: UInt64? = protectReplacement ? 7 * 86_400_000 : nil
         guard let duration = retention(for: url)?.1 ?? defaultBackup,
               try LocalFiles.resource(at: url, source: source).address.local.kind == .file else { return }
         job.safety[index] = try makeBackup(of: url, duration: duration)

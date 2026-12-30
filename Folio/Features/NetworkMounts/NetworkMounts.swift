@@ -32,6 +32,7 @@ final class NetworkMounts {
     private let volumes: () -> [String: VolumeReceipt]
     private var catalog: NetworkCatalog
     private var mounted = [UUID: VolumeReceipt]()
+    private var unsaved = [UUID: VolumeReceipt]()
     private var tasks = [UUID: Task<Void, Never>]()
     private var saving = Set<UUID>()
     private(set) var disconnecting = Set<UUID>()
@@ -41,6 +42,9 @@ final class NetworkMounts {
     var showSettings = false
     weak var browser: BrowserState?
     var unreadable: Bool { catalog.unreadable }
+    var canTerminate: Bool {
+        tasks.isEmpty && saving.isEmpty && unsaved.keys.allSatisfy { mounted[$0] == nil }
+    }
 
     init(directory: URL, settings: SettingsStore, provider: any NetworkMountProvider = SystemMountProvider(),
          volumes: @escaping () -> [String: VolumeReceipt] = VolumeReceipt.current) {
@@ -59,16 +63,18 @@ final class NetworkMounts {
     func refresh() {
         let current = volumes()
         var live = [UUID: VolumeReceipt]()
+        var entries = [String: NetworkVolumes.Entry]()
         for record in catalog.records {
-            guard let volume = record.receipt else { continue }
-            let spec = record.connection
-            if current[volume.path] == volume {
-                live[record.id] = volume
-                NetworkVolumes.register(.init(connection: spec, volume: volume))
-            } else if current[volume.path] == nil {
-                NetworkVolumes.register(.init(connection: spec, volume: volume))
+            guard let volume = unsaved[record.id] ?? record.receipt else { continue }
+            // Guard a reused SMB path even on a cold start. A live receipt takes precedence
+            // over an older connection in another profile that used the same mount point.
+            let matches = current[volume.path] == volume
+            if matches { live[record.id] = volume }
+            if matches || entries[volume.path] == nil {
+                entries[volume.path] = .init(connection: record.connection, volume: volume)
             }
         }
+        for entry in entries.values { NetworkVolumes.register(entry) }
         if mounted != live { mounted = live }
         let detected = MountTools()
         if detected != tools { tools = detected }
@@ -151,10 +157,18 @@ final class NetworkMounts {
                 guard let path = paths.first, let volume = current[path], volume.valid,
                       spec.kind == .smb || path == spec.mountPath else { throw MountFailure.offline }
                 let record = NetworkCatalog.Record(connection: spec, receipt: volume)
-                try catalog.update(spec.id, to: record)
+                do {
+                    try catalog.update(spec.id, to: record)
+                    unsaved[spec.id] = nil
+                    if paths.count > 1 { messages[spec.id] = "其余共享已列在侧边栏的网络位置。" }
+                } catch {
+                    // Mount succeeded independently of the catalog write. Keep the volume
+                    // manageable until it is safely ejected, including FTP queue checks.
+                    unsaved[spec.id] = volume
+                    messages[spec.id] = "已连接，但未能保存卷信息。请在退出 Folio 前卸载并检查连接文件。"
+                }
                 refresh()
                 if let target, connections.contains(spec) { open(spec, in: target) }
-                if paths.count > 1 { messages[spec.id] = "其余共享已列在侧边栏的网络位置。" }
             } catch is CancellationError {
             } catch { messages[spec.id] = error.localizedDescription }
         }
@@ -205,7 +219,9 @@ final class NetworkMounts {
                 else { throw MountFailure.busy }
                 try await provider.unmount(volume)
                 guard volumes()[volume.path] != volume else { throw MountFailure.busy }
-                if let ftp { await Task.detached { ftp.stop() }.value }
+                if let ftp, !(await Task.detached { ftp.stop() }.value) {
+                    messages[id] = "卷已卸载，仍在等待 FTP 控制服务退出。"
+                }
                 if spec.kind != .smb { rmdir(volume.path) }
                 queues[id] = nil
             } catch { messages[id] = error.localizedDescription }

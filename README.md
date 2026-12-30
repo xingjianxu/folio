@@ -34,7 +34,7 @@ brew install --cask sshfs-mac
 brew install gromgit/fuse/rclone-mac
 ```
 
-macOS 26 及以上使用 [macFUSE 的 FSKit 后端](https://github.com/macfuse/macfuse/wiki/FUSE-Backends)。请按系统提示允许安装并启用文件系统扩展。旧系统需要已获准加载的 macFUSE 驱动。SMB 发现需要本地网络权限，读取挂载目录还可能需要网络卷权限。
+macOS 26 及以上使用 [macFUSE 的 FSKit 后端](https://github.com/macfuse/macfuse/wiki/FUSE-Backends)。请按系统提示允许安装并启用文件系统扩展。使用 FSKit 只读挂载需要 macOS 26.4 及以上与 [macFUSE 5.5](https://github.com/macfuse/macfuse/releases/tag/macfuse-5.5.0) 或更高版本。旧系统需要已获准加载的 macFUSE 驱动。SMB 发现需要本地网络权限，读取挂载目录还可能需要网络卷权限。
 
 ### 准备命令行环境
 

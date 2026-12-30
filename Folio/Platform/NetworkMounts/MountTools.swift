@@ -52,6 +52,11 @@ struct MountTools: Equatable {
     @concurrent
     func connect(_ spec: NetworkConnection, password: String?) async throws -> [String] {
         let tool = try executable(for: spec.kind)
+        if spec.readOnly && !Self.backend.isEmpty {
+            guard #available(macOS 26.4, *) else {
+                throw MountFailure("FSKit 只读挂载需要 macOS 26.4 或更高版本。")
+            }
+        }
         try Task.checkCancellation()
         let path = spec.mountPath
         guard VolumeReceipt.current()[path] == nil else { throw MountFailure("此路径已有其他挂载。") }

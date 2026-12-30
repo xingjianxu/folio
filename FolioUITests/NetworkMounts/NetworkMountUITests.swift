@@ -13,7 +13,9 @@ final class NetworkMountUITests: XCTestCase {
         app.menuBars.menuBarItems["浏览"].click()
         app.menuItems["网络连接…"].firstMatch.click()
         let window = app.settingsWindow
-        XCTAssertTrue(window.buttons["network-add"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(window.waitForExistence(timeout: 8))
+        app.activate()
+        XCTAssertTrue(window.buttons["network-add"].wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
         window.buttons["network-add"].click()
         let host = app.textFields["network-host"]
         XCTAssertTrue(host.waitForExistence(timeout: 6), app.debugDescription)
@@ -29,7 +31,7 @@ final class NetworkMountUITests: XCTestCase {
         let reopened = app.settingsWindow
         reopened.selectSettingsPage("网络连接")
         let edit = reopened.buttons["network-edit-test.invalid"]
-        XCTAssertTrue(edit.waitForExistence(timeout: 6), reopened.debugDescription)
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 8), reopened.debugDescription)
         edit.click()
         XCTAssertTrue(host.waitForExistence(timeout: 4))
         XCTAssertEqual(host.value as? String, "test.invalid")

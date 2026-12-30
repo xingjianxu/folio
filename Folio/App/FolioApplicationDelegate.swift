@@ -24,6 +24,14 @@ final class FolioApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard EditableSourceText.canTerminate(), ImageEditActivity.canTerminate() else { return .terminateCancel }
         guard !FolioConfiguration.usesSamples else { return .terminateNow }
+        guard FolioContext.shared.network.canTerminate else {
+            let alert = NSAlert()
+            alert.messageText = "网络连接尚未处理完毕"
+            alert.informativeText = "请先完成或取消正在进行的连接操作，并卸载未能保存卷信息的连接。其他已挂载的卷会保留。"
+            alert.addButton(withTitle: "好")
+            alert.runModal()
+            return .terminateCancel
+        }
         let operations = FolioContext.shared.operations
         if operations.hasActiveJobs || TerminalSession.hasRunningShells {
             if !FolioConfiguration.isTesting || ProcessInfo.processInfo.arguments.contains("--test-quit-confirmation") {
