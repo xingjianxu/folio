@@ -3,27 +3,72 @@ import XCTest
 
 final class BrowserStatusBarUITests: XCTestCase {
     @MainActor
-    func testSourceFolderUsesNeutralColorInBothAppearances() throws {
-        for mode in ["light", "dark"] {
+    func testStatusBarFolderOutlineAndButtonSpacing() throws {
+        continueAfterFailure = false
+        for (mode, showsTags) in [("light", true), ("dark", true), ("light", false)] {
             let fixture = try LiveBrowserFixture()
             defer { fixture.cleanUp() }
             try fixture.start()
-            let settings = #"{"version":1,"values":{"appearance.mode":"\#(mode)","appearance.accent":"blue"}}"#
+            let settings = """
+            {"version":1,"values":{"appearance.mode":"\(mode)","appearance.accent":"blue",
+              "layout.sidebarTagRules":\(showsTags)}}
+            """
             try Data(settings.utf8).write(to: fixture.data.appending(path: "settings.json"))
             let app = fixture.launch()
             defer { app.terminate() }
             let window = app.windows.firstMatch
             let folder = window.menuButtons["paneDirection"]
             XCTAssertTrue(folder.waitForExistence(timeout: 5))
-            captureWindow(window, named: "源面板文件夹 \(mode)")
+            XCTAssertEqual(window.buttons["statusTagRules"].exists, showsTags)
+            let ids = (showsTags ? ["statusTagRules"] : [])
+                + ["toggleTerminal", "shelfStatus", "inboxButton", "jobStatus"]
+            let buttons = [folder] + ids.map { window.buttons[$0] }
+            let scenario = "\(mode) 规则打标\(showsTags ? "显示" : "隐藏")"
+            captureWindow(window, named: "状态栏 \(scenario)")
+            try checkStatusIcons(buttons, in: window, scenario: scenario)
+        }
+    }
 
-            // The solid center must be neutral and distinct from the bar behind it.
-            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: folder.screenshot().pngRepresentation))
-            let center = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)
-            let color = try XCTUnwrap(center?.usingColorSpace(.sRGB))
-            let background = try XCTUnwrap(bitmap.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB))
-            XCTAssertGreaterThan(abs(color.brightnessComponent - background.brightnessComponent), 0.2, mode)
-            XCTAssertLessThan(color.saturationComponent, 0.1, "\(mode) 文件夹颜色 \(color)")
+    @MainActor
+    private func checkStatusIcons(_ buttons: [XCUIElement], in window: XCUIElement, scenario: String) throws {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: window.screenshot().pngRepresentation))
+        let frame = window.frame
+        let scale = CGFloat(bitmap.pixelsWide) / frame.width
+        let rects = buttons.map {
+            $0.frame.offsetBy(dx: -frame.minX, dy: -frame.minY)
+                .applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+        }
+        let folder = try XCTUnwrap(rects.first)
+        XCTAssertFalse(folder.isEmpty, scenario)
+        let background = try XCTUnwrap(bitmap.colorAt(x: Int(folder.minX), y: Int(folder.midY))?.usingColorSpace(.sRGB))
+        func contrast(_ color: NSColor) -> CGFloat {
+            abs(color.brightnessComponent - background.brightnessComponent)
+        }
+
+        let row = try (Int(folder.minX)..<Int(folder.maxX)).map { x in
+            try XCTUnwrap(bitmap.colorAt(x: x, y: Int(folder.midY))?.usingColorSpace(.sRGB))
+        }
+        let center = row.count / 2
+        XCTAssertLessThan(contrast(row[center]), 0.05, scenario)
+        for side in [row[..<center], row[center...]] {
+            let edge = try XCTUnwrap(side.max { contrast($0) < contrast($1) })
+            XCTAssertGreaterThan(contrast(edge), 0.2, scenario)
+            XCTAssertLessThan(edge.saturationComponent, 0.1, scenario)
+        }
+
+        // Measure the visible edges, since the menu and buttons have different native insets.
+        let spans = try rects.map { rect in
+            let columns = (Int(rect.minX)..<Int(rect.maxX)).filter { x in
+                (Int(rect.minY)..<Int(rect.maxY)).contains { y in
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                    return contrast(color) > 0.1
+                }
+            }
+            return try XCTUnwrap(columns.first)...XCTUnwrap(columns.last)
+        }
+        for (index, (left, right)) in zip(spans, spans.dropFirst()).enumerated() {
+            let gap = CGFloat(right.lowerBound - left.upperBound - 1) / scale
+            XCTAssertEqual(gap, 12, accuracy: 1.5, "\(scenario) 第 \(index + 1) 处间距")
         }
     }
 
