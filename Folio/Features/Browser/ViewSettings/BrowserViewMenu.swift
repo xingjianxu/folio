@@ -98,6 +98,23 @@ struct BrowserViewMenu: View {
             } message: {
                 Text(errorMessage ?? "")
             }
+        } else if let session = (browser as? BrowserState)?.archive {
+            Menu {
+                BrowserArrangementMenu(target: session.list)
+                if session.list.viewKind == .list {
+                    Button("列表列设置…") { editingColumns = true }
+                }
+            } label: {
+                Label("文件视图", systemImage: "rectangle.stack").labelStyle(.iconOnly)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 28, height: 28)
+            .help("文件视图")
+            .accessibilityIdentifier(identifier)
+            .sheet(isPresented: $editingColumns) {
+                BrowserListColumnEditor(browser: session.list)
+            }
         } else if let state = browser as? BrowserState, state.flatOptions != nil {
             Menu {
                 Picker("平铺视图", selection: Binding(get: { state.flatMasonry }, set: { state.flatMasonry = $0 })) {

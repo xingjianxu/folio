@@ -92,13 +92,13 @@ struct BrowserCommands: Commands {
             button(.forward)
             button(.parent)
             Divider()
-            if let window = context?.browser.directory?.window,
+            if let window = context?.displayedList.directory?.window,
                window.total > DirectoryWindow.selectionLimit {
                 Text("反选及条件选择限 \(DirectoryWindow.selectionLimit) 项以内")
             }
             if let pane = context?.layout?.activePane {
                 Menu("选择模式") { SelectionModePicker(pane: pane) }
-                    .disabled(context?.acceptsCommands != true)
+                    .disabled(context?.acceptsBrowserCommands != true)
             }
             button(.selectAll)
             button(.selection(.invert))

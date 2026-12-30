@@ -5,9 +5,8 @@ import Foundation
 /// observed versions. Materialized nested and multipart inputs are private.
 actor LocalArchives {
     struct Member {
-        let file: FolioResource
+        var file: FolioResource
         let path: String
-        var locked: Bool
     }
 
     final class Catalog {
@@ -23,7 +22,6 @@ actor LocalArchives {
         let version: UInt64
         var members: [String: Member] = [:]
         var children: [String: [String]] = [:]
-        var packedSizes: [String: UInt64] = [:]
 
         init(id: String, url: URL, original: [URL: String], depth: Int, used: UInt64, temporary: URL? = nil) {
             self.id = id
@@ -63,13 +61,16 @@ actor LocalArchives {
         let reader = try catalog.reader(password: password)
         catalog.encoding = reader.format == "ZIP" ? reader.encoding.rawValue : "Unicode"
         var entries = [String: ArchiveReader.Entry]()
+        var sharedBlocks = Set<UInt32>()
         var layout = ArchiveLayout()
         var editable = writable
         while let item = try reader.next() {
             try layout.insert(item.path, folder: item.directory)
             if item.locked || (!item.directory && !item.readable) { editable = false }
+            // 7-Zip reports a solid block's total size on its first member
+            // and no size on subsequent members. None has an individual size.
+            if let block = item.block, item.packed == nil { sharedBlocks.insert(block) }
             entries[item.path] = item
-            catalog.packedSizes[item.path] = item.packed
         }
         catalog.format = reader.format
         guard !catalog.format.isEmpty else { throw ArchiveReader.invalid }
@@ -88,17 +89,23 @@ actor LocalArchives {
             file.address.archiveMember.archiveID = catalog.id
             file.address.archiveMember.member = Data(full.utf8)
             file.displayName = path.isEmpty ? name : (path as NSString).lastPathComponent
+            file.isHidden = file.displayName.hasPrefix(".")
             file.capabilities.list = folder
             file.capabilities.read = entries[path]?.readable == true || folder
             file.capabilities.write = editable
-            if !folder { file.sizeBytes = entries[path]?.size ?? 0 }
-            catalog.members[path] = Member(file: file, path: path, locked: reader.headerEncrypted || entries[path]?.locked == true)
+            if let modified = entries[path]?.modifiedUnixMillis { file.modifiedUnixMillis = modified }
+            if !folder, let entry = entries[path] {
+                file.sizeBytes = entry.size
+                if entry.block.map(sharedBlocks.contains) != true { file.archivePackedBytes = entry.packed }
+            }
+            file.archiveEncrypted = reader.headerEncrypted || entries[path]?.locked == true
+            catalog.members[path] = Member(file: file, path: path)
             if !path.isEmpty { catalog.children[(path as NSString).deletingLastPathComponent, default: []].append(path) }
         }
         for item in entries.values where item.locked {
             var parent = (item.path as NSString).deletingLastPathComponent
             while true {
-                catalog.members[parent]?.locked = true
+                catalog.members[parent]?.file.archiveEncrypted = true
                 if parent.isEmpty { break }
                 parent = (parent as NSString).deletingLastPathComponent
             }
@@ -116,7 +123,7 @@ actor LocalArchives {
         for outer in catalogs.values {
             guard let member = outer.members.values.first(where: { $0.file.id.objectID == (originID ?? id) }) else { continue }
             try outer.verify()
-            guard outer.depth < 3, !member.locked, member.file.hasSizeBytes,
+            guard outer.depth < 3, member.file.archiveEncrypted == false, member.file.hasSizeBytes,
                   member.file.sizeBytes <= (128 << 20) - outer.used else { throw DirectoryFailure(.unsupported) }
             let bytes = try outer.reader().read(member.path, limit: (128 << 20) - outer.used)
             let temp = URL.temporaryDirectory.appending(path: "folio-nested-\(UUID().uuidString)")
@@ -179,10 +186,8 @@ actor LocalArchives {
         inspection.format = catalog.format
         inspection.encoding = catalog.encoding
         inspection.encodingChoice = catalog.choice
-        inspection.requiresPassword = item.locked
-        if let packed = catalog.packedSizes[item.path], item.file.sizeBytes > 0 {
-            inspection.compressionRatio = Double(packed) / Double(item.file.sizeBytes)
-        }
+        inspection.requiresPassword = item.file.archiveEncrypted == true
+        if let ratio = item.file.archiveCompressionRatio { inspection.compressionRatio = ratio }
         if preview {
             inspection.content = try catalog.reader(password: password).read(item.path, limit: 3 << 20)
             try catalog.verify()
@@ -199,17 +204,16 @@ actor LocalArchives {
               !query.window.hasExpectedVersion || query.window.expectedVersion == catalog.version else {
             throw DirectoryFailure(.staleResult)
         }
+        let filter = try DirectoryFilter(query, at: nil)
         let children = (catalog.children[path] ?? []).compactMap { catalog.members[$0]?.file }
-            .filter { query.query.text.isEmpty || $0.displayName.localizedStandardContains(query.query.text) }
-            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == (query.order == .ascending ? .orderedAscending : .orderedDescending) }
+            .compactMap(filter.match)
+            .sorted { $0.resource.displayName.localizedStandardCompare($1.resource.displayName) == (query.order == .ascending ? .orderedAscending : .orderedDescending) }
         var page = FolioDirectoryPage()
         page.directory = folder.file
         page.version = catalog.version
         page.total = Int64(children.count)
         page.offset = min(page.total, query.window.offset)
-        page.entries = children.dropFirst(Int(page.offset)).prefix(Int(query.window.limit)).map { file in
-            .with { $0.resource = file; $0.matched = true }
-        }
+        page.entries = Array(children.dropFirst(Int(page.offset)).prefix(Int(query.window.limit)))
         return page
     }
 

@@ -333,6 +333,15 @@ struct FolioResource: ModelValue {
     }
     var hasModifiedUnixMillis: Bool { _modifiedUnixMillis != nil }
     var isHidden: Bool = false
+
+    // Only archive listings supply these values. Some solid archives do
+    // not report a separate packed size for each file.
+    var archivePackedBytes: UInt64?
+    var archiveEncrypted: Bool?
+    var archiveCompressionRatio: Double? {
+        guard let archivePackedBytes, sizeBytes > 0 else { return nil }
+        return Double(archivePackedBytes) / Double(sizeBytes)
+    }
 }
 
 struct FolioNameQuery: ModelValue {

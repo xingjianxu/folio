@@ -38,9 +38,8 @@ struct ArchiveBrowser: View {
     @Bindable var session: ArchiveSession
     @Environment(PaneLayout.self) private var layout: PaneLayout?
     @Environment(ShelfSession.self) private var shelf: ShelfSession?
-    @State private var details: FolioArchiveInspection?
     @State private var headerPassword = ""
-    @FocusState private var memberListFocused: Bool
+    @FocusState private var filterFocused: Bool
 
     var body: some View {
         let filterRequest = session.filterRequest
@@ -62,20 +61,24 @@ struct ArchiveBrowser: View {
                 }
                 Spacer()
             } else {
-                ScrollViewReader { proxy in
-                    memberList.onChange(of: session.path.count) {
-                        if let selected = session.selected.first {
-                            proxy.scrollTo(selected.id.objectID)
-                        } else if let first = session.entries.first {
-                            proxy.scrollTo(first.id.objectID, anchor: .top)
+                let items = session.list.visibleItems
+                BrowserFileList(browser: session.list, items: items)
+                    .id(session.directory?.id)
+                    .overlay {
+                        if session.busy {
+                            ProgressView().controlSize(.small).allowsHitTesting(false)
+                        } else if items.isEmpty {
+                            Text(!session.entries.isEmpty ? "所有项目均已隐藏" :
+                                 (session.filter.isEmpty ? "目录为空" : "没有符合条件的成员"))
+                                .foregroundStyle(.secondary).allowsHitTesting(false)
                         }
                     }
-                }
+                    .onChange(of: browser.selectionMode, initial: true) { session.list.selectionMode = browser.selectionMode }
+                    .onChange(of: browser.listFocusRequest) { session.list.listFocusRequest = UUID() }
             }
             Divider()
-            controls
+            controls.buttonStyle(.borderless)
         }
-        .buttonStyle(.borderless)
         .focusedValue(\.browserCommandFocus, .browser)
         .task {
             guard session.root == nil else { return }
@@ -93,13 +96,6 @@ struct ArchiveBrowser: View {
                 if !Task.isCancelled, browser.archive === session { session.error = error.localizedDescription }
             }
         }
-        .task(id: session.selected.first?.id) {
-            details = nil
-            if let entry = session.selected.first {
-                let info = try? await session.localFiles.actions.inspectArchive(entry)
-                if !Task.isCancelled { details = info }
-            }
-        }
     }
 
     private func unlock() {
@@ -109,24 +105,30 @@ struct ArchiveBrowser: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
+        VStack(spacing: 0) {
+            if layout?.activePane.browser !== browser {
+                BreadcrumbBar(browser: browser, edit: .constant(nil))
+            }
+            HStack(spacing: 6) {
                 Button("关闭压缩包", systemImage: "xmark.circle") { browser.archive = nil }
-                    .accessibilityIdentifier("closeArchive")
+                    .help("关闭压缩包").accessibilityIdentifier("closeArchive")
                 Button("上一级", systemImage: "arrow.up") { run { try await session.back() } }
                     .disabled(session.path.count < 2 || session.isNavigating)
-                    .accessibilityIdentifier("archiveParent")
-                breadcrumbs
-                Spacer(minLength: 0)
+                    .help("上一级").accessibilityIdentifier("archiveParent")
                 if let root = session.root {
-                    Text(root.member.capabilities.write ? "可编辑" : "只读").font(.caption)
+                    Label(root.member.capabilities.write ? "可编辑" : "只读", systemImage: "archivebox")
+                        .labelStyle(.titleAndIcon).font(.caption)
                         .foregroundStyle(.secondary).fixedSize().accessibilityIdentifier("archiveAccess")
                 }
-            }
-            .labelStyle(.iconOnly)
-            HStack {
                 TextField("过滤当前目录", text: $session.filter)
                     .textFieldStyle(.roundedBorder)
+                    .focused($filterFocused)
+                    .onSubmit { session.list.listFocusRequest = UUID() }
+                    .onExitCommand {
+                        session.filter = ""
+                        filterFocused = false
+                        session.list.listFocusRequest = UUID()
+                    }
                     .accessibilityIdentifier("archiveFilter")
                 if session.root?.format == "ZIP" || (session.root == nil && session.error != nil
                     && session.file.archiveSuffix?.hasPrefix("zip") == true) {
@@ -148,125 +150,30 @@ struct ArchiveBrowser: View {
                     .help("切换未标注的文件名编码并返回当前压缩包根目录")
                 }
             }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
         }
         .padding(8)
     }
 
-    @ViewBuilder private var breadcrumbs: some View {
-        if session.path.isEmpty {
-            Text(session.file.displayName).lineLimit(1).truncationMode(.middle)
-        } else {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    HStack(spacing: 5) {
-                        ForEach(session.path.indices, id: \.self) { index in
-                            let name = session.path[index].directory.displayName
-                            if index > 0 {
-                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
-                            }
-                            if index == session.path.count - 1 {
-                                Text(name).fontWeight(.medium).id(index)
-                            } else {
-                                Button(name) { run { try await session.back(to: index) } }
-                                    .disabled(session.isNavigating)
-                                    .accessibilityIdentifier("archiveBreadcrumb.\(index)")
-                            }
-                        }
-                    }
-                    .lineLimit(1)
-                }
-                .scrollIndicators(.hidden)
-                .fixedSize(horizontal: false, vertical: true)
-                .onChange(of: session.path.count) {
-                    proxy.scrollTo(session.path.count - 1, anchor: .trailing)
-                }
-            }
-        }
-    }
-
-    private var memberList: some View {
-        List(session.entries, id: \.id.objectID, selection: $session.selection) { item in
-            HStack {
-                if item.capabilities.list {
-                    Image(directoryAt: nil).fileIconSize()
-                } else if !item.capabilities.read {
-                    Image(systemName: "lock.doc").foregroundStyle(.tint)
-                } else {
-                    Image(fileNamed: item.displayName).fileIconSize()
-                }
-                Text(item.displayName).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                Text(Int64(clamping: item.sizeBytes).formatted(.byteCount(style: .file)))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                #if os(macOS)
-                ArchiveDrag(browser: browser, item: item)
-                    .frame(width: 22, height: 20)
-                    .accessibilityIdentifier("archiveDrag." + item.displayName)
-                #endif
-            }
-            .contentShape(Rectangle())
-            .tag(item.id.objectID)
-        }
-        .listStyle(.plain)
-        .accessibilityLabel("压缩包成员")
-        .focused($memberListFocused)
-        .contextMenu(forSelectionType: String.self) { ids in
-            let items = session.entries.filter { ids.contains($0.id.objectID) }
-            let shortcuts = memberShortcuts(for: ids)
-            if items.count == 1, let item = items.first {
-                let local = memberListFocused ? shortcuts?.memberOpenShortcut : nil
-                if item.capabilities.list {
-                    ContextMenuButton(title: "进入文件夹", shortcut: local) { open(item) }
-                } else {
-                    let entersArchive = item.capabilities.read && item.archiveSuffix != nil
-                    if item.capabilities.read {
-                        ContextMenuButton(title: "作为压缩包打开", shortcut: entersArchive ? local : nil) {
-                            run { try await session.enter(item) }
-                        }
-                    }
-                    let preview = shortcuts?.memberPreviewShortcut(local: entersArchive || !item.capabilities.read ? nil : local)
-                    ContextMenuButton(title: "预览", shortcut: preview) {
-                        browser.prepareArchive(.preview(item))
-                    }
-                }
-            }
-            if !items.isEmpty {
-                ContextMenuButton(title: "提取所选…", shortcut: shortcuts?.hint(for: .window(.extract))) {
-                    browser.prepareArchive(.extract(items, root: nil), layout: layout)
-                }
-                if session.canEdit { editCommands(items, shortcuts: shortcuts) }
-            }
-        } primaryAction: { ids in
-            if ids.count == 1, let item = session.entries.first(where: { ids.contains($0.id.objectID) }) { open(item) }
-        }
-        .onKeyPress(keys: [.return, .space]) { _ in
-            guard session.selected.count == 1, let item = session.selected.first else { return .ignored }
-            open(item)
-            return .handled
-        }
-        .overlay {
-            if session.busy {
-                ProgressView().controlSize(.small).allowsHitTesting(false)
-            } else if session.entries.isEmpty {
-                Text(session.filter.isEmpty ? "目录为空" : "没有符合条件的成员").foregroundStyle(.secondary)
-            }
-        }
-    }
-
     private var controls: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let info = details ?? session.root {
-                let ratio = info.hasCompressionRatio
-                    ? info.compressionRatio.formatted(.percent.precision(.fractionLength(1))) : "—"
-                let size = Int64(clamping: info.member.sizeBytes).formatted(.byteCount(style: .file))
-                Text("\(info.format.uppercased()) · \(info.encoding) · 原始 \(size) · 压缩率 \(ratio)")
+            if let info = session.root {
+                let member = session.selection.count == 1 ? session.selected.first : nil
+                let format = info.format.uppercased() + " · " + info.encoding
+                let detail = member.flatMap { file -> String? in
+                    guard file.hasSizeBytes else { return nil }
+                    let size = Int64(clamping: file.sizeBytes).formatted(.byteCount(style: .file))
+                    return " · 原始 \(size) · 压缩率 \(ArchiveColumn.ratio.label(for: file))"
+                }
+                Text(verbatim: format + (detail ?? ""))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             HStack(spacing: 10) {
                 Button("提取所选…") {
                     browser.prepareArchive(.extract(session.selected, root: nil), layout: layout)
                 }
-                .disabled(session.selected.isEmpty || session.busy)
+                .disabled(!session.canExtractSelection)
                 .accessibilityIdentifier("extractSelection")
                 Button("解压全部…") {
                     run { browser.prepareArchive(try await session.extractAll(), layout: layout) }
@@ -298,58 +205,19 @@ struct ArchiveBrowser: View {
         .padding(8)
     }
 
-    private func memberShortcuts(for ids: Set<String>) -> MenuShortcuts? {
-        guard !session.busy, browser.archive === session, browser.archivePlan == nil, ids == session.selection,
-              let shortcuts = MenuShortcuts.current, shortcuts.context.browser === browser,
-              shortcuts.context.layout === layout else { return nil }
-        return shortcuts
-    }
-
-    @ViewBuilder private func editCommands(_ members: [FolioResource], shortcuts: MenuShortcuts? = nil) -> some View {
+    @ViewBuilder private func editCommands(_ members: [FolioResource]) -> some View {
         if let only = members.first, members.count == 1 {
-            ContextMenuButton(title: "重命名成员…", shortcut: shortcuts?.hint(for: .window(.renameMember))) {
+            Button("重命名成员…") {
                 browser.prepareArchive(.rename(only))
             }
         }
         if !members.isEmpty {
-            ContextMenuButton(title: "从压缩包移除…", shortcut: shortcuts?.hint(for: .window(.removeMembers)),
-                              role: .destructive) { browser.prepareArchive(.remove(members)) }
-        }
-    }
-
-    private func open(_ item: FolioResource) {
-        if item.capabilities.list || (item.capabilities.read && item.archiveSuffix != nil) {
-            run { try await session.enter(item) }
-        } else {
-            browser.prepareArchive(.preview(item))
+            Button("从压缩包移除…", role: .destructive) { browser.prepareArchive(.remove(members)) }
         }
     }
 
     private func run(_ action: @escaping @MainActor () async throws -> Void) {
-        Task {
-            guard browser.archive === session else { return }
-            do { try await action() }
-            catch {
-                if !Task.isCancelled, browser.archive === session { browser.archiveError = error.localizedDescription }
-            }
-        }
-    }
-}
-
-private extension MenuShortcuts {
-    func memberPreviewShortcut(local: MenuShortcut?) -> MenuShortcut? {
-        let preview = hint(for: .window(.previewMember))
-        if case .single = preview { return preview }
-        return local ?? preview
-    }
-
-    // The focused list receives these keys only when the window resolver didn't consume them.
-    var memberOpenShortcut: MenuShortcut? {
-        for key in [KeyEquivalent.return, .space] {
-            let shortcut = KeyboardShortcut(key, modifiers: [])
-            if allowsLocalKey(shortcut) { return .single(shortcut) }
-        }
-        return nil
+        browser.navigateArchive(session, action: action)
     }
 }
 

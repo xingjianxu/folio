@@ -4,9 +4,28 @@ import UniformTypeIdentifiers
 
 /// A file promise has no local path until Finder chooses a directory. Resolve
 /// the destination through the shared scheduler. Never send preview data as a file.
-struct ArchiveDrag: NSViewRepresentable {
-    let browser: BrowserState
-    let item: FolioResource
+@MainActor
+struct ArchiveDrag {
+    let members: [FolioResource]
+    let providers: [String: NSFilePromiseProvider]
+
+    init?(list: BrowserState, hit: BrowserItem) {
+        guard let owner = list.archiveOwner, let session = owner.archive, session.list === list,
+              session.canActOnMembers, owner.archivePlan == nil,
+              let target = ContextMenuTarget(browser: list, item: hit, layout: nil, presentation: nil),
+              target.isCurrent, !target.items.isEmpty else { return nil }
+        let members = target.items.compactMap(\.resource)
+        guard members.count == target.items.count, members.allSatisfy(\.capabilities.read) else { return nil }
+        self.members = members
+        providers = Dictionary(uniqueKeysWithValues: members.map { member in
+            let promise = Promise(entry: member, localFiles: session.localFiles)
+            let type = member.capabilities.list ? UTType.folder : UTType.data
+            let provider = NSFilePromiseProvider(fileType: type.identifier, delegate: promise)
+            // Finder can request the promised file after the drag has ended.
+            provider.userInfo = promise
+            return (member.id.objectID, provider)
+        })
+    }
 
     static func chooseFile(in browser: BrowserState, directory: FolioResource) {
         let panel = NSOpenPanel()
@@ -17,63 +36,6 @@ struct ArchiveDrag: NSViewRepresentable {
             guard result == .OK, let url = panel.url else { return }
             let files = TransferSources(sources: [.localFile(Data(url.path.utf8))])
             browser.prepareArchive(.add(directory, files))
-        }
-    }
-
-    func makeNSView(context: Context) -> Handle {
-        let view = Handle()
-        view.image = NSImage(systemSymbolName: "arrow.up.forward.square", accessibilityDescription: "拖出提取")
-        view.toolTip = "拖到本机文件夹提取"
-        return view
-    }
-
-    func updateNSView(_ view: Handle, context: Context) {
-        view.input = self
-    }
-
-    final class Handle: NSImageView, NSDraggingSource, NSGestureRecognizerDelegate {
-        // The enclosing List owns mouse events, including those over an image.
-        // Delay delivery only for a press directly on this extraction handle.
-        private lazy var recognizer = NSPanGestureRecognizer(target: self, action: #selector(pan(_:)))
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            recognizer.view?.removeGestureRecognizer(recognizer)
-            guard let window else { return }
-            recognizer.delegate = self
-            recognizer.delaysPrimaryMouseButtonEvents = true
-            (enclosingScrollView?.documentView ?? window.contentView)?.addGestureRecognizer(recognizer)
-        }
-
-        func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer,
-                               shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
-            event.window === window && window?.attachedSheet == nil
-                && visibleRect.contains(convert(event.locationInWindow, from: nil))
-        }
-
-        var input: ArchiveDrag?
-        private(set) var promised: Promise?
-
-        @objc func pan(_ gesture: NSPanGestureRecognizer) {
-            guard gesture.state == .began, let event = NSApp.currentEvent,
-                  let window, event.window === window, window.attachedSheet == nil,
-                  let input, let localFiles = input.browser.localFiles, promised == nil else { return }
-            let promise = Promise(entry: input.item, localFiles: localFiles)
-            promised = promise
-            let type = input.item.capabilities.list ? UTType.folder : UTType.data
-            let provider = NSFilePromiseProvider(fileType: type.identifier, delegate: promise)
-            // The provider must keep the delegate alive beyond the mouse-up.
-            provider.userInfo = promise
-            let drag = NSDraggingItem(pasteboardWriter: provider)
-            drag.setDraggingFrame(bounds, contents: image)
-            beginDraggingSession(with: [drag], event: event, source: self)
-        }
-
-        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext)
-            -> NSDragOperation { .copy }
-
-        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-            promised = nil
         }
     }
 
@@ -127,9 +89,32 @@ struct ArchiveDrag: NSViewRepresentable {
         }
     }
 }
-#endif
 
-#if os(macOS)
+extension FileContextMenu.Host {
+    /// The same visible cell bounds determine the grid menu and the start of a member drag.
+    func trackMemberDrag(_ event: NSEvent) -> Bool {
+        guard let press = memberPress else { return false }
+        if event.type == .leftMouseUp { memberPress = nil; return false }
+        let point = event.locationInWindow
+        guard hypot(point.x - press.point.x, point.y - press.point.y) >= 4 else { return false }
+        memberPress = nil
+        guard let window, event.window === window, window.attachedSheet == nil, let source,
+              source.gridItems != nil, let batch = ArchiveDrag(list: source.browser, hit: press.item) else { return false }
+        let frame = NSRect(origin: convert(point, from: nil), size: NSSize(width: 32, height: 32))
+        let items = batch.members.compactMap { member -> NSDraggingItem? in
+            guard let provider = batch.providers[member.id.objectID] else { return nil }
+            let item = NSDraggingItem(pasteboardWriter: provider)
+            let icon = NSImage(systemSymbolName: member.capabilities.list ? "folder" : "doc", accessibilityDescription: nil)
+            item.setDraggingFrame(frame, contents: icon)
+            return item
+        }
+        guard items.count == batch.members.count else { return false }
+        archiveDrag = batch
+        beginDraggingSession(with: items, event: event, source: self)
+        return true
+    }
+}
+
 struct ProtectedImagePreview: View {
     let data: Data
 

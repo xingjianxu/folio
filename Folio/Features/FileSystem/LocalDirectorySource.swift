@@ -90,7 +90,8 @@ final class LocalDirectorySource: DirectoryClient {
     nonisolated static func item(_ entry: FolioDirectoryEntry) -> BrowserItem {
         let resource = entry.resource
         let key = resource.id
-        let id = [key.source.instanceID, key.source.sourceID, key.objectID]
+        let member = !resource.address.archiveMember.archiveID.isEmpty
+        let id = member ? key.objectID : [key.source.instanceID, key.source.sourceID, key.objectID]
             .map { Data($0.utf8).base64EncodedString() }.joined(separator: ":")
         let bytes = resource.displayName.utf8
         let ranges = entry.highlights.map { span in
@@ -100,7 +101,7 @@ final class LocalDirectorySource: DirectoryClient {
         }
         return BrowserItem(
             id: id, name: resource.displayName,
-            kind: resource.browserKind,
+            kind: member && resource.capabilities.list ? .directory : resource.browserKind,
             byteCount: resource.hasSizeBytes ? Int64(exactly: resource.sizeBytes) : nil,
             modifiedAt: resource.hasModifiedUnixMillis
                 ? Date(timeIntervalSince1970: Double(resource.modifiedUnixMillis) / 1000) : nil,

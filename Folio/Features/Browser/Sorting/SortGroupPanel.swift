@@ -500,8 +500,14 @@ struct SortGroupPanelView: View {
             Button("类型") { browser.addSortKey(.kind) }
             Button("大小") { browser.addSortKey(.size, direction: .desc) }
             Button("修改时间") { browser.addSortKey(.modified, direction: .desc) }
-            Button("创建时间") { browser.addSortKey(.created, direction: .desc) }
-            Button("评分（属性）") { browser.addSortKey(.attribute(id: "rating", label: "评分"), direction: .desc) }
+            if browser.isArchiveListing {
+                ForEach(ArchiveColumn.allCases, id: \.self) { field in
+                    Button(field.title) { browser.addSortKey(.archive(field), direction: .desc) }
+                }
+            } else {
+                Button("创建时间") { browser.addSortKey(.created, direction: .desc) }
+                Button("评分（属性）") { browser.addSortKey(.attribute(id: "rating", label: "评分"), direction: .desc) }
+            }
             Divider()
             if browser.collectionID != nil {
                 Button("手动顺序") { browser.addSortKey(.manual) }
@@ -752,13 +758,17 @@ struct SortGroupPanelView: View {
             Button("修改时间（按月）") { browser.addGroupLevel(.modified(bucket: .month), direction: .desc) }
             Button("修改时间（按日）") { browser.addGroupLevel(.modified(bucket: .day), direction: .desc) }
             Button("修改时间（按年）") { browser.addGroupLevel(.modified(bucket: .year), direction: .desc) }
-            Button("创建时间（按月）") { browser.addGroupLevel(.created(bucket: .month), direction: .desc) }
-            Button("大小区间") { browser.addGroupLevel(.size) }
-            if !browser.isLive {
-                Button("标签") { browser.addGroupLevel(.tag(mode: .first)) }
+            if !browser.isArchiveListing {
+                Button("创建时间（按月）") { browser.addGroupLevel(.created(bucket: .month), direction: .desc) }
             }
-            Button("所在目录") { browser.addGroupLevel(.parent) }
-            Button("评分（属性）") { browser.addGroupLevel(.attribute(id: "rating", label: "评分"), direction: .desc) }
+            Button("大小区间") { browser.addGroupLevel(.size) }
+            if !browser.isArchiveListing {
+                if !browser.isLive {
+                    Button("标签") { browser.addGroupLevel(.tag(mode: .first)) }
+                }
+                Button("所在目录") { browser.addGroupLevel(.parent) }
+                Button("评分（属性）") { browser.addGroupLevel(.attribute(id: "rating", label: "评分"), direction: .desc) }
+            }
         } label: {
             Label("添加层级", systemImage: "plus")
                 .font(.caption)

@@ -2,17 +2,17 @@ import SwiftUI
 
 struct BrowserListColumnEditor: View {
     let browser: BrowserState
-    let views: BrowserViews
+    let views: BrowserViews?
     private let viewID: UUID?
     @Environment(\.dismiss) private var dismiss
     @State private var columns: [FileListColumn]
     @State private var error: String?
 
-    init(browser: BrowserState, views: BrowserViews) {
+    init(browser: BrowserState, views: BrowserViews? = nil) {
         self.browser = browser
         self.views = views
         viewID = browser.namedViewID
-        _columns = State(initialValue: browser.viewConfiguration.listColumns)
+        _columns = State(initialValue: browser.isArchiveListing ? browser.archiveListColumns : browser.viewConfiguration.listColumns)
     }
 
     var body: some View {
@@ -20,37 +20,17 @@ struct BrowserListColumnEditor: View {
             Text("列表列设置").font(.headline)
             Text("名称始终显示在最左侧。按住 ⇧ 滚动可查看超出窗口的列。")
                 .font(.callout).foregroundStyle(.secondary)
-            // One readable resource suffices to request the scoped field catalog.
-            let sample = browser.visibleItems.first { $0.resource?.capabilities.read == true }
-            LiveResultAttributes(browser: browser, rows: sample.map { [$0] } ?? [],
-                                 project: browser.inspectorProjectScope) { session, _, loading, _ in
-                let fields = session?.listFields(project: browser.inspectorProjectScope) ?? []
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(columns) { column in
-                            if let index = columns.firstIndex(where: { $0.id == column.id }) {
-                                row(column, index: index, fields: fields)
-                            }
-                        }
-                        Divider()
-                        let choices = FileViewColumn.allCases.map { FileListColumn(.standard($0)) }
-                            + fields.map { FileListColumn(.attribute($0.id)) }
-                        let hidden = choices.filter { !columns.map(\.id).contains($0.id) }
-                        if !hidden.isEmpty { Text("添加列").font(.subheadline.bold()) }
-                        ForEach(hidden) { column in
-                            Button {
-                                columns.insert(column, at: 0)
-                            } label: {
-                                Label(column.title(in: fields), systemImage: "plus.circle")
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityIdentifier("addColumn." + column.title(in: fields))
-                        }
-                        if loading { ProgressView("正在读取属性…").controlSize(.small) }
-                        if sample == nil { Text("显示可读文件后可添加属性列。").foregroundStyle(.secondary) }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(4)
+            if browser.isArchiveListing {
+                editor(fields: [], loading: false, missingSample: false)
+                Text("列设置仅在本次压缩包浏览中有效。")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                // One readable resource suffices to request the scoped field catalog.
+                let sample = browser.visibleItems.first { $0.resource?.capabilities.read == true }
+                LiveResultAttributes(browser: browser, rows: sample.map { [$0] } ?? [],
+                                     project: browser.inspectorProjectScope) { session, _, loading, _ in
+                    let fields = session?.listFields(project: browser.inspectorProjectScope) ?? []
+                    editor(fields: fields, loading: loading, missingSample: sample == nil)
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
@@ -65,6 +45,37 @@ struct BrowserListColumnEditor: View {
         }
         .padding(18)
         .frame(width: 430, height: 340)
+    }
+
+    private func editor(fields: [AttributeDefinitionRecord], loading: Bool, missingSample: Bool) -> some View {
+        let choices = FileViewColumn.allCases.map { FileListColumn(.standard($0)) }
+            + (browser.isArchiveListing ? ArchiveColumn.columns : fields.map { FileListColumn(.attribute($0.id)) })
+        let selected = Set(columns.map(\.id))
+        let hidden = choices.filter { !selected.contains($0.id) }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(columns) { column in
+                    if let index = columns.firstIndex(where: { $0.id == column.id }) {
+                        row(column, index: index, fields: fields)
+                    }
+                }
+                Divider()
+                if !hidden.isEmpty { Text("添加列").font(.subheadline.bold()) }
+                ForEach(hidden) { column in
+                    Button {
+                        columns.insert(column, at: 0)
+                    } label: {
+                        Label(column.title(in: fields), systemImage: "plus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("addColumn." + column.title(in: fields))
+                }
+                if loading { ProgressView("正在读取属性…").controlSize(.small) }
+                if missingSample { Text("显示可读文件后可添加属性列。").foregroundStyle(.secondary) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(4)
+        }
     }
 
     private func row(_ column: FileListColumn, index: Int, fields: [AttributeDefinitionRecord]) -> some View {
@@ -94,7 +105,13 @@ struct BrowserListColumnEditor: View {
 
     private func save(_ layout: [FileListColumn]?) {
         do {
-            try views.setListLayout(layout, viewID: viewID)
+            if browser.isArchiveListing {
+                browser.listLayout = layout
+            } else if let views {
+                try views.setListLayout(layout, viewID: viewID)
+            } else {
+                throw SavedViewStore.Problem.invalidSource
+            }
             dismiss()
         } catch { self.error = error.localizedDescription }
     }
