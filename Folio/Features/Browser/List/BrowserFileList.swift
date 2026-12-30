@@ -209,7 +209,7 @@ struct BrowserFileList: View {
                         preview = SamplePreview(browser: browser, focus: id)
                     }
                     .onKeyPress(.space, phases: .down) { press in
-                        guard hasFocus, composition.isEmpty else { return .ignored }
+                        guard browser.nameEdit == nil, hasFocus, composition.isEmpty else { return .ignored }
                         if press.modifiers.isEmpty {
                             if !browser.filterQuery.isEmpty, browser.filterOptions.acceptsSpaces {
                                 browser.updateFilter(browser.filterQuery + " ")
@@ -266,7 +266,7 @@ struct BrowserFileList: View {
                         hasFocus = true
                     })
                     .onKeyPress { _ in
-                        guard browser.flatOptions == nil else { return .ignored }
+                        guard browser.flatOptions == nil, browser.nameEdit == nil else { return .ignored }
                         let receiver = input ?? BrowserFilterInput()
                         input = receiver
                         return receiver.handle(in: browser, composition: $composition)
@@ -316,7 +316,7 @@ struct BrowserFileList: View {
                         } else {
                             scroll(Row.resource(id), nil)
                         }
-                        if isSource { hasFocus = true }
+                        if isSource && browser.nameEdit == nil { hasFocus = true }
                     }
                     .onChange(of: browser.requestID) {
                         guard browser.requestID == nil, browser.directory?.window == nil else { return }
@@ -631,7 +631,7 @@ struct BrowserFileList: View {
             }
             FormattedBrowserRow(item: item, browser: browser) { style in
                 if inColumns {
-                    BrowserColumnLabel(item: item, title: highlightedName(item), style: style)
+                    BrowserColumnLabel(item: item, title: highlightedName(item), style: style, browser: browser)
                 } else {
                     columns(plan, item: item, position: position, style: style)
                 }
@@ -794,7 +794,7 @@ struct BrowserFileList: View {
                             outlineMarker(item, plan: plan)
                         }
                         #endif
-                        FolioDensityLabel(title: style.title(highlightedName(item))) {
+                        FolioDensityLabel(title: style.title(highlightedName(item)).renamable(item, in: browser)) {
                             #if os(macOS)
                             ListFileIcon(item: item, style: style, points: metrics.fileIconSize, position: position,
                                          schedule: viewport.icons, browser: browser)

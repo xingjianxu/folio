@@ -129,8 +129,7 @@ struct ArchiveSheet: View {
             }
             rewriteNote
         case .rename:
-            TextField("新名称", text: $settings.name).accessibilityIdentifier("archiveRename")
-            rewriteNote
+            EmptyView() // Edited inline in the member listing.
         case .remove(let entries):
             Text("从包内移除「\(entries.prefix(3).map(\.displayName).joined(separator: "、"))」等所选内容及子目录。")
                 .lineLimit(3)

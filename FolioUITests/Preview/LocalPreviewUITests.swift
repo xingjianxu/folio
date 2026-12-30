@@ -103,7 +103,7 @@ final class LocalPreviewUITests: XCTestCase {
         let file = window.outlineRows.staticTexts["Draft.txt"]
         XCTAssertTrue(file.waitForExistence(timeout: 8))
         file.click()
-        app.typeKey(.return, modifierFlags: [])
+        app.typeKey(.F2, modifierFlags: [])
         let field = app.textFields["itemName"]
         XCTAssertTrue(field.waitForExistence(timeout: 4))
         app.typeKey("a", modifierFlags: .command)
@@ -111,7 +111,7 @@ final class LocalPreviewUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "New Draft.txt")
         let panel = app.windows["Quick Look"]
         XCTAssertFalse(panel.exists)
-        captureWindow(window.sheets.firstMatch, named: "T088 改名空格")
+        captureWindow(window, named: "T088 改名空格")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(field.waitForNonExistence(timeout: 4))
         file.click()

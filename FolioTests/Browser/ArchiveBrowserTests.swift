@@ -773,7 +773,10 @@ extension ArchiveBrowserTests {
                 return
             }
             #expect(renamed == two.resource)
-            browser.archivePlan = nil
+            let edit = try #require(list.nameEdit)
+            #expect(edit.name == "Two.txt")
+            edit.cancelRename(in: list)
+            #expect(browser.archivePlan == nil && list.nameEdit == nil)
             list.selectionMode = .professional
             list.toggleFocusedSelection()
             list.focusRow(folder.id)

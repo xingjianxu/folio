@@ -136,7 +136,7 @@ struct BrowserGridLabel: View {
                     #endif
                 }
                     .frame(width: grid.edge, height: tile.imageHeight)
-                title.font(.callout).truncationMode(.middle)
+                title.renamable(item, in: browser).font(.callout).truncationMode(.middle)
                 if let origin = item.flatOrigin {
                     Text(verbatim: origin.label)
                         .font(.caption.weight(origin.beginsGroup ? .semibold : .regular))
@@ -149,7 +149,7 @@ struct BrowserGridLabel: View {
         } else if grid.compact {
             HStack(spacing: 6) {
                 Image(item: item).fileIconSize(grid.edge).foregroundStyle(.secondary)
-                title.lineLimit(1).truncationMode(.middle)
+                title.renamable(item, in: browser).lineLimit(1).truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
@@ -164,7 +164,7 @@ struct BrowserGridLabel: View {
                 #else
                 Image(item: item).fileIconSize(grid.edge)
                 #endif
-                title.font(.callout)
+                title.renamable(item, in: browser).font(.callout)
                     .lineLimit(grid.gallery ? 1 : 2, reservesSpace: true)
                     .multilineTextAlignment(.center)
                     .truncationMode(.middle)

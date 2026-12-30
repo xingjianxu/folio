@@ -195,7 +195,7 @@ private struct CanvasSurface: View {
         return HStack(spacing: 4) {
             VStack(spacing: 5) {
                 Image(item: item).fileIconSize(24).foregroundStyle(.secondary)
-                Text(verbatim: item.name).lineLimit(1).truncationMode(.middle).font(.callout)
+                Text(verbatim: item.name).renamable(item, in: browser).lineLimit(1).truncationMode(.middle).font(.callout)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())

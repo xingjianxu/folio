@@ -47,8 +47,8 @@ extension EnvironmentValues {
     }
 }
 
-struct FolioDensityLabel<Icon: View>: View {
-    let title: Text
+struct FolioDensityLabel<Title: View, Icon: View>: View {
+    let title: Title
     @ViewBuilder let icon: () -> Icon
 
     @Environment(\.folioTheme) private var theme
@@ -80,11 +80,11 @@ struct FolioRowIcon: View {
 }
 
 extension FolioDensityLabel where Icon == FolioRowIcon {
-    init(title: Text, fileIcon: Image) {
+    init(title: Title, fileIcon: Image) {
         self.init(title: title) { FolioRowIcon(image: fileIcon, isFile: true) }
     }
 
-    init(title: String, systemImage: String) {
+    init(title: String, systemImage: String) where Title == Text {
         self.init(title: Text(title)) { FolioRowIcon(image: Image(systemName: systemImage), isFile: false) }
     }
 }

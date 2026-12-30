@@ -18,6 +18,32 @@ final class ArchiveBrowserUITests: XCTestCase {
         XCTAssertEqual(tool.terminationStatus, 0)
     }
 
+    func testRenameWritableMemberInline() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try create(fixture)
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows.staticTexts
+        XCTAssertTrue(rows["Sample.zip"].waitForExistence(timeout: 8))
+        rows["Sample.zip"].doubleClick()
+        XCTAssertTrue(rows["Notes"].waitForExistence(timeout: 5))
+        rows["Notes"].click()
+        app.typeKey(.F2, modifierFlags: [])
+        let field = window.textFields["itemName"]
+        XCTAssertTrue(field.waitForExistence(timeout: 4), window.debugDescription)
+        XCTAssertTrue(window.staticTexts["将校验并重新打包，原有注释和扩展字段可能丢失。"].exists)
+        XCTAssertEqual(window.sheets.count, 0)
+        app.typeText("Renamed")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(rows["Renamed"].waitForExistence(timeout: 8), window.debugDescription)
+        rows["Renamed"].doubleClick()
+        XCTAssertTrue(rows["Blue.txt"].waitForExistence(timeout: 5))
+    }
+
     func testBrowseFilterPreviewExtractAndReveal() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
