@@ -59,22 +59,18 @@ final class TerminalPanelUITests: XCTestCase {
         window.buttons["toggleTerminal"].click()
         check("second")
         screen.click()
-        app.typeText("pwd")
+        app.typeText("echo BEGIN-$PWD-END")
         app.typeKey(.return, modifierFlags: [])
-        check("$ pwd")
-        // 终端的辅助功能文本按屏幕列宽换行。仅拼接两个提示符间的路径，并校验完整目录。
-        func printedDirectory() -> String? {
-            guard let text = screen.value as? String,
-                  let command = text.range(of: "$ pwd\n", options: .backwards) else { return nil }
-            let output = text[command.upperBound...]
-            guard let prompt = output.range(of: "\n$") else { return nil }
-            return output[..<prompt.lowerBound].replacingOccurrences(of: "\n", with: "")
+        // Accessibility wraps long paths at the terminal width.
+        let expected = "BEGIN-\(fixture.directory.path)-END"
+        func output() -> String {
+            (screen.value as? String ?? "").replacingOccurrences(of: "\n", with: "")
         }
         let deadline = Date().addingTimeInterval(5)
-        while printedDirectory() == nil, Date() < deadline {
+        while !output().contains(expected), Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
-        XCTAssertEqual(printedDirectory(), fixture.directory.path, "终端输出 \(String(describing: screen.value))")
+        XCTAssertTrue(output().contains(expected), "终端输出 \(output())")
         captureWindow(window, named: "T131 展开第二个会话，原输出与工作目录仍在")
         row.click()
         app.typeText("Keep")
@@ -113,7 +109,8 @@ extension TerminalPanelUITests {
         XCTAssertTrue(rows[name].waitForExistence(timeout: 8))
         window.buttons["toggleTerminal"].click()
         XCTAssertTrue(screen.waitForExistence(timeout: 5))
-        check("$")
+        run("echo REA''DY")
+        check("READY")
         rows["Nested"].doubleClick()
         XCTAssertTrue(rows["Inside.txt"].waitForExistence(timeout: 5))
         run("pwd")

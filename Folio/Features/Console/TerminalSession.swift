@@ -22,6 +22,8 @@ final class TerminalSession: Identifiable {
 
     let directory: FolioLocation
     let context: FolioContext
+    let login: TerminalShell
+    private(set) var linkUnavailable = false
     let navigation = TerminalNavigation()
     private(set) var prompt: ShellPrompt?
     private(set) var state = State.starting
@@ -29,7 +31,8 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored lazy var screen = TerminalScreen(session: self)
     @ObservationIgnored private lazy var process = TerminalProcess(session: self)
 
-    init(number: Int, directory: FolioLocation, context: FolioContext) {
+    init(number: Int, directory: FolioLocation, context: FolioContext, login: TerminalShell = .current) {
+        self.login = login
         self.number = number
         self.directory = directory
         self.context = context
@@ -41,24 +44,38 @@ final class TerminalSession: Identifiable {
             guard directory.source == context.source, directory.address.local.kind == .directory
             else { throw DirectoryFailure(.unsupported) }
             _ = screen
-            try process.start(at: LocalFiles.url(directory.address))
+            let linking = try process.start(at: LocalFiles.url(directory.address), using: login)
+            state = .running
+            linkUnavailable = !linking
+            if linking { checkPrompt() }
             Self.processes[id] = self
         } catch {
             state = .ended(error.localizedDescription)
         }
     }
 
-    func receive(_ update: ShellPrompt) {
-        // The PTY initially echoes input itself. Wait for the ZLE line editor
-        // to take over so a paste at startup cannot be echoed or processed twice.
-        if state == .starting {
-            process.resize()
-            state = .running
+    // The PTY must answer terminal queries and accept input even while a
+    // startup file waits for the user. Only edits need a live prompt.
+    @ObservationIgnored private var promptTimeout: Task<Void, Never>?
+
+    private func checkPrompt() {
+        promptTimeout?.cancel()
+        promptTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, let self, state == .running, prompt == nil else { return }
+            linkUnavailable = true
         }
-        if state == .running { prompt = update }
+    }
+
+    func receive(_ update: ShellPrompt) {
+        guard state == .running else { return }
+        promptTimeout?.cancel()
+        linkUnavailable = false
+        prompt = update
     }
 
     func didExit(_ code: Int32?) {
+        promptTimeout?.cancel()
         Self.processes[id] = nil
         prompt = nil
         state = .ended(state == .closing ? "已结束" : code.map { "已退出（\($0)）" } ?? "已结束")
@@ -85,14 +102,15 @@ final class TerminalSession: Identifiable {
         switch operation {
         case .directory(let location):
             guard location.source == context.source, location.address.local.kind == .directory else { return false }
-            message.append(68)
+            message.append(contentsOf: "D:".utf8)
             message.append(location.address.local.path)
         case .insertion(let text):
-            message.append(73)
+            message.append(contentsOf: "I:".utf8)
             message.append(contentsOf: text.utf8)
         }
         guard !message.contains(0), process.edit(message + [0]) else { return false }
         prompt = nil
+        checkPrompt()
         return true
     }
 

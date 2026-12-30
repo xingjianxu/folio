@@ -26,7 +26,11 @@
 
 主窗口通过 AppKit 的 `NSSplitViewController` 在浏览区底部放置可折叠的工具面板。[窗口会话](../Folio/Features/Workspace/WindowSession.swift)管理面板和终端标签，窗口快照仅记录面板高度。读取旧窗口或预设时移除终端节点并保留其余分支。恢复布局不会启动 Shell。
 
-终端通过 SwiftTerm 与交互式 Shell 工作。真实目录参与[终端联动](design-system.md#面板联动)，压缩包和集合等虚拟位置可以查看已有会话，沿用原工作目录，不能新建会话。前台程序运行期间暂停同步目录。
+终端通过 SwiftTerm 启动当前账号的交互式登录 Shell。[TerminalShell](../Folio/Platform/Terminal/TerminalShell.swift) 读取账号的登录路径，路径失效时退回 `/bin/zsh` 并提示。fish 在加载个人配置后注册事件。zsh 通过临时 `.zshenv` 恢复用户配置路径，在首次显示提示符前注册 ZLE 钩子。两者均不改写用户配置。
+
+终端输入与联动就绪分别处理。Shell 通过会话私有管道报告提示符序号、忙碌状态与工作目录。联动请求通过 ZLE 监听的管道或 fish 收到窗口变化信号后读取的私有文件传递。只有空闲且提示符序号匹配时才处理请求，避免干扰前台程序的标准输入。
+
+真实目录参与[终端联动](design-system.md#面板联动)，压缩包和集合等虚拟位置可以查看已有会话，沿用原工作目录，不能新建会话。前台程序运行期间暂停同步目录。
 
 ## 读取与变更
 

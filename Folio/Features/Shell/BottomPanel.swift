@@ -35,11 +35,11 @@ final class BottomPanel {
         layout.activePane.browser.listFocusRequest = UUID()
     }
 
-    func start(in layout: PaneLayout) {
+    func start(in layout: PaneLayout, login: TerminalShell = .current) {
         let browser = layout.activePane.browser
         guard canStart(in: layout), let context = browser.localFiles?.context,
               let directory = browser.currentLocation?.fileLocation else { return }
-        let session = TerminalSession(number: nextNumber, directory: directory, context: context)
+        let session = TerminalSession(number: nextNumber, directory: directory, context: context, login: login)
         nextNumber += 1
         sessions.append(session)
         select(session)

@@ -38,6 +38,8 @@ final class TerminalNavigation {
 
     func status(_ session: TerminalSession, in layout: PaneLayout) -> String? {
         guard session.state == .running else { return nil }
+        if session.linkUnavailable && session.login.integration != .none { return "终端联动尚未就绪，可继续输入" }
+        if let notice = session.login.notice { return notice }
         switch Self.target(session, in: layout) {
         case .independent, .waiting: return nil
         case .unsupported: return "仅联动本机目录"
@@ -45,6 +47,15 @@ final class TerminalNavigation {
             if session.prompt?.directory.isEmpty == true { return "终端忙，目录联动已暂停" }
             return failure
         }
+    }
+
+    // A login script can change directory before the first prompt. Compare
+    // physical paths so aliases such as /var do not cause a redundant edit.
+    private func matchesInitialDirectory(_ directory: FolioLocation, _ path: Data) -> Bool {
+        guard let url = try? LocalFiles.url(directory.address),
+              let resolved = realpath(url.path, nil) else { return false }
+        defer { free(resolved) }
+        return path == Data(bytes: resolved, count: strlen(resolved))
     }
 
     func synchronize(_ session: TerminalSession, panel: BottomPanel, in layout: PaneLayout) async {
@@ -59,18 +70,17 @@ final class TerminalNavigation {
             return
         }
         // Keep only the live browser destination while a program owns the
-        // terminal. ZLE rechecks the prompt number.
+        // terminal. The shell rechecks the prompt number.
         guard let prompt = event.prompt, !prompt.directory.isEmpty else { return }
         let previous = shellPath
         let path = prompt.directory
         // A keystroke can submit a command after the app sends an edit
-        // but before ZLE consumes it. Retry only against the next live prompt.
+        // but before the shell consumes it. Retry only against the next live prompt.
         let interrupted = requested != nil && !prompt.fromEdit && previous == path
         if last != event.target || interrupted {
             failure = nil
             requested = nil
-            let initial = previous == nil && prompt.prompt == 1 && directory == session.directory
-            if !initial, path != directory.address.local.path {
+            if path != directory.address.local.path && !(previous == nil && matchesInitialDirectory(directory, path)) {
                 guard session.edit(.directory(directory)) else { return }
                 requested = directory.address.local.path
             }
@@ -113,9 +123,9 @@ extension TerminalSession {
         let localFiles = LocalDirectorySource(context: context)
         let batch = try await files.resolve(in: directory.source, page: localFiles.page)
         guard self.prompt?.prompt == prompt,
-              let values = CopyAsSelection(items: batch.items, location: BrowserLocation(directory))?.values(.shell)
+              let values = CopyAsSelection(items: batch.items, location: BrowserLocation(directory))?.values(.path)
         else { return false }
-        let text = values.joined(separator: " ")
+        let text = values.map(login.quote).joined(separator: " ")
         return text.utf8.count <= 16384 && edit(.insertion(text))
     }
 }
