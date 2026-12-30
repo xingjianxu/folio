@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Folio · 晴空蓝</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#00ccfa"/>
+      <stop offset=".55" stop-color="#029efa"/>
+      <stop offset="1" stop-color="#0077fa"/>
+    </linearGradient>
+    <radialGradient id="fold" cx=".59" cy=".8" r=".9">
+      <stop stop-color="#00a1ff"/>
+      <stop offset=".58" stop-color="#006ef9"/>
+      <stop offset="1" stop-color="#0035bd"/>
+    </radialGradient>
+    <radialGradient id="porcelain" cx=".83" cy=".35" r=".77"
+                    gradientTransform="translate(0 .14) scale(1 .6)">
+      <stop stop-color="#c8e3f9"/>
+      <stop offset=".65" stop-color="#e1effa"/>
+      <stop offset="1" stop-color="#f3f8fc"/>
+    </radialGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".25" stop-color="#fff" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ice" x2="0" y2="1">
+      <stop stop-color="#dcf9fc"/>
+      <stop offset=".13" stop-color="#cff4fa"/>
+      <stop offset=".4" stop-color="#c3edf9"/>
+      <stop offset=".83" stop-color="#a9dcf9"/>
+      <stop offset="1" stop-color="#9dd4fa"/>
+    </linearGradient>
+    <radialGradient id="crease" gradientUnits="userSpaceOnUse" cx="412" cy="619" r="66">
+      <stop stop-color="#54b4f1" stop-opacity=".52"/>
+      <stop offset="1" stop-color="#54b4f1" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="10"/>
+      <feOffset dy="8" result="offset"/>
+      <feFlood flood-color="#00338c" flood-opacity=".46"/>
+      <feComposite in2="offset" operator="in" result="shade"/>
+      <feComposite in="SourceGraphic" in2="shade" operator="over"/>
+    </filter>
+  </defs>
+
+  <!-- 824 px artwork centered in a 1024 px macOS icon canvas. -->
+  <path id="background" fill="url(#sky)" d="
+    M 412 100 H 612
+    C 710 100 756 102 798 119 C 849 139 885 175 905 226 C 922 268 924 314 924 412
+    V 612
+    C 924 710 922 756 905 798 C 885 849 849 885 798 905 C 756 922 710 924 612 924
+    H 412
+    C 314 924 268 922 226 905 C 175 885 139 849 119 798 C 102 756 100 710 100 612
+    V 412
+    C 100 314 102 268 119 226 C 139 175 175 139 226 119 C 268 102 314 100 412 100 Z"/>
+
+  <path id="inner-fold" fill="url(#fold)" d="M 270 392 H 407 V 590 H 270 Z"/>
+
+  <g id="folder-tab">
+    <path fill="url(#porcelain)" filter="url(#shadow)" d="
+      M 270 500 V 294
+      C 270 248 296 218 338 218 H 426
+      C 475 218 464 273 513 273 H 734
+      C 761 273 774 289 770 317 L 764 363
+      C 760 394 743 412 712 412 H 403
+      C 319 412 278 434 270 500 Z"/>
+    <path fill="none" stroke="url(#rim)" stroke-width="4"
+          d="M 272 500 C 280 434 319 409 403 409 H 712 Q 738 409 749 395"/>
+  </g>
+
+  <g id="lower-leaf">
+    <path fill="url(#ice)" filter="url(#shadow)" d="
+      M 270 590 C 270 531 322 475 400 475 H 604
+      C 632 475 644 492 636 522 L 622 570
+      C 614 596 598 610 568 610 H 428
+      C 412 610 410 611 410 625 V 754
+      C 410 790 391 810 351 810 H 326
+      C 288 810 270 790 270 758 Z"/>
+    <path fill="url(#crease)" d="M 410 705 V 625 Q 410 610 428 610 C 353 610 324 641 324 705 Z"/>
+  </g>
+</svg>
