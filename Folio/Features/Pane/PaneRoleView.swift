@@ -90,7 +90,7 @@ struct PaneRoleView: View {
                 } else if layout.panes.count > 1 {
                     Text("源")
                 } else {
-                    Image(systemName: "folder.fill")
+                    Image(systemName: "folder")
                 }
             }
             .menuStyle(.borderlessButton)

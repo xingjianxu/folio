@@ -76,30 +76,33 @@ struct BrowserStatusBar: View {
                     Divider().frame(height: 14).padding(.horizontal, FolioVisualStyle.Spacing.medium)
                 }
             }
-            if let layout = context.layout, layout.panes.count == 1 {
-                PaneRoleView(layout: layout, pane: layout.activePane)
-                    .menuIndicator(.hidden)
-                    .tint(layout.lockedTargetProblem == nil ? .secondary : theme.accent)
-            }
-            if browser.isLive, SettingsStore.shared.active[.statusBarTagRules] == .flag(true) {
-                TagRuleButton(browser: browser)
-            }
-            if browser.isLive, let layout = context.layout {
-                let title = panel.tool == .terminal ? "收起终端" : "显示终端"
-                Button(title, systemImage: panel.tool == .terminal ? "terminal.fill" : "terminal") {
-                    panel.toggle(in: layout)
+            HStack(spacing: 10) {
+                if let layout = context.layout, layout.panes.count == 1 {
+                    PaneRoleView(layout: layout, pane: layout.activePane)
+                        .menuIndicator(.hidden)
+                        // A borderless menu keeps an extra trailing inset even with its indicator hidden.
+                        .padding(.trailing, -4)
+                        .tint(layout.lockedTargetProblem == nil ? .secondary : theme.accent)
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .foregroundStyle(panel.tool == .terminal ? Color.accentColor : .secondary)
-                .frame(width: 26)
-                .disabled(panel.selected == nil && !panel.canStart(in: layout))
-                .help(SettingsStore.shared.active.hint(title, for: .window(.terminal)))
-                .accessibilityIdentifier("toggleTerminal")
-            }
-            if browser.isLive {
-                ShelfButton(browser: browser)
-                JobStatusButton(monitor: jobs)
+                if browser.isLive, SettingsStore.shared.active[.statusBarTagRules] == .flag(true) {
+                    TagRuleButton(browser: browser)
+                }
+                if browser.isLive, let layout = context.layout {
+                    let title = panel.tool == .terminal ? "收起终端" : "显示终端"
+                    Button(title, systemImage: panel.tool == .terminal ? "terminal.fill" : "terminal") {
+                        panel.toggle(in: layout)
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(panel.tool == .terminal ? Color.accentColor : .secondary)
+                    .disabled(panel.selected == nil && !panel.canStart(in: layout))
+                    .help(SettingsStore.shared.active.hint(title, for: .window(.terminal)))
+                    .accessibilityIdentifier("toggleTerminal")
+                }
+                if browser.isLive {
+                    ShelfButton(browser: browser)
+                    JobStatusButton(monitor: jobs)
+                }
             }
         }
         .font(FolioVisualStyle.TextRole.detail.font)

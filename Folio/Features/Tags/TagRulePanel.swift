@@ -11,7 +11,6 @@ struct TagRuleButton: View {
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
-            .frame(width: 26)
             .help("规则打标")
             .disabled(!browser.selectionIsCurrent || browser.archive != nil)
             .accessibilityIdentifier("statusTagRules")

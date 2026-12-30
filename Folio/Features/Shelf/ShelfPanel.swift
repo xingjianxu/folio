@@ -11,12 +11,13 @@ struct ShelfButton: View {
             Button {
                 session.showsPopover.toggle()
             } label: {
-                Label("\(shelf.entries.count)", systemImage: "tray")
-                    .monospacedDigit()
+                HStack(spacing: FolioVisualStyle.Spacing.small) {
+                    Image(systemName: "tray")
+                    Text("\(shelf.entries.count)").monospacedDigit()
+                }
             }
             .fixedSize()
             .buttonStyle(.borderless)
-            .padding(.trailing, FolioVisualStyle.Spacing.medium)
             .accessibilityLabel("\(shelf.name)，\(shelf.entries.count) 项")
             .accessibilityIdentifier("shelfStatus")
             .help(SettingsStore.shared.active.hint(shelf.name, for: .shelfPopover))

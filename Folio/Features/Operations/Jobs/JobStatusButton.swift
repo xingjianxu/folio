@@ -34,21 +34,25 @@ struct JobStatusButton: View {
         Button {
             MacInbox.shared.showList()
         } label: {
-            Image(systemName: unread > 0 ? "bell.badge" : "bell")
-            if unread > 0 { Text(unread > 99 ? "99+" : String(unread)).monospacedDigit() }
+            HStack(spacing: FolioVisualStyle.Spacing.small) {
+                Image(systemName: unread > 0 ? "bell.badge" : "bell")
+                if unread > 0 { Text(unread > 99 ? "99+" : String(unread)).monospacedDigit() }
+            }
         }
         .buttonStyle(.borderless)
         .fixedSize()
         .help("消息中心")
         .accessibilityLabel("消息中心，\(unread) 条未读")
         .accessibilityIdentifier("inboxButton")
-        .padding(.horizontal, 6)
         #endif
         let label = status
         Button {
             presented.toggle()
         } label: {
-            Label(label.title, systemImage: label.symbol)
+            HStack(spacing: FolioVisualStyle.Spacing.small) {
+                Image(systemName: label.symbol)
+                Text(label.title)
+            }
         }
         .buttonStyle(.borderless)
         .fixedSize()
