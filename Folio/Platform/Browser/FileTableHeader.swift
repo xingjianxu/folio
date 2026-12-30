@@ -1,5 +1,25 @@
 #if os(macOS)
 import AppKit
+import SwiftUI
+
+private extension FolioTheme {
+    // SwiftUI's resolved CTFont is unavailable on macOS 14 and 15.
+    func measurementFont(metadata: Bool) -> NSFont {
+        let size = listRows.listFontSize ?? NSFont.systemFontSize
+        let points = metadata ? max(10, size - 1) : size
+        let base = metadata ? NSFont.monospacedDigitSystemFont(ofSize: points, weight: .regular)
+                            : NSFont.systemFont(ofSize: points)
+        let design: NSFontDescriptor.SystemDesign
+        switch fontDesign {
+        case .monospaced: return NSFont.monospacedSystemFont(ofSize: points, weight: .regular)
+        case .rounded: design = .rounded
+        case .serif: design = .serif
+        default: return base
+        }
+        guard let descriptor = base.fontDescriptor.withDesign(design) else { return base }
+        return NSFont(descriptor: descriptor, size: points) ?? base
+    }
+}
 
 private final class FileHeaderCell: NSTableHeaderCell {
     var leading: CGFloat = 0
@@ -134,22 +154,45 @@ extension BrowserOutline {
         guard let source, tableColumns.indices.contains(columnIndex),
               let column = tableColumns[columnIndex] as? FileColumn else { return 0 }
         let field = column.field
-        let fontSize = source.metrics.listFontSize ?? NSFont.systemFontSize
-        let font = NSFont.systemFont(ofSize: field == .name ? fontSize : max(10, fontSize - 1))
+        let font = source.theme.measurementFont(metadata: field != .name)
         let headerSpace = field == .name ? (source.columns?.nameInset ?? 0) + 60 : 32
         var width = column.headerCell.cellSize.width + headerSpace
-        // Never enumerate the virtual row count or ask the viewport to page in data.
-        let loaded = source.outline?.items ?? (source.listing.version == nil ? source.items : source.listing.snapshot?.items ?? [])
-        for item in loaded {
+
+        func measure(_ item: BrowserItem, indent: CGFloat) {
             let label = field.label(item) ?? source.attributeLabel?(item, field) ?? "—"
             var padding: CGFloat = 14
+            var face = font
             if field == .name {
-                padding += (source.columns?.nameInset ?? 0) + source.metrics.fileIconSize
-                padding += CGFloat(source.outline?[item.id]?.depth ?? 0) * 15
-                padding += CGFloat(min(3, source.tags?.tags(for: item).count ?? 0)) * 14
-            } else if field == .folder || field == .origin { padding += source.metrics.iconSize + 6 }
-            width = max(width, (label as NSString).size(withAttributes: [.font: font]).width + padding)
-            if width >= column.maxWidth { break }
+                padding += (source.columns?.nameInset ?? 0) + source.metrics.fileIconSize + source.metrics.spacing + indent
+                let count = source.tags?.tags(for: item).count ?? 0
+                padding += CGFloat(min(3, count)) * 14
+                if count > 3 { padding += 24 }
+                if !source.formatting.isEmpty {
+                    let style = source.formatting.style(for: item, in: source.browser, tags: source.tags, git: source.git)
+                    switch style.face {
+                    case .bold: face = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
+                    case .italic: face = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+                    case .monospaced: face = .monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
+                    case nil: break
+                    }
+                    if style.badge != nil { padding += 20 }
+                }
+            } else if field == .folder || field == .origin { padding += source.metrics.fileIconSize + 6 }
+            width = max(width, (label as NSString).size(withAttributes: [.font: face]).width + padding)
+        }
+
+        // Never enumerate the virtual row count or ask the viewport to page in data.
+        if let groups = source.groups {
+            for case let .item(item, _, depth) in groups {
+                measure(item, indent: CGFloat(depth) * 14)
+                if width >= column.maxWidth { break }
+            }
+        } else {
+            let loaded = source.outline?.items ?? (source.listing.version == nil ? source.items : source.listing.snapshot?.items ?? [])
+            for item in loaded {
+                measure(item, indent: CGFloat(source.outline?[item.id]?.depth ?? 0) * 15)
+                if width >= column.maxWidth { break }
+            }
         }
         return min(column.maxWidth, max(column.minWidth, ceil(width)))
     }

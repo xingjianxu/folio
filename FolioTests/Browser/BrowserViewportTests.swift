@@ -114,6 +114,67 @@ struct BrowserViewportTests {
         #expect(header.superview?.bounds.minX == clip.bounds.minX)
     }
 
+    @Test func selectionStrokeEndsOnHeaderWithoutSelectingOffscreenRows() throws {
+        let items = (0..<80).map { BrowserItem(id: "\($0)", name: "File \($0).txt", kind: .file) }
+        let browser = BrowserState(items: items)
+        browser.selectionMode = .professional
+        let frame = NSRect(x: 0, y: 0, width: 720, height: 360)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: BrowserFileList(browser: browser, items: browser.visibleItems))
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let table = try #require(descendant(BrowserOutline.self, in: host))
+        let header = try #require(table.headerView)
+        let menu = try #require(descendant(FileContextMenu.Host.self, in: host))
+        let display = try #require(table.source)
+        table.scroll(NSPoint(x: 0, y: table.rect(ofRow: 15).minY))
+        let point = header.convert(NSPoint(x: 10, y: header.bounds.midY), to: nil)
+        let hidden = table.row(at: table.convert(point, from: nil))
+        try #require(hidden > 0 && hidden < 70)
+        try #require(!table.containsFilePoint(point))
+        let first = hidden + 1
+        func event(_ type: NSEvent.EventType, _ point: NSPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                            windowNumber: window.windowNumber, context: nil,
+                                            eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        let start = try #require(display.item(at: first + 1))
+        let end = try #require(display.item(at: first))
+        menu.strokeBrowser = browser
+        menu.stroke = SelectionStroke(browser: browser, row: first + 1, item: start)
+        try #require(menu.stroke != nil)
+        let inside = table.convert(NSPoint(x: 10, y: table.rect(ofRow: first).midY), to: nil)
+        try #require(table.containsFilePoint(inside))
+        menu.trackStroke(try event(.leftMouseDragged, inside))
+        #expect(browser.selectedIDs == [start.id, end.id])
+        menu.trackStroke(try event(.leftMouseDragged, point))
+        menu.trackStroke(try event(.leftMouseUp, point))
+        #expect(browser.selectedIDs == [start.id, end.id])
+        #expect(menu.stroke == nil)
+    }
+
+    @Test func nativeFitUsesMonospacedFontAndRowSpacing() throws {
+        let name = String(repeating: "i", count: 40) + ".txt"
+        let browser = BrowserState(items: [BrowserItem(id: "1", name: name, kind: .file)])
+        let store = SettingsStore(url: nil)
+        try store.update([.fontDesign: .choice("monospaced"), .rowSpacing: .integer(32)])
+        let theme = FolioTheme(store.active)
+        let frame = NSRect(x: 0, y: 0, width: 720, height: 360)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: BrowserFileList(browser: browser, items: browser.visibleItems)
+            .environment(\.folioTheme, theme).environment(\.folioRowMetrics, theme.listRows))
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let table = try #require(descendant(BrowserOutline.self, in: host))
+        let width = table.outlineView(table, sizeToFitWidthOfColumn: 0)
+        let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let content = (name as NSString).size(withAttributes: [.font: font]).width
+        let required = content + theme.listRows.spacing + theme.listRows.fileIconSize + NativeFileTable.horizontalInset
+        #expect(width >= required && width <= required + 32)
+    }
+
     @Test func locationTabsReuseTableAndRestoreIndependentRows() async throws {
         let items = (0..<80).map { BrowserItem(id: "\($0)", name: "File \($0).txt", kind: .file) }
         let pane = PaneState(browser: BrowserState(items: items))

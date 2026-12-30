@@ -69,7 +69,9 @@ class FileDragView: NSView, NSDraggingSource, NSSpringLoadingDestination {
     }
     weak var surface: PaneDropSurface?
     private var viewport: BrowserViewport? {
-        guard surface?.browser === browser else { return nil }
+        // The pane owns the drop target, but an open archive's member
+        // list owns the visible table and its header.
+        guard let browser, surface?.browser === (browser.archive?.list ?? browser) else { return nil }
         return surface?.viewport
     }
     private(set) var fileDrag: FileDrag?

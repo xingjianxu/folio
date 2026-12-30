@@ -16,12 +16,13 @@ struct PointerScroll {
     private var committed = false
     private var scrollingColumns = false
 
-    // Choose once for the entire gesture, including its momentum tail. A
-    // resize or reaching the last column cannot turn scrolling into Back.
+    // The first event over the table can be a change (e.g. after crossing
+    // a button). Once columns own a gesture, keep its momentum tail too.
     mutating func usesColumns(overflow: Bool, phase: NSEvent.Phase, momentum: NSEvent.Phase) -> Bool {
         if momentum.isEmpty && (phase.isEmpty || phase.contains(.began) || phase.contains(.mayBegin)) {
-            scrollingColumns = overflow
+            scrollingColumns = false
         }
+        if overflow { scrollingColumns = true }
         return scrollingColumns
     }
 

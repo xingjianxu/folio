@@ -210,8 +210,14 @@ final class ArchiveBrowserUITests: XCTestCase {
             )
         }
         let other = window.outlineRows.staticTexts
-        drag(other["More.txt"], to: members["Notes"])
         let confirm = app.buttons["confirmArchive"]
+        if !grid {
+            let header = window.outlines["压缩包成员"].buttons["名称"].firstMatch
+            XCTAssertTrue(header.waitForExistence(timeout: 4))
+            drag(other["More.txt"], to: header)
+            XCTAssertFalse(confirm.waitForExistence(timeout: 1), "表头不能接收拖入的文件")
+        }
+        drag(other["More.txt"], to: members["Notes"])
         XCTAssertTrue(confirm.waitForExistence(timeout: 6), app.debugDescription)
         captureWindow(window, named: "拖入时显示目标目录和原文件")
         confirm.click()

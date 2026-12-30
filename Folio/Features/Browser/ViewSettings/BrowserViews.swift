@@ -114,6 +114,12 @@ extension BrowserViews {
         let width = columns == nil ? nil : nameWidth
         if let viewID {
             var view = try existing(viewID)
+            // Another window can edit this named view without changing its ID.
+            // Compare only the saved columns so independent filter edits survive.
+            guard view.configuration.listLayout == state.listLayout,
+                  view.configuration.listNameWidth == state.listNameWidth else {
+                throw SavedViewStore.Problem.staleColumns
+            }
             view.configuration.listLayout = columns
             view.configuration.listNameWidth = width
             try store.save(view, for: source)

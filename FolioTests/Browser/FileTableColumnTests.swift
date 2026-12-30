@@ -69,6 +69,31 @@ struct FileTableColumnTests {
         #expect(throws: SavedViewStore.Problem.invalidSource) { try old.save(old.columns, in: browser) }
     }
 
+    @Test func staleWindowCannotOverwriteAnotherWindowsColumns() throws {
+        let store = SavedViewStore(defaults: nil)
+        let first = BrowserState(items: SampleDirectorySource.rootItems)
+        let second = BrowserState(items: SampleDirectorySource.rootItems)
+        let writer = try #require(BrowserViews(browser: first, store: store))
+        let reader = try #require(BrowserViews(browser: second, store: store))
+        try writer.saveAs("交接")
+        let id = try #require(first.namedViewID)
+        try reader.select(id)
+        let columns = [FileListColumn(.attribute("project"))] + first.viewConfiguration.listColumns
+        try writer.setListLayout(columns, viewID: id, nameWidth: 260)
+        #expect(throws: SavedViewStore.Problem.staleColumns) {
+            try reader.setListLayout(second.viewConfiguration.listColumns, viewID: id, nameWidth: 300)
+        }
+        #expect(reader.active?.configuration.listLayout == columns)
+        #expect(second.listLayout == nil && second.listNameWidth == nil)
+        try reader.select(id)
+        try writer.setListLayout(columns, viewID: id, nameWidth: 340)
+        #expect(throws: SavedViewStore.Problem.staleColumns) { try reader.setListLayout(nil, viewID: id) }
+        #expect(second.listNameWidth == 260 && reader.active?.configuration.listNameWidth == 340)
+        try reader.select(id)
+        try reader.setListLayout(columns, viewID: id, nameWidth: 400)
+        #expect(writer.active?.configuration.listNameWidth == 400)
+    }
+
     @Test func nativeTableHasIndependentColumnsAndKeepsNameFirstWhenEmpty() throws {
         let browser = BrowserState(items: [])
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 220))
@@ -142,6 +167,9 @@ struct FileTableColumnTests {
 
     @Test func overflowOwnsGestureThroughEdgesAndMomentum() {
         var pointer = PointerScroll()
+        #expect(pointer.usesColumns(overflow: true, phase: .changed, momentum: []) == true)
+        #expect(pointer.usesColumns(overflow: false, phase: .changed, momentum: []) == true)
+        #expect(pointer.usesColumns(overflow: false, phase: .began, momentum: []) == false)
         #expect(pointer.usesColumns(overflow: true, phase: .began, momentum: []) == true)
         #expect(pointer.usesColumns(overflow: false, phase: .changed, momentum: []) == true)
         #expect(pointer.usesColumns(overflow: false, phase: .ended, momentum: []) == true)

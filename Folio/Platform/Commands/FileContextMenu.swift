@@ -33,16 +33,7 @@ struct FileContextMenu: NSViewRepresentable {
             if event.type == .leftMouseDragged || event.type == .leftMouseUp {
                 if view?.trackMemberDrag(event) == true { return nil }
                 guard let view, view.stroke != nil else { return event }
-                defer { if event.type == .leftMouseUp { view.stroke = nil } }
-                if let source = view.source, let table = source.viewport?.table,
-                   table.window === event.window, source.browser === view.strokeBrowser {
-                    let point = table.convert(event.locationInWindow, from: nil)
-                    guard let display = (table as? BrowserOutline)?.source,
-                          display.browser === source.browser,
-                          display.listing === source.browser.listing else { return nil }
-                    view.stroke?.extend(to: table.row(at: point), in: source.browser, itemAtRow: display.item(at:),
-                                        skipsGroupHeaders: display.groups != nil)
-                }
+                view.trackStroke(event)
                 return nil
             }
             view?.memberPress = nil
@@ -158,6 +149,18 @@ struct FileContextMenu: NSViewRepresentable {
         var stroke: SelectionStroke?
         weak var strokeBrowser: BrowserState?
         var memberPress: (point: NSPoint, item: BrowserItem)?
+
+        func trackStroke(_ event: NSEvent) {
+            defer { if event.type == .leftMouseUp { stroke = nil } }
+            guard let source, let table = source.viewport?.table as? BrowserOutline,
+                  table.window === event.window, source.browser === strokeBrowser,
+                  table.containsFilePoint(event.locationInWindow),
+                  let display = table.source, display.browser === source.browser,
+                  display.listing === source.browser.listing else { return }
+            let row = table.row(at: table.convert(event.locationInWindow, from: nil))
+            stroke?.extend(to: row, in: source.browser, itemAtRow: display.item(at:),
+                           skipsGroupHeaders: display.groups != nil)
+        }
 
         func gridItem(at location: NSPoint) -> BrowserItem? {
             var point = convert(location, from: nil)
