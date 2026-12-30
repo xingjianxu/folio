@@ -10,6 +10,53 @@ final class SidebarFavoritesUITests: XCTestCase {
         )
     }
 
+    func testFavoriteTabRowsAndKeyboardShortcuts() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.directory.appending(path: "Artwork")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data().write(to: folder.appending(path: "Draft.txt"))
+        try Data().write(to: folder.appending(path: "Second.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows
+        let favorites = window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'favorite.row.'"))
+        let tabs = window.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
+        ))
+        let artwork = rows.staticTexts["Artwork"]
+        XCTAssertTrue(artwork.waitForExistence(timeout: 8))
+        let original = tabs.firstMatch.identifier
+        artwork.rightClick()
+        window.menuItems["在新标签页中打开"].click()
+        let draft = rows.containing(.staticText, identifier: "Draft.txt").firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        window.buttons[original].rightClick()
+        app.menuItems["收藏"].firstMatch.click()
+        XCTAssertTrue(favorites["Fixture"].waitForExistence(timeout: 4))
+        XCTAssertTrue(draft.exists)
+        draft.click()
+        app.typeKey("d", modifierFlags: .command)
+        XCTAssertTrue(favorites["Artwork"].waitForExistence(timeout: 4))
+        rows.staticTexts["Second.txt"].rightClick()
+        window.menuItems["收藏"].click()
+        XCTAssertTrue(favorites["Second.txt"].waitForExistence(timeout: 4))
+        XCTAssertTrue(draft.isSelected)
+        app.typeKey("d", modifierFlags: [.command, .shift])
+        XCTAssertTrue(favorites["Draft.txt"].waitForExistence(timeout: 4))
+        favorites["Fixture"].click()
+        XCTAssertTrue(artwork.waitForExistence(timeout: 4))
+        artwork.rightClick()
+        window.menuItems["收藏"].click()
+        favorites["Draft.txt"].click()
+        XCTAssertTrue(draft.waitForExistence(timeout: 4))
+        XCTAssertTrue(draft.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        XCTAssertEqual(favorites.count, 4)
+    }
+
     func testDropRelaunchNavigateAndRetryDeniedDirectory() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

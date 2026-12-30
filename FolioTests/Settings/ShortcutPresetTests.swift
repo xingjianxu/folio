@@ -187,7 +187,7 @@ extension ShortcutPresetTests {
             #expect(decoded.rows.contains(existing) && !decoded.rows.contains(binding))
             #expect(ShortcutOverrides(fields: decoded.fields) == decoded)
         }
-        let count = 257 - ShortcutPreset.defaults.count
+        let count = 257 - (ShortcutPreset.defaults.count - ShortcutPreset.favorites.count)
         let additions = try (0..<count).map { index in
             let keys = try #require(ShortcutNotation.parse("⌃⌥J \(index / 100) \((index / 10) % 10) \(index % 10)"))
             return ShortcutBinding(.reverseSort, keys).fields

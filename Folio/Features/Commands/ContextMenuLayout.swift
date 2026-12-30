@@ -31,11 +31,11 @@ enum MenuScope: String, CaseIterable {
             if self == .directory { actions += [.openDirectoryTab, .openDirectoryPane] }
             actions.append(.openWith)
             if self != .multiple { actions.append(.preview) }
-            return actions + [.rename, .copyName, .copyAs, .toggleItemPin, .collect, .compressFiles, .copy, .move, .link, .delete]
+            return actions + [.rename, .copyName, .copyAs, .toggleItemPin, .favorite, .collect, .compressFiles, .copy, .move, .link, .delete]
         case .result: return [.copy, .move]
         case .background:
-            return [.newFolder, .newFile, .reverseSort, .hiddenItems, .selectAll, .back, .forward, .parent, .copyPath]
-        case .tab: return [.pin, .newGroup, .moveToGroup, .ungroup, .close]
+            return [.newFolder, .newFile, .favorite, .reverseSort, .hiddenItems, .selectAll, .back, .forward, .parent, .copyPath]
+        case .tab: return [.pin, .favorite, .newGroup, .moveToGroup, .ungroup, .close]
         case .path: return [.copyName, .copyToHere, .copyPath, .navigate]
         }
     }
@@ -57,7 +57,7 @@ extension ContextMenuTarget {
 
 enum ContextAction: String, CaseIterable {
     case open, openDirectoryTab, openDirectoryPane, openWith, preview
-    case rename, copyName, copyAs, toggleItemPin, collect, compressFiles, copy, move, link, delete
+    case rename, copyName, copyAs, toggleItemPin, favorite, collect, compressFiles, copy, move, link, delete
     case newFolder, newFile, reverseSort, hiddenItems, selectAll, back, forward, parent, copyPath
     case pin, newGroup, moveToGroup, ungroup, close, copyToHere, navigate
 
@@ -79,6 +79,7 @@ enum ContextAction: String, CaseIterable {
         case .copyAs: "复制为"
         case .copyPath: "复制完整路径"
         case .hiddenItems: "显示隐藏项目"
+        case .favorite: "收藏"
         case .pin: "固定或取消固定标签页"
         case .newGroup: "新建标签页组…"
         case .moveToGroup: "移到标签页组"

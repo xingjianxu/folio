@@ -6,7 +6,12 @@ import SwiftUI
 struct ShortcutWindow {
     let session: WindowSession
     let favorites: FavoritePresentation
+    var favoriteStore: FavoriteStore? = .shared
     let present: (WindowAction) -> Void
+
+    var favoriteDestination: FavoriteDestination? {
+        favoriteStore.map { FavoriteDestination(store: $0, space: session.space, presentation: favorites) }
+    }
 
     struct Target: Identifiable {
         let id: String
@@ -52,11 +57,11 @@ struct ShortcutWindow {
                 Target(id: prefix + item.id, title: collections.title(for: item)) { browser.openCollection(id: item.id) }
             }
         case .favorite:
-            guard let store = FavoriteStore.shared, let commands = context.presentation else { return [] }
+            guard let store = favoriteStore, let commands = context.presentation else { return [] }
             return store.entries.compactMap { item in
                 guard store.contains(item, in: session.space) else { return nil }
                 switch item.target {
-                case .location, .collection, .search, .directoryView: break
+                case .location, .file, .collection, .search, .directoryView: break
                 default: return nil
                 }
                 return Target(id: item.id.uuidString, title: item.name) {
@@ -155,6 +160,10 @@ struct ShortcutWindow {
                 return browser.selectedItems.count == 1 && browser.selectedItems.first?.resource?.address.local.kind == .file
             }
             return !browser.selectedItems.isEmpty
+        case .favoriteDirectory:
+            return favoriteStore != nil && context.hasDirectory && FavoriteResource.directory(in: browser) != nil
+        case .favoriteSelection:
+            return favoriteStore != nil && context.hasDirectory && FavoriteResource.selection(in: browser) != nil
         case .chooseShelf: return context.presentation?.shelf != nil
         case .copyShelf, .moveShelf:
             guard let shelf = context.presentation?.shelf, shelf.transfer == nil else { return false }
@@ -243,6 +252,10 @@ struct ShortcutWindow {
         case .previousTab: pane.stepTab(by: -1)
         case .nextTab: pane.stepTab(by: 1)
         case .pinTab: pane.togglePin(tab.id)
+        case .favoriteDirectory:
+            if let folder = FavoriteResource.directory(in: browser) { favoriteDestination?.add([folder]) }
+        case .favoriteSelection:
+            if let items = FavoriteResource.selection(in: browser) { favoriteDestination?.add(items) }
         case .clearTag: context.tags?.clearFilter()
         case .descendants: context.tags?.toggleIncludeDescendants()
         case .leaveGroup: pane.setGroup(nil, for: tab.id)

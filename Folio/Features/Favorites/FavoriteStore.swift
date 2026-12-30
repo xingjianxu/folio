@@ -206,10 +206,34 @@ extension FavoriteStore {
         return rows
     }
 
+    /// Save a mixed selection in one write, including only new roots visible in this space.
+    func addToSidebar(_ resources: [FavoriteResource], in space: SpaceConfiguration) throws {
+        var known = Set<FolioActionSource>()
+        for entry in children() where entry.placements.contains(.sidebar) && space.includesFavorite(root: entry) {
+            switch entry.target {
+            case .location(let ref), .file(let ref): known.insert(ref.reference)
+            default: break
+            }
+        }
+        var additions: [Favorite] = []
+        for resource in resources where known.insert(resource.saved.reference).inserted {
+            let ref = resource.saved
+            let target: Favorite.Target = ref.location.address.local.kind == .directory ? .location(ref) : .file(ref)
+            var entry = Favorite(target, name: resource.name)
+            entry.workspaceID = space.newFavoriteWorkspaceID
+            additions.append(entry)
+        }
+        if !additions.isEmpty { try save(entries + additions) }
+    }
+
     func drop(_ drag: FavoriteDrag, into parent: UUID?, before sibling: UUID? = nil,
               space: SpaceConfiguration? = nil, placement: Favorite.Placement = .sidebar) throws {
         switch drag {
         case .directory(let reference, let name):
+            if parent == nil, sibling == nil, placement == .sidebar, let space {
+                try addToSidebar([FavoriteResource(saved: reference, name: name)], in: space)
+                return
+            }
             let target = Favorite.Target.location(reference)
             guard !children(of: parent).contains(where: {
                 $0.target == target && (parent != nil ||
