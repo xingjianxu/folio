@@ -52,7 +52,9 @@ struct BrowserView: View {
             }
             .onChange(of: browser.viewSource, initial: true) {
                 if browser.namedViewID == nil, browser.listLayout == nil, let source = browser.viewSource {
-                    browser.listLayout = SavedViewStore.shared.standardView(for: source)?.listLayout
+                    let saved = SavedViewStore.shared.standardView(for: source)
+                    browser.listLayout = saved?.listLayout
+                    browser.listNameWidth = saved?.listNameWidth
                 }
             }
             .sheet(item: $browser.openFailures) { failures in
@@ -172,45 +174,22 @@ struct BrowserView: View {
                     }
                     .id(browser.currentLocation)
                 } else if items.isEmpty && browser.filterQuery.isEmpty && browser.directory?.warning == nil {
-                    Group {
-                        if let tags, tags.activeFilter != nil {
-                            ContentUnavailableView {
-                                Label("当前目录没有匹配此标签的项目", systemImage: "tag")
-                            } actions: {
-                                Button("清除标签筛选", action: tags.clearFilter)
-                                    .accessibilityIdentifier("clearEmptyTagFilter")
-                            }
-                        } else if browser.flatOptions != nil {
-                            if browser.requestID != nil {
-                                ProgressView("正在平铺浏览…")
-                            } else if browser.errorMessage == nil {
-                                emptyFolder("没有符合平铺条件的项目")
-                            } else {
-                                Spacer()
-                            }
-                        } else if browser.showsRecentFiles {
-                            ContentUnavailableView("暂无最近使用的文件", systemImage: "clock",
-                                                   description: Text("这里显示 Spotlight 已索引的最近打开文件。"))
-                        } else if browser.hiddenCount > 0 {
-                            ContentUnavailableView {
-                                Label("所有项目均已隐藏", systemImage: "eye.slash")
-                            } actions: {
-                                Button("显示隐藏项目", action: browser.toggleHiddenItems)
-                            }
-                        } else {
-                            if browser.collectionID != nil {
-                                ContentUnavailableView("此集合为空", systemImage: "square.stack")
-                            } else {
-                                emptyFolder("此文件夹为空")
-                            }
-                        }
-                    }
                     #if os(macOS)
-                    // Keep the empty state’s input surfaces within the split pane,
-                    // even when ContentUnavailableView prefers a wider layout.
-                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                    .background { BrowserPointerInput(browser: browser) }
-                    .overlay { FileContextMenu(browser: browser) }
+                    if browser.presentedKind == .list && browser.requestID == nil && browser.errorMessage == nil {
+                        BrowserFileList(browser: browser, items: [])
+                            .overlay {
+                                emptyState
+                                    .padding(.top, 28)
+                                    .allowsHitTesting(browser.hiddenCount > 0 || tags?.activeFilter != nil)
+                            }
+                    } else {
+                        emptyState
+                            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                            .background { BrowserPointerInput(browser: browser) }
+                            .overlay { FileContextMenu(browser: browser) }
+                    }
+                    #else
+                    emptyState
                     #endif
                 } else if browser.presentedKind == .treemap {
                     BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取空间占用…") { rows in
@@ -246,6 +225,42 @@ struct BrowserView: View {
                         list.id(ObjectIdentifier(pane?.browser ?? browser))
                         #endif
                     }
+                }
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        Group {
+            if let tags, tags.activeFilter != nil {
+                ContentUnavailableView {
+                    Label("当前目录没有匹配此标签的项目", systemImage: "tag")
+                } actions: {
+                    Button("清除标签筛选", action: tags.clearFilter)
+                        .accessibilityIdentifier("clearEmptyTagFilter")
+                }
+            } else if browser.flatOptions != nil {
+                if browser.requestID != nil {
+                    ProgressView("正在平铺浏览…")
+                } else if browser.errorMessage == nil {
+                    emptyFolder("没有符合平铺条件的项目")
+                } else {
+                    Spacer()
+                }
+            } else if browser.showsRecentFiles {
+                ContentUnavailableView("暂无最近使用的文件", systemImage: "clock",
+                                       description: Text("这里显示 Spotlight 已索引的最近打开文件。"))
+            } else if browser.hiddenCount > 0 {
+                ContentUnavailableView {
+                    Label("所有项目均已隐藏", systemImage: "eye.slash")
+                } actions: {
+                    Button("显示隐藏项目", action: browser.toggleHiddenItems)
+                }
+            } else {
+                if browser.collectionID != nil {
+                    ContentUnavailableView("此集合为空", systemImage: "square.stack")
+                } else {
+                    emptyFolder("此文件夹为空")
                 }
             }
         }

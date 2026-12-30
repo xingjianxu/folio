@@ -108,6 +108,11 @@ final class DirectoryListing: Observable {
         return value
     }
 
+    // Native text cells share a single page observer. Looking up a cached
+    // value while AppKit creates a view must not subscribe the whole table.
+    var residentBlocks: Set<Int> { value?.window.map { Set($0.blocks.keys) } ?? [] }
+    func residentItem(at row: Int) -> BrowserItem? { value?.window?[row] }
+
     private subscript(block start: Int) -> [BrowserItem]? {
         changes.access(self, keyPath: \.[block: start])
         return value?.window?.blocks[start]

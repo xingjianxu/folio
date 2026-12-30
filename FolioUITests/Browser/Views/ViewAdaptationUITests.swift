@@ -19,7 +19,7 @@ final class ViewAdaptationUITests: XCTestCase {
         let first = window.outlineRows.staticTexts["A.JPG"]
         let last = window.outlineRows.staticTexts["B.png"]
         let kind = window.outlineRows.staticTexts["JPG"]
-        let size = window.staticTexts["大小"]
+        let size = window.fileHeader("大小")
         let done = app.buttons["finishViewAdaptation"]
         func editSettings() {
             let menu = window.menuButtons["browserViewMenu"]

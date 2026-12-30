@@ -77,6 +77,7 @@ extension BrowserState {
         next.calendarField = current.calendarField
         next.timeline = current.timeline
         next.listLayout = current.listLayout
+        next.listNameWidth = current.listNameWidth
         session.applied = next
         adaptation = request.enabled ? session : nil
         guard current != next else { return }

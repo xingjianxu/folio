@@ -23,6 +23,10 @@ struct FolioTheme: Equatable {
     let fileTabStyle: FileTabStyle
     let font: Font
     let metadataFont: Font
+    let fontDesign: Font.Design?
+    var usesStandardMetadataFont: Bool {
+        fontDesign == nil && listRows.listFontSize == CGFloat(FolioVisualStyle.defaultListFontSize)
+    }
     let metadataScale: CGFloat
     let listRows: FolioRowMetrics
     let sidebarRows: FolioRowMetrics
@@ -79,6 +83,7 @@ struct FolioTheme: Equatable {
         font = .system(size: size, design: design)
         // Fit enlarged values into fixed metadata columns without shrinking below 10 pt.
         let metadataSize = max(10, size - 1)
+        fontDesign = design
         metadataFont = .system(size: metadataSize, design: design).monospacedDigit()
         metadataScale = 10 / metadataSize
 

@@ -7,11 +7,17 @@ struct BrowserListColumnEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var columns: [FileListColumn]
     @State private var error: String?
+    @State private var nameWidth: Int?
 
     init(browser: BrowserState, views: BrowserViews? = nil) {
         self.browser = browser
         self.views = views
         viewID = browser.namedViewID
+        #if os(macOS)
+        _nameWidth = State(initialValue: browser.listNameWidth ?? browser.displayedNameWidth)
+        #else
+        _nameWidth = State(initialValue: browser.listNameWidth)
+        #endif
         _columns = State(initialValue: browser.isArchiveListing ? browser.archiveListColumns : browser.viewConfiguration.listColumns)
     }
 
@@ -54,6 +60,17 @@ struct BrowserListColumnEditor: View {
         let hidden = choices.filter { !selected.contains($0.id) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 8) {
+                #if os(macOS)
+                Stepper(value: Binding(get: { nameWidth ?? 240 }, set: { nameWidth = $0 }),
+                        in: FileListColumn.nameWidths, step: 8) {
+                    HStack {
+                        Text("名称")
+                        Spacer()
+                        Text(nameWidth.map { "\($0) pt" } ?? "自动").monospacedDigit()
+                    }
+                }
+                .controlSize(.small)
+                #endif
                 ForEach(columns) { column in
                     if let index = columns.firstIndex(where: { $0.id == column.id }) {
                         row(column, index: index, fields: fields)
@@ -89,7 +106,7 @@ struct BrowserListColumnEditor: View {
             Stepper("\(column.width) pt", value: Binding(
                 get: { column.width }, set: { value in
                     if let i = columns.firstIndex(where: { $0.id == column.id }) { columns[i].width = value }
-                }), in: 56...480, step: 8)
+                }), in: FileListColumn.widths, step: 8)
                 .fixedSize().monospacedDigit()
             Button("左移", systemImage: "arrow.up") { columns.swapAt(index, index - 1) }
                 .disabled(index == 0)
@@ -107,8 +124,9 @@ struct BrowserListColumnEditor: View {
         do {
             if browser.isArchiveListing {
                 browser.listLayout = layout
+                browser.listNameWidth = layout == nil ? nil : nameWidth
             } else if let views {
-                try views.setListLayout(layout, viewID: viewID)
+                try views.setListLayout(layout, viewID: viewID, nameWidth: nameWidth)
             } else {
                 throw SavedViewStore.Problem.invalidSource
             }

@@ -129,6 +129,7 @@ struct BrowserFormattingScope: ViewModifier {
 struct FormattedBrowserRow<Content: View>: View {
     let item: BrowserItem
     let browser: BrowserState
+    var registersGit = true
     @ViewBuilder var content: (RowStyle) -> Content
     @Environment(\.rowFormatting) private var formatting
     @Environment(SidebarGitBadges.self) private var git
@@ -139,7 +140,7 @@ struct FormattedBrowserRow<Content: View>: View {
         if formatting.isEmpty {
             content(RowStyle())
         } else {
-            let folder = formatting.gitFolder(for: item)
+            let folder = registersGit ? formatting.gitFolder(for: item) : nil
             let style = resolved()
             content(style)
                 .opacity(style.opacity == .reduced ? 0.75 : style.opacity == .medium ? 0.9 : 1)
@@ -151,15 +152,22 @@ struct FormattedBrowserRow<Content: View>: View {
     }
 
     private func resolved() -> RowStyle {
+        formatting.style(for: item, in: browser, tags: tags, git: git)
+    }
+}
+
+extension BrowserRowFormatting {
+    @MainActor
+    func style(for item: BrowserItem, in browser: BrowserState, tags: TagSession?, git: SidebarGitBadges) -> RowStyle {
         let location = item.destination
-        let labels = formatting.needsTags ? tags?.repository.tags(for: TagSession.itemKey(for: item)).map(\.name) : nil
+        let labels = needsTags ? tags?.repository.tags(for: TagSession.itemKey(for: item)).map(\.name) : nil
         let facts = BrowserRowFormatting.Facts(
             item: item, directorySize: location.map { browser.directorySizes[$0] } ?? .unmeasured,
             listedAsEmpty: browser.flatOptions?.mode == .empty, tags: labels ?? [],
-            git: formatting.needsGit ? location.flatMap { git[$0] } : nil
+            git: needsGit ? location.flatMap { git[$0] } : nil
         )
-        return formatting.resolve(facts, selected: browser.isSelected(item.id), focused: browser.focusedID == item.id,
-                                  warning: browser.listing.warning != nil || browser.failedLocation != nil)
+        return resolve(facts, selected: browser.isSelected(item.id), focused: browser.focusedID == item.id,
+                       warning: browser.listing.warning != nil || browser.failedLocation != nil)
     }
 }
 

@@ -210,8 +210,20 @@ final class ArchiveBrowserUITests: XCTestCase {
             )
         }
         let other = window.outlineRows.staticTexts
-        drag(other["More.txt"], to: members["Notes"])
+        // Activating the other pane can move the archive breadcrumb to its
+        // own line. Resolve both drop coordinates after this layout change.
+        other["More.txt"].click()
+        let local = window.outlines["源面板文件列表"].outlineRows.staticTexts["More.txt"]
+        XCTAssertTrue(local.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(members["Notes"].wait(for: \.isHittable, toEqual: true, timeout: 4))
         let confirm = app.buttons["confirmArchive"]
+        if !grid {
+            let header = window.outlines["压缩包成员"].buttons["名称"].firstMatch
+            XCTAssertTrue(header.waitForExistence(timeout: 4))
+            drag(local, to: header)
+            XCTAssertFalse(confirm.waitForExistence(timeout: 1), "表头不能接收拖入的文件")
+        }
+        drag(local, to: members["Notes"])
         XCTAssertTrue(confirm.waitForExistence(timeout: 6), app.debugDescription)
         captureWindow(window, named: "拖入时显示目标目录和原文件")
         confirm.click()
@@ -428,7 +440,7 @@ extension ArchiveBrowserUITests {
         menu.click()
         app.menuItems["列表列设置…"].click()
         XCTAssertTrue(app.buttons["saveListColumns"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["压缩后大小"].exists)
+        XCTAssertTrue(app.fileHeader("压缩后大小").exists)
         app.buttons["saveListColumns"].click()
         window.buttons["closeArchive"].click()
         XCTAssertTrue(archive.waitForExistence(timeout: 4))

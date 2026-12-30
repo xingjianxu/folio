@@ -13,7 +13,7 @@ final class BrowserSelectionUITests: XCTestCase {
 
         func selectedRows() -> [String] {
             window.outlineRows.allElementsBoundByIndex.filter(\.isSelected)
-                .map { $0.staticTexts.firstMatch.value as? String ?? "?" }
+                .map { $0.cells.element(boundBy: 0).staticTexts.firstMatch.value as? String ?? "?" }
         }
 
         notes.click()
