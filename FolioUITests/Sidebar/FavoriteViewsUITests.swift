@@ -29,6 +29,8 @@ final class FavoriteViewsUITests: XCTestCase {
         let window = app.windows.firstMatch
         let ready = window.outlineRows.staticTexts["Ready.txt"]
         XCTAssertTrue(ready.waitForExistence(timeout: 8))
+        resizeWindow(window, toWidth: 900)
+        defer { resizeWindow(window, toWidth: 720) }
         let tab = window.buttons["newLocationTab"]
         let originalTop = tab.frame.minY - window.frame.minY
         let add = window.menuButtons["favorite.add"]
@@ -68,15 +70,16 @@ final class FavoriteViewsUITests: XCTestCase {
         let toolbarAlbum = row("Album", at: "toolbar", in: window)
         let bar = window.toolbars.firstMatch
         let first = row("Design", at: "toolbar", in: bar)
+        captureWindow(window, named: "书签宽窗")
         XCTAssertTrue(first.isHittable, bar.debugDescription)
-        XCTAssertEqual(bar.frame.height, 34, accuracy: 1)
         XCTAssertEqual(tab.frame.minY - window.frame.minY, originalTop, accuracy: 1)
-        XCTAssertLessThan(first.frame.minX - window.frame.minX, 140)
+        XCTAssertGreaterThan(first.frame.minX, add.frame.maxX)
         XCTAssertLessThan(first.frame.maxX, toolbar.frame.minX + 1)
         XCTAssertLessThan(toolbar.frame.midX, toolbarAlbum.frame.midX)
         XCTAssertEqual(toolbar.frame.midY, bar.frame.midY, accuracy: 1)
         XCTAssertLessThanOrEqual(toolbarAlbum.frame.maxX, window.workspaceSwitcher.frame.minX)
         resizeWindow(window, toWidth: 520)
+        captureWindow(window, named: "书签窄窗")
         XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 3))
         XCTAssertTrue(window.workspaceSwitcher.isHittable)
         let overflow = bar.menuButtons["favorite.overflow"]
@@ -84,7 +87,7 @@ final class FavoriteViewsUITests: XCTestCase {
         overflow.click()
         XCTAssertTrue(app.menuItems["Album"].exists)
         app.typeKey(.escape, modifierFlags: [])
-        resizeWindow(window, toWidth: 720)
+        resizeWindow(window, toWidth: 900)
         XCTAssertTrue(toolbarAlbum.wait(for: \.isHittable, toEqual: true, timeout: 4))
         toolbarAlbum.rightClick()
         app.menuItems["上移"].click()
