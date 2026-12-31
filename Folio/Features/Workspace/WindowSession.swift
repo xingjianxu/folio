@@ -49,12 +49,8 @@ final class WindowSession {
                 let panes = workspace.layout.panes.filter(\.canReopenClosedTab)
                 closedTabs[self.space.id] = Dictionary(uniqueKeysWithValues: panes.map { ($0.id, $0.closedTabs) })
             }
-            workspace = snapshot.restore(defaultSelection: space.defaultSelection)
-            if let history = closedTabs.removeValue(forKey: space.id) {
-                for pane in workspace.layout.panes {
-                    pane.closedTabs = history[pane.id] ?? []
-                }
-            }
+            workspace = snapshot.restore(defaultSelection: space.defaultSelection,
+                                         closedTabs: closedTabs.removeValue(forKey: space.id) ?? [:])
         } else if self.space.defaultSelection != space.defaultSelection {
             workspace.defaultSelection = space.defaultSelection
         }

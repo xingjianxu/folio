@@ -23,9 +23,10 @@ struct ClosedTabTests {
         browser.toggleGroupCollapsed(collapsed)
         browser.toggleHiddenItems()
         browser.select(["travel-photo"])
-        browser.scrollAnchor = "album-project"
+        browser.scrollAnchor = "travel-photo"
         browser.filterOptions = BrowserFilterOptions(syntax: .regex, caseSensitive: true)
         browser.updateFilter("Project")
+        browser.visibleScrollAnchor = "album-project"
         browser.select(["album-project"])
         let view = browser.viewConfiguration
         let last = pane.addTab()
@@ -43,8 +44,9 @@ struct ClosedTabTests {
         #expect(restored.rowZoom == 2 && restored.selectionMode == .checkbox)
         #expect(restored.selectedIDs == ["album-project"])
         #expect(restored.focusedID == "album-project")
-        #expect(restored.scrollAnchor == "album-project")
+        #expect(restored.visibleScrollAnchor == "album-project")
         restored.updateFilter("")
+        #expect(restored.visibleScrollAnchor == "travel-photo")
         #expect(restored.selectedIDs == ["travel-photo"])
         #expect(restored.goForward())
         #expect(restored.currentLocation == SampleDirectorySource.cover)
@@ -186,6 +188,32 @@ struct ClosedTabTests {
         #expect(pane.selectedTab.group?.id == group.id)
         #expect(pane.selectedTab.group?.name == "A 2")
         #expect(pane.tabs.first === pane.selectedTab && pane.tabs.last === ordinary)
+    }
+
+    @Test func missingLockedTargetKeepsHistoryWithoutRebindingTheLock() throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try WindowSessionStore(url: url)
+        let session = store.open(UUID(), multiple: true) { _ in }
+        let original = session.space.id
+        let source = session.workspace.activePane
+        let target = PaneState(browser: BrowserState(client: nil))
+        let tab = LocationTab()
+        tab.browser.updateFilter("closed-only")
+        target.absorb([tab])
+        target.closeTab(tab.id)
+        session.workspace.layout.restore(.split(PaneDivider(axis: .horizontal),
+                                                first: .leaf(.browser(target)), second: .leaf(.browser(source))),
+                                         active: source.id, target: target.id, lockedTargetID: target.id)
+        try store.addSpace(SpaceConfiguration(name: "Two"), activatingIn: session)
+        try store.activate(original, in: session)
+        let layout = session.workspace.layout
+        #expect(layout.left.id != target.id)
+        #expect(layout.lockedTargetID == target.id && layout.targetPane == nil)
+        #expect(!layout.activePane.canReopenClosedTab)
+        layout.left.reopenClosedTab()
+        #expect(layout.left.browser.filterQuery == "closed-only")
+        #expect(layout.targetPane == nil)
     }
 
     @Test func onlySameWindowAndSpaceRecoverTheirPaneHistory() throws {

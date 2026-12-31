@@ -78,7 +78,7 @@ final class BrowserViewport: NSObject {
         // The restoration task can run before AppKit attaches a freshly
         // loaded tab. Position it before the first viewport report replaces
         // the saved anchor with the first row of the new table.
-        if newTable, browser.filterQuery.isEmpty, let anchor = browser.scrollAnchor {
+        if newTable, let anchor = browser.visibleScrollAnchor {
             scroll(to: .resource(anchor), anchor: .top)
         }
         update()
@@ -121,10 +121,15 @@ final class BrowserViewport: NSObject {
             // Preserve the first fully visible row, even when its parent
             // belongs to a different local directory page.
             @MainActor func rememberAnchor(_ item: (Int) -> BrowserItem?) {
-                guard browser.requestID == nil, browser.filterQuery.isEmpty else { return }
+                guard browser.requestID == nil else { return }
                 let clipped = table.rect(ofRow: range.location).minY < table.visibleRect.minY
                 let index = clipped && range.length > 1 ? range.location + 1 : range.location
-                if let id = item(index)?.id, browser.scrollAnchor != id { browser.scrollAnchor = id }
+                // Group headers have no file identity. Use the first visible member.
+                for row in index..<rows.upperBound {
+                    guard let id = item(row)?.id else { continue }
+                    if browser.visibleScrollAnchor != id { browser.visibleScrollAnchor = id }
+                    break
+                }
             }
             if browser.outlineActive {
                 guard table.numberOfRows == browser.outlineCount else { return }
@@ -133,11 +138,10 @@ final class BrowserViewport: NSObject {
             } else if let window = browser.directory?.window {
                 guard table.numberOfRows == window.total else { return }
                 browser.showRows(rows, now: now)
-            } else if browser.requestID == nil, browser.filterQuery.isEmpty,
-                      !(browser.groupSpec.isGrouped && browser.canSortAndGroupLocally) {
-                let items = browser.visibleItems
-                guard table.numberOfRows == items.count, items.indices.contains(range.location) else { return }
-                rememberAnchor { items[$0] }
+            } else if let source = (table as? BrowserOutline)?.source,
+                      source.browser === browser, source.listing === browser.listing,
+                      table.numberOfRows == source.count {
+                rememberAnchor { source.item(at: $0) }
             }
         }
     }

@@ -242,6 +242,29 @@ struct BrowserViewportTests {
         #expect(browser.scrollAnchor == "25")
     }
 
+    @Test func groupedFilterTracksVisibleFileWithoutMovingOriginalList() async throws {
+        let items = (0..<60).map { BrowserItem(id: "\($0)", name: "Row \($0).txt", kind: .file) }
+        let browser = BrowserState(items: items)
+        browser.setSingleGroup(.extension(caseSensitive: false))
+        browser.scrollAnchor = "5"
+        browser.updateFilter("txt")
+        let frame = NSRect(x: 0, y: 0, width: 720, height: 420)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: BrowserFileList(browser: browser, items: browser.visibleItems))
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let table = try #require(descendant(BrowserOutline.self, in: host))
+        let source = try #require(table.source)
+        try #require(source.groups != nil)
+        source.viewport.scroll(to: .resource("25"), anchor: .top)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(browser.visibleScrollAnchor == "25")
+        #expect(browser.scrollAnchor == "5")
+        browser.updateFilter("")
+        #expect(browser.visibleScrollAnchor == "5")
+    }
+
     @Test func eachListOwnsOneTableAndReattachesAfterReplacement() async throws {
         let first = BrowserState()
         let second = BrowserState()

@@ -3,6 +3,16 @@ import XCTest
 final class LocationTabUITests: XCTestCase {
     @MainActor
     func testReopenBackgroundTabRestoresScrolledList() throws {
+        try checkScrolledTab(filtered: false)
+    }
+
+    @MainActor
+    func testReopenFilteredTabKeepsBothScrollPositions() throws {
+        try checkScrolledTab(filtered: true)
+    }
+
+    @MainActor
+    private func checkScrolledTab(filtered: Bool) throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
@@ -26,6 +36,13 @@ final class LocationTabUITests: XCTestCase {
         app.menuItems["重置窗口大小"].click()
         library.doubleClick()
         XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let query = window.staticTexts["filterQuery"]
+        if filtered {
+            first.click()
+            app.typeText("txt")
+            XCTAssertTrue(query.waitForExistence(timeout: 4))
+            XCTAssertEqual(query.value as? String, "txt")
+        }
         first.scroll(byDeltaX: 0, deltaY: -2400)
         XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 5), "滚动后未显示末行，\(window.debugDescription)")
         let position = last.frame.midY
@@ -41,6 +58,13 @@ final class LocationTabUITests: XCTestCase {
         XCTAssertEqual(last.frame.midY, position, accuracy: 2)
         XCTAssertEqual(tabs.firstMatch.value as? String, "已选中")
         XCTAssertEqual(tabs.count, 2)
+        if filtered {
+            XCTAssertEqual(query.value as? String, "txt")
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(query.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertTrue(window.outlineRows.firstMatch.isSelected)
+        }
     }
 
     @MainActor

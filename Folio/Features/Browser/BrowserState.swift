@@ -191,7 +191,18 @@ final class BrowserState {
     private var histories: [BrowserLocation: SelectionHistory] = [:]
     private var originalSelection: SavedSelection?
     var scrollAnchor: BrowserItem.ID?
-    private(set) var filterQuery = ""
+    // Esc returns to the original list. Scrolling the results must not move it.
+    private var filteredScrollAnchor: BrowserItem.ID?
+    var visibleScrollAnchor: BrowserItem.ID? {
+        get { filterQuery.isEmpty ? scrollAnchor : filteredScrollAnchor }
+        set {
+            if filterQuery.isEmpty { scrollAnchor = newValue }
+            else { filteredScrollAnchor = newValue }
+        }
+    }
+    private(set) var filterQuery = "" {
+        didSet { if oldValue != filterQuery { filteredScrollAnchor = nil } }
+    }
     private(set) var filterError: String?
     private var tagFilterKeys: Set<String>?
     var filterOptions = BrowserFilterOptions() {
@@ -987,8 +998,8 @@ final class BrowserState {
                           loaded.resource.map(reference.matches) == true
                       }) ?? true else { throw DirectoryFailure(.stale) }
                 // Only apply source-specific view settings after identity validation.
-                request.reopenedTab?.installView(in: self)
                 install(saved)
+                request.reopenedTab?.installView(in: self)
                 restoring = nil
             }
             if let start = localFiles?.context.initialLocation {
@@ -1121,9 +1132,8 @@ final class BrowserState {
         // Atomic replacement can remove the old ID before the save receipt.
         // Pruning stale rows is not a new selection by the user.
         setSelection(selectedIDs, focus: focusedID, record: false)
-        if filterQuery.isEmpty, let scrollAnchor,
-           !visibleItems.contains(where: { $0.id == scrollAnchor }) {
-            self.scrollAnchor = nil
+        if let anchor = visibleScrollAnchor, !visibleItems.contains(where: { $0.id == anchor }) {
+            visibleScrollAnchor = nil
         }
     }
 
@@ -1390,6 +1400,7 @@ extension BrowserState {
         private let ordinaryView: FileViewConfiguration?
         private let adaptation: BrowserViewAdaptation?
         private let collapsedGroups: Set<GroupPath>
+        private let filteredScrollAnchor: BrowserItem.ID?
         private let zoom: Int
 
         init(_ browser: BrowserState) {
@@ -1405,6 +1416,7 @@ extension BrowserState {
             ordinaryView = browser.ordinaryView
             adaptation = browser.adaptation
             collapsedGroups = browser.collapsedGroupPaths
+            filteredScrollAnchor = browser.filteredScrollAnchor
             zoom = browser.rowZoom
         }
 
@@ -1421,6 +1433,7 @@ extension BrowserState {
             browser.ordinaryView = ordinaryView
             browser.adaptation = adaptation
             browser.savedPositions = positions
+            if !browser.filterQuery.isEmpty { browser.filteredScrollAnchor = filteredScrollAnchor }
         }
     }
 
@@ -1480,8 +1493,8 @@ extension BrowserState {
                             reopenedTab: reopeningTab))
         } else {
             directory = nil
-            reopeningTab?.installView(in: self)
             install(saved)
+            reopeningTab?.installView(in: self)
             navigate(to: saved.location)
         }
     }
