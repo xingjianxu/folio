@@ -51,6 +51,21 @@ struct CommandNavigationTests {
             #expect(results(">全选").first?.id == .command(.selectAll))
             #expect(results("").allSatisfy { $0.section == .commands })
             #expect(results("设计").last?.section == .search)
+
+            // The same folder is visible here, in history, in favorites and in
+            // two other tabs. Each tab still has its own selection and history.
+            let firstChild = layout.activePane.addTab()
+            firstChild.browser.navigate(to: folder.transferLocation)
+            await firstChild.browser.loadPending()
+            let nextChild = layout.activePane.addTab()
+            nextChild.browser.restore(try #require(firstChild.browser.savedBrowser))
+            layout.activePane.selectTab(tab.id)
+            let tabs: [CommandHit.Target] = [firstChild, nextChild].map { .tab(layout.activePane.id, $0.id) }
+            for term in ["subfolder", "/subfolder", "/", "%subfolder"] {
+                let hits = results(term)
+                #expect(hits.filter { $0.section == .tabs && $0.title == "subfolder" }.map(\.id) == tabs)
+            }
+            #expect(results("/subfolder").map(\.section) == [.files, .tabs, .tabs, .search])
         }
     }
 
@@ -182,6 +197,56 @@ struct CommandNavigationTests {
             #expect(browser.currentLocation == child.currentLocation)
             #expect(layout.activePane.tabs.count == 2)
             session.cancel()
+        }
+    }
+
+    @Test func revealExpandsOnlyTheSelectedFilesGroups() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["Report.txt", "Other.md"]) { browser, _ in
+            let ctx = try context(browser)
+            browser.groupSpec = GroupSpec(levels: [.asc(.kind), .asc(.extension())])
+            let snapshot = browser.groupedSnapshot(for: browser.visibleItems)
+            browser.collapseAllGroups(in: snapshot)
+            let item = try #require(browser.visibleItems.first { $0.name == "Report.txt" })
+            let unrelated = browser.collapsedGroupPaths.filter { !snapshot.memberIDs(for: $0).contains(item.id) }
+            try #require(!unrelated.isEmpty && unrelated.count < browser.collapsedGroupPaths.count)
+            let session = CommandSession(context: ctx) { $0?() }
+            session.update("Report")
+            session.run(.enter)
+            try await wait { browser.selectedIDs == [item.id] }
+            #expect(browser.collapsedGroupPaths == unrelated)
+            #expect(browser.revealID == item.id)
+            #expect(browser.scrollAnchor == item.id)
+            session.cancel()
+        }
+    }
+
+    @Test func openHistoryFromAnUnreadableTab() async throws {
+        try await LocalBrowserFixture.withBrowser(files: []) { browser, root in
+            let folder = try #require(browser.visibleItems.first { $0.kind == .directory }?.resource)
+            let path = LocalFiles.path(of: root.appending(path: "missing"))
+            let missing = try #require(browser.currentLocation?.replacingPath(path))
+            for action in [CommandSession.Action.newTab, .otherPane] {
+                let source = BrowserState(locationTabOf: browser)
+                source.navigate(to: missing)
+                await source.loadPending()
+                try #require(source.currentLocation == nil && source.errorMessage != nil)
+                let ctx = try context(source)
+                let layout = try #require(ctx.layout)
+                let space = try #require(ctx.window?.session.space.id)
+                source.localFiles?.context.directoryHistory.record(folder, in: space)
+                let original = layout.activePane.selectedTab
+                let session = CommandSession(context: ctx) { $0?() }
+                session.update("%")
+                #expect(session.results.map(\.title) == ["无法读取目录"])
+                session.update("~")
+                session.run(action)
+                try await wait { layout.activePane.selectedTab !== original }
+                let opened = layout.activePane.browser
+                await opened.loadPending()
+                #expect(opened.currentLocation == folder.transferLocation)
+                #expect(opened.directory?.resource?.id == folder.id)
+                session.cancel()
+            }
         }
     }
 

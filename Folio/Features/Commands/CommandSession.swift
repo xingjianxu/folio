@@ -237,10 +237,7 @@ final class CommandSession {
                 finish { [context] in BrowserCommand.window(.favorite, id.uuidString).perform(in: context) }
                 return
             case .command(let command) where !hit.isFolder:
-                finish { [perform, context] in
-                    perform(command)
-                    if let id = hit.item?.id, context.browser.selectedIDs == [id] { context.browser.revealID = id }
-                }
+                finish { [perform] in perform(command) }
                 return
             default: break
             }
@@ -278,7 +275,7 @@ final class CommandSession {
                 window.favorites.open(entry, in: browser, space: window.session.space,
                                       store: store, commands: presentation)
             } else if hit.isFolder {
-                if newTab {
+                if newTab, sourceBrowser.currentLocation != nil {
                     browser.openLocationTab(at: resource.transferLocation, from: sourceBrowser, expecting: saved)
                 } else {
                     browser.navigate(to: resource.transferLocation, expecting: saved)

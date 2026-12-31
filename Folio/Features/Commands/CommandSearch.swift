@@ -162,9 +162,8 @@ extension CommandHit {
             for pane in layout.panes {
                 for tab in pane.tabs {
                     let state = tab.browser
-                    guard let name = state.archive?.file.displayName ?? state.tabTitle else { continue }
+                    let name = state.archive?.file.displayName ?? state.tabTitle ?? "无法读取目录"
                     let saved = state.archive == nil ? state.savedBrowser?.reference : nil
-                    if let saved, seen.contains(saved.reference) { continue }
                     tabs.append(Self(id: .tab(pane.id, tab.id), section: .tabs, title: name,
                                      symbol: "rectangle.on.rectangle", reference: saved,
                                      detail: layout.position(of: pane)))

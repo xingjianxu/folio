@@ -869,7 +869,16 @@ final class BrowserState {
             $0.resource?.id == output.id && $0.resource?.address == output.address
         }) else { return }
         pendingOutput = nil
-        if let file = item.recentFile { collapsedGroupPaths.remove(file.groupPath()) }
+        selectAndReveal(item)
+    }
+
+    func selectAndReveal(_ item: BrowserItem) {
+        if let file = item.recentFile {
+            collapsedGroupPaths.remove(file.groupPath())
+        } else if !collapsedGroupPaths.isEmpty {
+            let snapshot = groupedSnapshot(for: visibleItems)
+            collapsedGroupPaths = collapsedGroupPaths.filter { !snapshot.memberIDs(for: $0).contains(item.id) }
+        }
         select([item.id], focus: item.id)
         scrollAnchor = item.id
         revealID = item.id
