@@ -73,12 +73,13 @@ final class DailyBrowserAcceptanceUITests: XCTestCase {
         XCTAssertTrue(app.textFields["commandQuery"].waitForExistence(timeout: 4))
         let undo = app.buttons["撤销最近的文件操作"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5), app.debugDescription)
-        for _ in 0..<app.sheets.firstMatch.buttons.count {
+        let center = app.windows["commandCenter"]
+        for _ in 0..<center.buttons.count {
             if undo.isSelected { break }
             app.typeKey(.downArrow, modifierFlags: [])
         }
         XCTAssertTrue(undo.isSelected, app.debugDescription)
-        captureWindow(window, named: "T109 命令中心选择撤销最近的文件操作")
+        captureWindow(center, named: "T109 命令中心选择撤销最近的文件操作")
         app.typeKey(.return, modifierFlags: [])
         let confirm = app.buttons["确认撤销"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)

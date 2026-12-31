@@ -4,7 +4,7 @@ struct CommandResult: Identifiable {
     let id: BrowserCommand
     let title: String
     let symbol: String
-    var directory: FolioResource?
+    var item: BrowserItem?
 
     @MainActor
     static func search(_ query: String, in context: CommandContext) -> [Self] {
@@ -27,8 +27,7 @@ struct CommandResult: Identifiable {
         var results: [Self] = []
         if !commandsOnly && !term.isEmpty && context.hasDirectory {
             for item in context.browser.visibleItems where item.name.localizedStandardContains(term) {
-                results.append(Self(id: .select(item.id), title: item.name, symbol: item.kind.systemImage,
-                                    directory: item.kind == .directory ? item.resource : nil))
+                results.append(Self(id: .select(item.id), title: item.name, symbol: item.kind.systemImage, item: item))
             }
         }
         let first: [BrowserCommand] = [

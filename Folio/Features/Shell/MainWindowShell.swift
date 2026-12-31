@@ -112,9 +112,6 @@ struct MainWindowShell: View {
             ToolbarEditor(scope: scope, spaceName: session.space.name, store: .shared)
                 .id(scope)
         }
-        .sheet(isPresented: $commands.showsCenter) {
-            CommandCenter(context: context)
-        }
         .sheet(item: $commands.search) { search in
             let workspaceID = session.space.id
             SearchSheet(presentation: search, workspaceID: workspaceID) { id in
@@ -128,7 +125,10 @@ struct MainWindowShell: View {
         #if os(macOS)
         .modifier(MenuBarCommands(context: context, jobs: jobs, commands: commands))
         .background(ShortcutInput(commands: context, profile: SettingsStore.shared.active))
-        .background(WindowSheetObserver(session: session))
+        .background(WindowSheetObserver(session: session, commands: commands))
+        .background {
+            if commands.showsCenter { CommandCenterHost(commands: context) }
+        }
         .background(FileClipboardHost(workspace: workspace, presentation: commands))
         .background(FloatingToolHost(layout: workspace.layout, jobs: jobs))
         #endif
