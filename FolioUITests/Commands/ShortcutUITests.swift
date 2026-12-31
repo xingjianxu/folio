@@ -90,7 +90,15 @@ final class ShortcutUITests: XCTestCase {
         finder.typeKey("k", modifierFlags: global)
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(query.waitForExistence(timeout: 4), app.debugDescription)
-        captureWindow(window, named: "T251 系统快捷键唤起原窗口内命令中心")
+        captureWindow(app.windows["commandCenter"], named: "系统快捷键唤起命令中心")
+        // Switching away while the panel is key should cancel it and leave
+        // the originating browser able to reclaim the opt-in system shortcut.
+        finder.activate()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        XCTAssertTrue(query.waitForNonExistence(timeout: 3), "切换应用后应关闭命令中心")
+        finder.typeKey("k", modifierFlags: global)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5), "失焦后应能再次唤起原窗口")
+        XCTAssertTrue(query.waitForExistence(timeout: 4), "失焦后应能再次唤起命令中心")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(query.waitForNonExistence(timeout: 3))
         app.menuBars.menuBarItems["浏览"].click()

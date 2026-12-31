@@ -1,8 +1,84 @@
+import SwiftUI
 import Testing
 @testable import Folio
 
 @MainActor
 struct CommandCenterTests {
+    @Test func refreshPreservesNavigationButCannotRetargetFileCommands() throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try WindowSessionStore(url: root.appending(path: "windows.json"))
+        let session = store.open(UUID(), multiple: false) { _ in }
+        let spaces = SpaceSwitcher(store: store, session: session)
+        let original = session.space
+        let studio = SpaceConfiguration(name: "Studio")
+        try store.addSpace(studio)
+        let context = CommandContext(layout: session.workspace.layout, presentation: CommandPresentation(), spaces: spaces)
+        let command = try #require(CommandResult.search("@Studio", in: context).first)
+        let submit = context.commandCenterHandler()
+        context.browser.select(["notes"])
+        submit(.clearSelection)
+        #expect(context.browser.selectedIDs == ["notes"])
+        submit(command.id)
+        #expect(session.space == studio)
+        submit(.activateSpace(original.id))
+        #expect(session.space == studio)
+    }
+
+    @Test func markedTextKeepsNavigationAndConfirmationInTheInputMethod() {
+        let editor = NSTextView()
+        let field = CommandQueryField.Field()
+        var keys: [KeyEquivalent] = []
+        field.source = CommandQueryField(text: .constant("")) { keys.append($0) }
+        editor.setMarkedText("li", selectedRange: NSRange(location: 2, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        let selectors = [#selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)),
+                         #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:))]
+        for selector in selectors {
+            #expect(!field.control(field, textView: editor, doCommandBy: selector))
+        }
+        #expect(keys.isEmpty)
+        editor.unmarkText()
+        for selector in selectors {
+            #expect(field.control(field, textView: editor, doCommandBy: selector))
+        }
+        #expect(keys == [.upArrow, .downArrow, .return, .escape])
+    }
+
+    @Test func groupedResultsKeepCommandOrderAndDistinguishFullSearch() {
+        let files = CommandResult.search("Photo", in: BrowserState())
+        #expect(files.map(\.section) == [.files, .files])
+        #expect(files.map { $0.item?.name } == ["Photo 2.jpg", "Photo 10.jpg"])
+        #expect(files.first?.section.action == "选中")
+        let command = BrowserCommand.fullSearch("").result(in: nil)
+        let search = BrowserCommand.fullSearch("Photo").result(in: nil)
+        #expect(command.section == .commands)
+        #expect(search.section == .search)
+        #expect(search.section.action == "搜索")
+        let rows = files + [command, search]
+        #expect(CommandCenterLayout.height(for: rows) == CommandCenterLayout.height(for: files)
+                + 2 * CommandCenterLayout.row + CommandCenterLayout.heading + CommandCenterLayout.separator)
+    }
+
+    @Test func panelFitsSecondaryDisplaysAndResizesDownward() {
+        let many = CommandResult.search(">", in: BrowserState())
+        let full = CommandCenterLayout.height(for: many)
+        #expect(many.count > 8)
+        #expect(full == CommandCenterLayout.height(for: Array(many.prefix(8))))
+        for screen in [CGRect(x: -1440, y: 50, width: 1440, height: 850),
+                       CGRect(x: 1980, y: -768, width: 1024, height: 740),
+                       CGRect(x: 0, y: 0, width: 520, height: 390)] {
+            let frame = CommandCenterLayout.frame(height: full, screen: screen)
+            let empty = CommandCenterLayout.frame(height: CommandCenterLayout.height(for: []), screen: screen)
+            #expect(screen.contains(frame))
+            #expect(frame.width == min(660, screen.width - 32))
+            #expect(frame.midX == screen.midX)
+            #expect(frame.midY >= screen.midY)
+            #expect(frame.maxY == empty.maxY)
+            #expect(frame.minY < empty.minY)
+        }
+    }
+
     @Test func availabilityFollowsCurrentPaneHistoryAndDirectory() throws {
         let layout = PaneLayout()
         let left = layout.activePane.browser
@@ -10,12 +86,13 @@ struct CommandCenterTests {
         layout.toggleSplit()
         let right = layout.activePane.browser
         let rightCommands = CommandResult.search(">", in: right).map(\.id)
-        #expect(rightCommands.prefix(3) == [.reverseSort, .selectAll, .selection(.invert)])
-        #expect(rightCommands.contains(.showSortGroupPanel))
+        #expect(rightCommands.prefix(3) == [.reverseSort, .selectAll, .showSortGroupPanel])
+        #expect(rightCommands.contains(.selection(.invert)))
         #expect(rightCommands.contains(.groupBy(.extension)))
         layout.swapDirection()
         let commands = CommandResult.search(">", in: layout.activePane.browser)
-        #expect(commands.prefix(5).map(\.id) == [.back, .reverseSort, .parent, .selectAll, .selection(.invert)])
+        #expect(commands.prefix(5).map(\.id) == [.back, .reverseSort, .parent, .selectAll, .showSortGroupPanel])
+        #expect(commands.contains { $0.id == .selection(.invert) })
         try #require(commands.first).perform(in: left)
         #expect(left.currentLocation == SampleDirectorySource.root)
         try #require(CommandResult.search("> 前进", in: left).first).perform(in: left)

@@ -7,10 +7,13 @@ import SwiftUI
 /// appeared after another window opened the workspace menu.
 struct WindowSheetObserver: NSViewRepresentable {
     let session: WindowSession
+    let commands: CommandPresentation
 
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ view: NSView, context: Context) {
-        session.hasAttachedSheet = { [weak view] in view?.window?.attachedSheet != nil }
+        session.hasAttachedSheet = { [weak view, weak commands] in
+            commands?.showsCenter == true || view?.window?.attachedSheet != nil
+        }
     }
 }
 

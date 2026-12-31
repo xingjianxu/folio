@@ -124,7 +124,10 @@ struct ShortcutInput: NSViewRepresentable {
         // Release it on activation so an editor, terminal or marked input owns every keystroke.
         @objc func resigning() {
             cancel()
-            guard window?.isKeyWindow == true, acceptsKeys, source?.commands.browser.selectionMode != .professional,
+            // The command panel temporarily takes key status from its browser.
+            guard let window,
+                  window.isKeyWindow || (source?.commands.presentation?.showsCenter == true && NSApp.keyWindow?.parent === window),
+                  acceptsKeys, source?.commands.browser.selectionMode != .professional,
                   hotKey == nil,
                   resolver?.bindings.contains(.systemCenter) == true else { return }
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
