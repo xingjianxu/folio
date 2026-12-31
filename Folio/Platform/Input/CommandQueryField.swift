@@ -4,15 +4,45 @@ import SwiftUI
 /// Leave text editing, shortcuts and candidate navigation to the native field editor.
 struct CommandQueryField: NSViewRepresentable {
     @Binding var text: String
+    var session: CommandSession? = nil
     let handle: (KeyEquivalent) -> Void
 
     final class Field: NSTextField, NSTextFieldDelegate {
         var source: CommandQueryField?
 
+        private var monitor: Any?
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
         override func viewDidMoveToWindow() {
+            stop()
             super.viewDidMoveToWindow()
             // The hosting view attaches this field after the panel becomes key.
             guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window, event.window === window, window.isKeyWindow,
+                      let editor = currentEditor() as? NSTextView, !editor.hasMarkedText(),
+                      let session = source?.session else { return event }
+                let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+                switch (event.keyCode, flags) {
+                case (49, []):
+                    if event.isARepeat && session.previewing { return nil }
+                    return session.togglePreview() ? nil : event
+                case (36, .command), (76, .command):
+                    if !event.isARepeat { session.run(.newTab) }
+                case (36, .option), (76, .option):
+                    if !event.isARepeat { session.run(.otherPane) }
+                default:
+                    guard event.charactersIgnoringModifiers?.lowercased() == "c",
+                          flags == .command || flags == [.command, .option],
+                          editor.selectedRange().length == 0, session.selected?.reference != nil else { return event }
+                    if !event.isARepeat { session.run(flags == .command ? .copy : .copyPath) }
+                }
+                return nil
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self, let window, window.isKeyWindow, source != nil else { return }
                 window.makeFirstResponder(self)
@@ -66,6 +96,7 @@ struct CommandQueryField: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ field: Field, coordinator: ()) {
+        field.stop()
         field.source = nil
     }
 }

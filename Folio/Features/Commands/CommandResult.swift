@@ -8,27 +8,32 @@ struct CommandResult: Identifiable {
 
     @MainActor
     static func search(_ query: String, in context: CommandContext) -> [Self] {
-        guard context.acceptsCommands else { return [] }
-        let input = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let spaces = context.spaces?.matches(input) {
-            return spaces.map { Self(id: .activateSpace($0.id), title: $0.name, symbol: $0.icon) }
+        let input = CommandQuery(query, tags: context.tags != nil)
+        return CommandHit.results(for: input, in: context).compactMap { hit in
+            guard case let .command(id) = hit.id else { return nil }
+            return Self(id: id, title: hit.title, symbol: hit.symbol, item: hit.item)
         }
-        if let tagMatches = context.tags?.matchesNavigation(input) {
-            return tagMatches.map { match in
+    }
+
+    @MainActor
+    static func available(in context: CommandContext, for query: CommandQuery) -> [Self] {
+        switch query.scope {
+        case .spaces:
+            return (context.spaces?.store.spaces ?? []).map {
+                Self(id: .activateSpace($0.id), title: $0.name, symbol: $0.icon)
+            }
+        case .tags:
+            return (context.tags?.matchesNavigation("#" + query.term) ?? []).map { match in
                 let title = match.path == match.tag.name ? "#\(match.tag.name)" : "#\(match.path)"
                 return Self(id: .navigateTag(match.tag.id), title: title, symbol: match.tag.symbolName)
             }
-        }
-        if let collections = context.collections, let matches = collections.matches(input) {
-            return matches.map { Self(id: .navigateCollection($0.id), title: collections.title(for: $0), symbol: "square.stack") }
-        }
-        let commandsOnly = input.hasPrefix(">")
-        let term = commandsOnly ? input.dropFirst().trimmingCharacters(in: .whitespaces) : input
-        var results: [Self] = []
-        if !commandsOnly && !term.isEmpty && context.hasDirectory {
-            for item in context.browser.visibleItems where item.name.localizedStandardContains(term) {
-                results.append(Self(id: .select(item.id), title: item.name, symbol: item.kind.systemImage, item: item))
+        case .collections:
+            guard let collections = context.collections else { return [] }
+            return collections.records.map {
+                Self(id: .navigateCollection($0.id), title: collections.title(for: $0), symbol: "square.stack")
             }
+        case .commands, .all: break
+        default: return []
         }
         let first: [BrowserCommand] = [
             .back, .forward, .reverseSort, .name(.newFolder), .name(.newFile), .name(.rename),
@@ -36,17 +41,7 @@ struct CommandResult: Identifiable {
             .transfer(.createSymlink), .collect, .shelfPopover, .shelfPanel, .toggleSplit, .switchPane, .history, .undoOperation
         ]
         let actions = first + ShortcutCatalog.commands.filter { $0 != .commandCenter && !first.contains($0) }
-        for action in actions where action.isAvailable(in: context) {
-            let result = action.result(in: context.layout)
-            if term.isEmpty || result.title.localizedStandardContains(term) {
-                results.append(result)
-            }
-        }
-        if !commandsOnly, !term.isEmpty {
-            let fullSearch = BrowserCommand.fullSearch(term)
-            if fullSearch.isAvailable(in: context) { results.append(fullSearch.result(in: context.layout)) }
-        }
-        return results
+        return actions.compactMap { $0.isAvailable(in: context) ? $0.result(in: context.layout) : nil }
     }
 
     @MainActor

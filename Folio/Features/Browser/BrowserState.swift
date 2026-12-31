@@ -881,9 +881,18 @@ final class BrowserState {
             $0.resource?.id == output.id && $0.resource?.address == output.address
         }) else { return }
         pendingOutput = nil
-        if let file = item.recentFile { collapsedGroupPaths.remove(file.groupPath()) }
+        selectAndReveal(item)
+    }
+
+    func selectAndReveal(_ item: BrowserItem) {
+        if let file = item.recentFile {
+            collapsedGroupPaths.remove(file.groupPath())
+        } else if !collapsedGroupPaths.isEmpty {
+            let snapshot = groupedSnapshot(for: visibleItems)
+            collapsedGroupPaths = collapsedGroupPaths.filter { !snapshot.memberIDs(for: $0).contains(item.id) }
+        }
         select([item.id], focus: item.id)
-        scrollAnchor = item.id
+        visibleScrollAnchor = item.id
         revealID = item.id
     }
 
@@ -924,7 +933,7 @@ final class BrowserState {
     // The view owns cancellation. A response may still arrive after navigation,
     // so both successful and failed requests must match the latest generation.
     @MainActor
-    func loadPending() async {
+    func loadPending(historySpace: UUID? = nil) async {
         guard let id = requestID, let request = pending else { return }
         if let options = flatOptions, request.location == currentLocation, request.origin == nil, request.favorite == nil {
             await scanFlat(options, id: id)
@@ -1022,6 +1031,12 @@ final class BrowserState {
             }
             showsHiddenItems = !query.excludeHidden
             pendingVisibility = nil
+            // Only completed visits in a permanent tab count. Refresh, restore,
+            // linked, temporary and initial reads never add a directory.
+            if let historySpace, saved == nil, request.location != nil, currentLocation != loaded.location,
+               !request.switchingView, let resource = loaded.resource {
+                localFiles?.context.directoryHistory.record(resource, in: historySpace)
+            }
             apply(loaded, move: request.move, switchingView: request.switchingView, pins: pins)
             if outlineActive { refreshExpandedDirectories() }
             revealIfPresent()

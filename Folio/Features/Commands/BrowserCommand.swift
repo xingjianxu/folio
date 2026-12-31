@@ -378,7 +378,8 @@ enum BrowserCommand: Hashable {
             context.presentation?.transfer = PaneTransfer(kind, source: browser, target: context.target, layout: context.layout)
         case .clearSelection: browser.select([])
         case let .selection(tool): browser.useSelectionTool(tool)
-        case let .select(id): browser.select([id], focus: id)
+        case let .select(id):
+            if let item = browser.visibleItems.first(where: { $0.id == id }) { browser.selectAndReveal(item) }
         case .toggleSplit: context.layout?.toggleSplit()
         case .switchPane: context.layout?.switchPane()
         case .commandCenter: context.presentation?.showsCenter = true

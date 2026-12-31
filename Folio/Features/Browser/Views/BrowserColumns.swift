@@ -99,6 +99,8 @@ struct BrowserColumns: View {
     let active: BrowserFileList
     @Environment(TagSession.self) private var tags: TagSession?
     @State private var path = BrowserColumnPath()
+    @Environment(PaneState.self) private var pane: PaneState?
+    @Environment(SpaceSwitcher.self) private var spaces: SpaceSwitcher?
 
     var body: some View {
         let link = BrowserColumnLink(browser, items: items)
@@ -155,7 +157,12 @@ struct BrowserColumns: View {
                 Spacer()
             } else {
                 BrowserColumnRows(state: state, highlighted: ancestor ? level.link.id : nil) { item in
+                    let previous = browser.currentLocation
                     path.choose(item, in: level, browser: browser)
+                    if browser.currentLocation != previous, pane?.selectedTab.permanentBrowser === browser,
+                       let space = spaces?.session.space.id, let resource = browser.directory?.resource {
+                        browser.localFiles?.context.directoryHistory.record(resource, in: space)
+                    }
                 }
             }
         }

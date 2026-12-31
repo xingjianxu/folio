@@ -20,6 +20,7 @@ final class FolioContext {
     var localReads = [ObjectIdentifier: LocalRead]()
     lazy var network = NetworkMounts(directory: dataDirectory, settings: .shared)
     lazy var operations = FileOperations(context: self)
+    lazy var directoryHistory = DirectoryHistory(folder: dataDirectory, source: source)
     lazy var directoryPins = DirectoryPinStore(fileURL: dataDirectory.appending(path: "manual-order.json"))
     lazy var information = FileInformation(context: self)
     lazy var recentFiles = RecentFiles.live()
