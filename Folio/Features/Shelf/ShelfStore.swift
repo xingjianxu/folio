@@ -7,7 +7,7 @@ final class ShelfStore {
     static let shared = FolioConfiguration.usesSamples ? nil : try? ShelfStore()
 
     enum Failure: Error {
-        case unsupportedVersion, invalidShelf, missingShelf, lastGlobalShelf, missingGroup, missingEntry
+        case unsupportedVersion, invalidShelf, missingShelf, lastGlobalShelf, invalidGroupName, missingGroup, missingEntry
     }
 
     private struct Document: Codable {

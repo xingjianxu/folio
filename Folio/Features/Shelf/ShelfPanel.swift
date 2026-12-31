@@ -280,6 +280,7 @@ private struct ShelfContents: View {
             .menuStyle(.borderlessButton)
             .accessibilityIdentifier("shelfPicker")
             Spacer(minLength: 0)
+            ShelfGroupMenu(session: session, shelf: shelf)
             Button("加入选区", systemImage: "plus") {
                 session.collect(browser.selectedItems, into: shelf.id)
             }
@@ -358,6 +359,9 @@ private struct ShelfContents: View {
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .leading)
             .help(path)
+            if !shelf.groups.isEmpty {
+                ShelfEntryGroupMenu(session: session, shelf: shelf, entry: entry)
+            }
             Button("预览", systemImage: "eye") { preview = entry.id }
                 .help("预览原文件")
                 .accessibilityIdentifier("shelfPreview-\(entry.name)")
