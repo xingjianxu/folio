@@ -124,7 +124,7 @@ folio_xcodebuild test -only-testing:FolioUITests -enumerate-tests \
 
 ### Tart 后台 UI 测试
 
-[Tart 脚本](scripts/tart/vm.sh)在本机编译，将只读测试包交给 `folio` 或 `folio-2`，在独立的简体中文桌面运行 XCUITest。两台都忙时脚本会等待。终端直接显示结果，无需加 `&`。用 `./scripts/tart/vm.sh status` 查看实例状态，环境配置和故障排查见 [Tart 运行说明](scripts/tart/README.md)。
+[Tart 脚本](scripts/tart/vm.sh)在本机编译，通过当前用户的 `tart-pool` 排队，将只读测试包交给共享客机 `dev-1` 或 `dev-2`，在独立的简体中文桌面运行 XCUITest。两台都忙时脚本会等待。终端直接显示结果，无需加 `&`。用 `./scripts/tart/vm.sh status` 查看实例状态，环境配置和故障排查见 [Tart 运行说明](scripts/tart/README.md)。
 
 ```sh
 # 只验证反转名称排序
