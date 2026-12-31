@@ -57,6 +57,7 @@ verify_layout() (
 )
 
 verify_layout "$candidate"
+[[ -f "$candidate/Contents/Resources/folio.sh" ]] || fail "应用包缺少 folio 命令。"
 codesign --verify --deep --strict "$candidate"
 verify_component "$candidate" "$app_id"
 
@@ -88,6 +89,7 @@ original=$(stat -f %i "$candidate")
 trap 'if [[ ! -e "$candidate" || $(stat -f %i "$candidate") == "$original" ]]; then rm -rf "$stage"; fi' EXIT
 xcrun swift scripts/install-local.swift "$candidate" "$app" "$installed_id" "$app_id"
 codesign --verify --strict --deep "$app"
+/bin/bash scripts/install-cli.sh "$candidate"
 trap - EXIT
 rm -rf "$stage"
 echo "已安装并启动 $app"

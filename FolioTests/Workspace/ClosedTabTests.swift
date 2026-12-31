@@ -80,6 +80,23 @@ struct ClosedTabTests {
         #expect(pane.tabs.count == 21 && pane.tabs.first === first)
     }
 
+    @Test func reopensExternalDirectoryClosedBeforeFirstRead() async throws {
+        try await LocalBrowserFixture.withBrowser(files: []) { browser, root in
+            let pane = PaneState(browser: browser)
+            let folder = root.appending(path: "subfolder")
+            let expected = try #require(browser.currentLocation?.replacingPath(LocalFiles.path(of: folder)))
+            pane.openExternalDirectory(folder)
+            let pending = pane.selectedTab
+            try #require(pending.browser.directory == nil && pending.browser.requestedLocation == expected)
+            pane.closeTab(pending.id)
+            pane.reopenClosedTab()
+            #expect(pane.browser.requestedLocation == expected)
+            await pane.browser.loadPending()
+            #expect(pane.browser.currentLocation == expected)
+            #expect(!pane.canReopenClosedTab)
+        }
+    }
+
     @Test func freshReadRejectsReplacedItemsAndDirectories() async throws {
         try await LocalBrowserFixture.withBrowser(files: ["a.txt", "b.txt"]) { browser, folder in
             let pane = PaneState(browser: browser)

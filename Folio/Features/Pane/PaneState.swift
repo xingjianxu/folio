@@ -78,6 +78,23 @@ final class PaneState: TabList, Identifiable {
         return tab
     }
 
+    @MainActor
+    func openExternalDirectory(_ url: URL) {
+        let parent = selectedTab.permanentBrowser
+        guard parent.isLive else { return }
+        let root = parent.initialLocation ?? BrowserLocation(parent.localFiles?.context.initialLocation
+                                                             ?? FolioContext.shared.initialLocation)
+        guard let location = root.replacingPath(LocalFiles.path(of: url)) else { return }
+        if selectedTab.peek == nil, parent.archive == nil, parent.failedLocation == nil,
+           parent.requestedLocation == location { return }
+
+        // Use the untouched initial tab only. Restoring and not-yet-visible tabs
+        // already have a requested location, even before their first listing.
+        let fresh = tabs.count == 1 && parent.requestedLocation == nil && parent.errorMessage == nil
+        let target = fresh ? parent : addTab().browser
+        target.startTab(at: location)
+    }
+
     @discardableResult
     override func transferTab(_ id: UUID, to destination: TabList, before targetID: UUID?) -> Bool {
         let mode = destination.selectedTab.browser.selectionMode

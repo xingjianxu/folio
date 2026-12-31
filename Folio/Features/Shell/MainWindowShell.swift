@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MainWindowShell: View {
     @State private var session: WindowSession?
+    @State private var pendingDirectories: [URL] = []
     @State private var spaces: SpaceSwitcher?
     @State private var commandFocus = BrowserCommandFocus.browser
     @State private var pathEdit: PathEdit?
@@ -35,6 +36,14 @@ struct MainWindowShell: View {
             guard let workspace = session?.workspace, let edit = notification.object as? FolioJobItemResult else { return }
             for case .tool(let pane) in workspace.layout.root.leaves { pane.refreshPreview(after: edit) }
         }
+        .onOpenURL { url in
+            guard url.isFileURL, (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return }
+            if let session {
+                session.workspace.activePane.openExternalDirectory(url)
+            } else {
+                pendingDirectories.append(url)
+            }
+        }
         .onAppear {
             guard session == nil else { return }
             #if os(macOS)
@@ -45,10 +54,13 @@ struct MainWindowShell: View {
                 commands.shelf = ShelfStore.shared.map { ShelfSession(store: $0, window: opened) }
                 session = opened
                 spaces = SpaceSwitcher(store: store, session: opened)
-                return
             }
             #endif
-            session = WindowSession()
+            if session == nil { session = WindowSession() }
+            for directory in pendingDirectories {
+                session?.workspace.activePane.openExternalDirectory(directory)
+            }
+            pendingDirectories.removeAll()
         }
         .onDisappear {
             // A window without a persistent store still owns its shell processes.

@@ -52,6 +52,7 @@ final class BrowserState {
         var switchingView = false
         var favorite: FavoriteNavigation?
         var expectedDirectory: SavedResource?
+        var startsTab = false
         var reopenedTab: TabSnapshot?
     }
     // Member selection belongs to this listing. Only the owner submits operations.
@@ -388,6 +389,17 @@ final class BrowserState {
     }
 
     var currentLocation: BrowserLocation? { listing.location }
+    var requestedLocation: BrowserLocation? { pending?.location ?? currentLocation }
+
+    // A second external open can put this tab in the background before the
+    // first read. Keep its title and location available for session snapshots.
+    func startTab(at location: BrowserLocation) {
+        enqueue(Request(location: location, move: .visit, startsTab: true))
+    }
+
+    private var startingLocation: BrowserLocation? {
+        pending?.startsTab == true ? pending?.location : nil
+    }
 
     /// Set by collection views that display their members in a browser result.
     /// Navigation replaces the result, so its project association is dropped.
@@ -1446,9 +1458,9 @@ extension BrowserState {
         // Inactive tabs may stay unopened for an entire session.
         if let restoring { return restoring }
         if let beforeFlat { return beforeFlat.browser }
-        guard let directory else { return nil }
+        guard let location = directory?.location ?? startingLocation else { return nil }
         return SavedBrowser(
-            location: directory.location, reference: directory.resource.flatMap { try? SavedResource($0) },
+            location: location, reference: directory?.resource.flatMap { try? SavedResource($0) },
             back: backStack, forward: forwardStack, ascending: isAscending, showsHidden: showsHiddenItems,
             anchor: scrollAnchor, selection: selection, beforeFilter: originalSelection,
             filter: filterError == nil ? filterQuery : "", quickFind: isQuickFind,
@@ -1458,9 +1470,9 @@ extension BrowserState {
     }
 
     var tabTitle: String? {
-        directory?.name ?? restoring.map {
-            if $0.location.isRecentFiles { return "最近使用" }
-            return BreadcrumbPath(location: $0.location).components.last?.displayName ?? "位置不可用"
+        directory?.name ?? (restoring?.location ?? startingLocation).map {
+            if $0.isRecentFiles { return "最近使用" }
+            return BreadcrumbPath(location: $0).components.last?.displayName ?? "位置不可用"
         }
     }
 
