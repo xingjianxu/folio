@@ -48,16 +48,14 @@ struct BrowserPaneContent: View {
                 newTabButton
             }
             .padding(.leading, compactActions ? 4 : 10)
-            .padding(.top, 4)
-            .padding(.bottom, integrated ? 0 : 4)
-            .background(alignment: .bottom) {
+            .frame(height: 32, alignment: integrated ? .bottom : .center)
+            .background(alignment: .bottom) { Divider() }
+            .background {
                 if integrated {
                     Rectangle().fill(theme.bar.style)
                         .overlay(.primary.opacity(0.045))
-                        .overlay(alignment: .bottom) { Divider() }
                 }
             }
-            if !integrated { Divider() }
             if let navigation {
                 PaneNavigationBar(pane: pane, layout: layout, navigation: navigation, compact: compactActions)
                     .zIndex(1)

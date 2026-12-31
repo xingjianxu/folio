@@ -121,7 +121,11 @@ final class ProfileSettingsUITests: XCTestCase {
         XCTAssertEqual(ids.count, 2)
         let first = main.buttons[ids[0]]
         let second = main.buttons[ids[1]]
-        let integratedHeight = second.frame.height
+        let barTop = main.toolbars.firstMatch.frame.maxY
+        let address = main.buttons["editPath"]
+        let addressTop = address.frame.minY
+        XCTAssertEqual(second.frame.height, 28)
+        XCTAssertEqual(second.frame.maxY - barTop, 32)
         let preferences = openPreferences(in: app)
         let search = preferences.textFields["settings-query"]
         search.click()
@@ -133,7 +137,9 @@ final class ProfileSettingsUITests: XCTestCase {
         picker.click()
         app.menuItems["悬浮式"].click()
         XCTAssertTrue(preferences.buttons["reset-appearance.fileTabStyle"].waitForExistence(timeout: 3), "应能恢复默认样式")
-        XCTAssertLessThan(second.frame.height, integratedHeight)
+        XCTAssertEqual(second.frame.height, 24)
+        XCTAssertEqual(second.frame.midY - barTop, 16)
+        XCTAssertEqual(address.frame.minY, addressTop)
         XCTAssertEqual(tabs.allElementsBoundByIndex.map(\.identifier), ids)
         XCTAssertEqual(second.value as? String, "已选中")
         app.typeKey("w", modifierFlags: .command)
@@ -143,13 +149,15 @@ final class ProfileSettingsUITests: XCTestCase {
         XCTAssertFalse(main.buttons[closeID].exists)
         first.hover()
         XCTAssertTrue(main.buttons[closeID].waitForExistence(timeout: 3), "悬浮式应能悬停关闭其他标签")
+        XCTAssertEqual(main.buttons[closeID].frame.size, CGSize(width: 20, height: 20))
         main.buttons[closeID].click()
         XCTAssertTrue(first.waitForNonExistence(timeout: 3))
         XCTAssertEqual(second.value as? String, "已选中")
         let reopened = openPreferences(in: app)
         reopened.selectSettingsPage("布局与工具栏")
         reopened.buttons["reset-appearance.fileTabStyle"].click()
-        XCTAssertEqual(second.frame.height, integratedHeight)
+        XCTAssertEqual(second.frame.height, 28)
+        XCTAssertEqual(address.frame.minY, addressTop)
     }
 
     @MainActor
