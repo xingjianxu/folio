@@ -85,6 +85,39 @@ struct DirectoryWindowTests {
         }
     }
 
+    #if os(macOS)
+    @Test func nativeColumnFitMeasuresOnlyResidentRows() async throws {
+        let client = Client()
+        let state = BrowserState(client: client)
+        await state.loadPending()
+        let listing = state.listing
+        let before = client.requests.count
+        let loaded = try #require(listing.snapshot?.items.count)
+        let enabled = state.viewConfiguration.listColumns
+        let plan = BrowserListLayout(width: 720, columns: enabled, split: false, automatic: true,
+                                     flat: false, separatesFocus: false, horizontalOffset: 0)
+        let columns = FileTableLayout(browser: state, plan: plan, enabled: enabled)
+        let table = BrowserOutline()
+        table.configure(multiple: true)
+        defer {
+            table.delegate = nil
+            table.dataSource = nil
+        }
+        let display = NativeFileTable(browser: state, viewport: BrowserViewport(), listing: listing,
+                                      items: [], groups: nil, outline: nil, label: "分页",
+                                      metrics: .init(rowHeight: 20, spacing: 0), columns: columns) { _ in AnyView(EmptyView()) }
+        table.update(display)
+        #expect(table.numberOfRows == client.total)
+        #expect(!columns.sortable)
+        for (index, column) in table.tableColumns.enumerated() {
+            let width = table.outlineView(table, sizeToFitWidthOfColumn: index)
+            #expect((column.minWidth...column.maxWidth).contains(width))
+        }
+        #expect(client.requests.count == before)
+        #expect(listing.snapshot?.items.count == loaded && loaded < client.total)
+    }
+    #endif
+
     @Test func pageArrivalAndEvictionInvalidateOnlyAffectedBlocks() async throws {
         let state = BrowserState(client: Client())
         await state.loadPending()

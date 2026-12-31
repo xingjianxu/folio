@@ -5,6 +5,7 @@ extension Favorite.Target {
     var symbol: String {
         switch self {
         case .group: "folder.fill"
+        case .file: "doc"
         case .search(_, nil): "magnifyingglass"
         case .collection(_, nil): "square.stack"
         case .directoryView, .collection, .search: "rectangle.stack"
@@ -64,7 +65,9 @@ final class FavoritePresentation {
         }
         guard store.contains(entry, in: space) else { return }
         do {
-            if case .search = entry.target {
+            if case .file = entry.target {
+                Task { await navigation.revealFile(in: browser) }
+            } else if case .search = entry.target {
                 let (search, view) = try entry.target.resolveSearch(for: source, in: .shared)
                 guard var sheet = SearchPresentation(browser: browser, term: search.draft.term),
                       sheet.source == source else { throw FavoriteStore.Failure.invalidTarget }
@@ -94,6 +97,20 @@ struct FavoriteNavigation {
     let store: FavoriteStore
     let presentation: FavoritePresentation
     var views = SavedViewStore.shared
+
+    func revealFile(in browser: BrowserState) async {
+        guard case .file(let saved) = entry.target, let files = browser.localFiles else { return }
+        let location = browser.currentLocation
+        let request = browser.requestID
+        let archive = browser.archive
+        let file = try? await files.context.information.resource(saved.reference)
+        guard !Task.isCancelled, store.contains(entry, in: space), browser.currentLocation == location,
+              browser.requestID == request, browser.archive === archive else { return }
+        guard let file, saved.matches(file), file.address.local.kind == .file, file.capabilities.read,
+              browser.locateReferencedResource(file) else { return failed() }
+        browser.archive = nil
+        try? store.setUnavailable(false, for: entry.id)
+    }
 
     func checkCollection(in localFiles: LocalDirectorySource?) async throws {
         guard case .collection(let location, _) = entry.target else { return }

@@ -107,6 +107,7 @@ struct BrowserFileGrid: View {
             .focusEffectDisabled()
             .focused($hasFocus)
             .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { key in
+                guard browser.nameEdit == nil else { return .ignored }
                 let step: Int
                 switch key.key {
                 case .upArrow: step = -grid.count
@@ -202,7 +203,7 @@ struct BrowserFileGrid: View {
                 if let destination = item.destination { browser.navigate(to: destination) }
                 #endif
             })
-            .accessibilityElement(children: .ignore)
+            .accessibilityElement(children: browser.nameEdit?.item?.id == item.id ? .contain : .ignore)
             .accessibilityLabel(label)
             .accessibilityIdentifier("gridItem." + item.name)
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

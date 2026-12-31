@@ -11,7 +11,13 @@ struct BreadcrumbBar: View {
 
     var body: some View {
         Group {
-            if browser.showsRecentFiles {
+            if let archive = browser.archive {
+                if archive.path.isEmpty {
+                    Label(archive.file.displayName, systemImage: "archivebox").labelStyle(.titleAndIcon)
+                } else {
+                    breadcrumbs(BreadcrumbPath(archive: archive))
+                }
+            } else if browser.showsRecentFiles {
                 Label("最近使用", systemImage: "clock")
                     .labelStyle(.titleAndIcon)
                     .accessibilityIdentifier("recentFilesLocation")
@@ -32,12 +38,8 @@ struct BreadcrumbBar: View {
         }
         .buttonStyle(.plain)
         .labelStyle(.iconOnly)
-        .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32)
-        .background {
-            if #unavailable(macOS 26.0, iOS 26.0) {
-                Capsule().fill(.background).strokeBorder(.separator)
-            }
-        }
+        .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
+        .background { Capsule().fill(.background).strokeBorder(.separator) }
         .overlay {
             if edit != nil {
                 Capsule().strokeBorder(Color.accentColor, lineWidth: 2)
@@ -45,6 +47,7 @@ struct BreadcrumbBar: View {
             }
         }
         .onChange(of: browser.currentLocation) { siblingTarget = nil }
+        .onChange(of: browser.archive?.directory?.id) { siblingTarget = nil }
         .onChange(of: edit != nil) { siblingTarget = nil }
     }
 
@@ -64,24 +67,30 @@ struct BreadcrumbBar: View {
                         component(place, path: path, home: homeIndex != nil && place.id == places.first?.id,
                                   width: geometry.size.width)
                     }
-                    Button {
-                        guard let current = browser.currentLocation else { return }
-                        edit = PathEdit(browser: browser, current: current, spaces: spaces, tags: tags)
-                    } label: {
-                        Color.clear.frame(minWidth: 40, maxWidth: .infinity, minHeight: 32)
-                            .contentShape(Rectangle())
+                    if browser.archive == nil {
+                        Button {
+                            guard let current = browser.currentLocation else { return }
+                            edit = PathEdit(browser: browser, current: current, spaces: spaces, tags: tags)
+                        } label: {
+                            Color.clear.frame(minWidth: 40, maxWidth: .infinity, minHeight: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .help(SettingsStore.shared.active.hint("编辑路径", for: .window(.path)))
+                        .accessibilityLabel("编辑路径")
+                        .accessibilityIdentifier("editPath")
+                        .accessibilityValue(path.text)
+                    } else {
+                        Spacer(minLength: 9)
                     }
-                    .help(SettingsStore.shared.active.hint("编辑路径", for: .window(.path)))
-                    .accessibilityLabel("编辑路径")
-                    .accessibilityIdentifier("editPath")
-                    .accessibilityValue(path.text)
                 }
                 .padding(.leading, 9)
-                .frame(minWidth: geometry.size.width, minHeight: 32)
+                .frame(minWidth: geometry.size.width, minHeight: 28)
             }
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(.trailing)
-            .id(browser.currentLocation)
+            .id(path.components.last?.location)
+            // After a split or resize the trailing path and edit target must stay visible.
+            .id(geometry.size.width)
             .clipShape(Capsule())
             #if os(macOS)
             .overlayPreferenceValue(BreadcrumbBounds.self) { anchors in
@@ -98,7 +107,7 @@ struct BreadcrumbBar: View {
     }
 
     private func separator(before place: BreadcrumbPath.Place) -> some View {
-        let current = place.location == browser.currentLocation
+        let current = place.location == (browser.archive?.directory?.transferLocation ?? browser.currentLocation)
         let label = current ? "同级目录" : "“\(place.displayName)”的同级目录"
         let arrow = Image(systemName: "chevron.forward")
             .font(.caption.weight(.medium))
@@ -106,14 +115,16 @@ struct BreadcrumbBar: View {
             .frame(width: 15, height: 26)
             .contentShape(Rectangle())
         return Group {
-            if browser.isLive {
+            if archiveIndex(place) == 0 {
+                arrow.accessibilityHidden(true)
+            } else if browser.isLive {
                 let presented = Binding(
                     get: { siblingTarget == place.location },
                     set: { if !$0 && siblingTarget == place.location { siblingTarget = nil } }
                 )
                 Button { siblingTarget = place.location } label: { arrow }
                     .popover(isPresented: presented, arrowEdge: .top) {
-                        SiblingPicker(place: place, browser: browser, directories: siblingDirectories)
+                        SiblingPicker(place: place, browser: browser, directories: siblingDirectories, archiveIndex: archiveIndex(place))
                     }
             } else {
                 let siblings = PathCompletion(siblingsOf: place).sampleMatches
@@ -135,10 +146,26 @@ struct BreadcrumbBar: View {
         .help(label)
     }
 
+    private func archiveIndex(_ place: BreadcrumbPath.Place) -> Int? {
+        browser.archive?.path.firstIndex { $0.directory.transferLocation == place.location }
+    }
+
+    private func navigate(_ place: BreadcrumbPath.Place) {
+        if case .archiveMember = place.location.fileLocation?.address.value {
+            guard let session = browser.archive, let index = archiveIndex(place) else { return }
+            browser.navigateArchive(session) { try await session.back(to: index) }
+        } else if browser.archive != nil, browser.currentLocation == place.location {
+            browser.archive = nil
+        } else {
+            browser.navigate(to: place.location)
+        }
+    }
+
     private func component(_ place: BreadcrumbPath.Place, path: BreadcrumbPath, home: Bool, width: CGFloat) -> some View {
-        let current = place.location == browser.currentLocation
-        let title = current ? browser.directory?.name ?? place.displayName : place.displayName
-        return Button { browser.navigate(to: place.location) } label: {
+        let current = place.location == (browser.archive?.directory?.transferLocation ?? browser.currentLocation)
+        let title = current && browser.archive == nil ? browser.directory?.name ?? place.displayName : place.displayName
+        let index = archiveIndex(place)
+        return Button { navigate(place) } label: {
             Group {
                 if home {
                     Image(systemName: "house.fill")
@@ -154,17 +181,17 @@ struct BreadcrumbBar: View {
             .contentShape(Rectangle())
         }
         .accessibilityLabel(title)
-        .help(BreadcrumbPath(location: place.location).text)
+        .help(path.text(through: place))
         #if os(macOS)
         .background {
-            if browser.isLive {
+            if browser.isLive, index == nil {
                 NavigationDrop(browser: browser, target: .path(place.location))
                     .accessibilityHidden(true)
             }
         }
         .anchorPreference(key: BreadcrumbBounds.self, value: .bounds) { [place.location: $0] }
         #endif
-        .accessibilityIdentifier("breadcrumb.\(place.location.id)")
+        .accessibilityIdentifier(index.map { "archiveBreadcrumb.\($0)" } ?? "breadcrumb.\(place.location.id)")
     }
 
     #if os(macOS)
@@ -172,21 +199,29 @@ struct BreadcrumbBar: View {
               shortcuts: MenuShortcuts? = .current) -> ContextMenuButtons {
         let active = shortcuts?.context.browser === browser ? shortcuts : nil
         return ContextMenuButtons(scope: .path) { action in
-            let ancestor = place.location != browser.currentLocation
+            let ancestor = place.location != path.components.last?.location
             switch action {
             case .copyName:
                 return [.init(action.title) { PathClipboard.copy(place.name) }]
             case .copyToHere where ancestor:
                 return [.init(action.title) {
-                    PathClipboard.copy(BreadcrumbPath(location: place.location).text)
+                    PathClipboard.copy(path.text(through: place))
                 }]
             case .copyPath:
                 let samePath = browser.currentLocation?.nativeDirectoryPath?.utf8.elementsEqual(path.text.utf8) == true
                 let hint = samePath ? active?.hint(for: .window(.copyFolder)) : nil
                 return [.init(action.title, shortcut: hint) { PathClipboard.copy(path.text) }]
             case .navigate where ancestor:
-                let hint = active?.context.parent == place.location ? active?.hint(for: .parent) : nil
-                return [.init(action.title, shortcut: hint) { browser.navigate(to: place.location) }]
+                let parent = path.components.last?.parent == place.location
+                let hint: MenuShortcut?
+                if parent, archiveIndex(place) != nil {
+                    hint = active?.hint(forAny: [.parent, .window(.archiveParent)])
+                } else if parent, browser.archive == nil || place.location == browser.currentLocation {
+                    hint = active?.hint(for: .parent)
+                } else {
+                    hint = nil
+                }
+                return [.init(action.title, shortcut: hint) { navigate(place) }]
             default: return []
             }
         }
@@ -198,6 +233,7 @@ private struct SiblingPicker: View {
     let place: BreadcrumbPath.Place
     let browser: BrowserState
     let directories: SiblingDirectories
+    let archiveIndex: Int?
     @Environment(\.dismiss) private var dismiss
     @State private var siblings: [PathCompletion.Choice]?
     @State private var failure: String?
@@ -215,6 +251,13 @@ private struct SiblingPicker: View {
                         LazyVStack(alignment: .leading) {
                             ForEach(siblings) { sibling in
                                 Button {
+                                    if let archiveIndex, let session = browser.archive {
+                                        dismiss()
+                                        browser.navigateArchive(session) {
+                                            try await session.enterSibling(sibling.resource, of: place.location, at: archiveIndex)
+                                        }
+                                        return
+                                    }
                                     do {
                                         let reference = try SavedResource(sibling.resource)
                                         dismiss()
@@ -258,7 +301,15 @@ private struct SiblingPicker: View {
         .frame(width: 240)
         .task {
             do {
-                siblings = try await directories.load(for: place, using: browser.localFiles)
+                if let archiveIndex, let session = browser.archive {
+                    siblings = try await session.siblings(of: place.location, at: archiveIndex).map { resource in
+                        let choice = BreadcrumbPath.Place(location: resource.transferLocation, name: resource.displayName,
+                                                          parent: place.parent)
+                        return PathCompletion.Choice(place: choice, resource: resource)
+                    }
+                } else {
+                    siblings = try await directories.load(for: place, using: browser.localFiles)
+                }
             } catch {
                 if !Task.isCancelled { failure = error.localizedDescription }
             }

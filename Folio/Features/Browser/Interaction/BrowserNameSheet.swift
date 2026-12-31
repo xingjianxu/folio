@@ -16,19 +16,16 @@ struct BrowserNameSheet: View {
     @ViewBuilder private var form: some View {
         let recovering = edit.pendingRequest != nil
         let batch = edit.draft.isBatch
-        let rename = edit.command == .rename
         let copying = edit.draft.template != nil
         VStack(alignment: .leading, spacing: FolioVisualStyle.Spacing.large) {
             HStack {
                 Label(edit.command.title, systemImage: edit.command.symbol)
                     .font(.headline)
-                if !rename {
-                    Spacer()
-                    Toggle("多级 / 批量", isOn: $edit.draft.isBatch)
-                        .accessibilityIdentifier("batchCreation")
-                        .disabled(edit.isSubmitting || recovering || copying || edit.draft.moveSelection ||
-                                  edit.draft.clipboard != nil || edit.draft.lines.count > 1)
-                }
+                Spacer()
+                Toggle("多级 / 批量", isOn: $edit.draft.isBatch)
+                    .accessibilityIdentifier("batchCreation")
+                    .disabled(edit.isSubmitting || recovering || copying || edit.draft.moveSelection ||
+                              edit.draft.clipboard != nil || edit.draft.lines.count > 1)
             }
             VStack(alignment: .leading, spacing: FolioVisualStyle.Spacing.medium) {
                 if batch {
@@ -42,12 +39,12 @@ struct BrowserNameSheet: View {
                         .focused($editing)
                 } else {
                     let nested = edit.command == .newFolder && !edit.draft.moveSelection && !copying
-                    TextField(rename ? "新名称" : (nested ? "名称，可用 / 分隔层级" : "名称"), text: $edit.name)
+                    TextField(nested ? "名称，可用 / 分隔层级" : "名称", text: $edit.name)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("itemName")
                         .focused($editing)
                 }
-                if !rename, !batch, edit.draft.clipboard == nil, !edit.draft.moveSelection {
+                if !batch, edit.draft.clipboard == nil, !edit.draft.moveSelection {
                     StaticTemplateOptions(edit: edit)
                 }
                 if let selection = edit.selection, !batch, !copying {
@@ -67,7 +64,7 @@ struct BrowserNameSheet: View {
                             .accessibilityIdentifier("creationExtension")
                     }
                 }
-                if !rename && !copying && edit.draft.lines.count <= 1 {
+                if !copying && edit.draft.lines.count <= 1 {
                     Toggle(edit.command == .newFolder ? "创建后进入文件夹" : "创建后打开文件",
                            isOn: $edit.draft.openAfterCreation)
                         .accessibilityIdentifier("openAfterCreation")
@@ -97,7 +94,7 @@ struct BrowserNameSheet: View {
                 Spacer()
                 Button(recovering ? "关闭" : "取消") { browser.nameEdit = nil }
                     .keyboardShortcut(.cancelAction)
-                let confirm = rename ? "重命名" : (edit.draft.moveSelection ? "创建并移动" : "创建")
+                let confirm = edit.draft.moveSelection ? "创建并移动" : "创建"
                 Button(recovering ? "查询原请求" : confirm) {
                     Task {
                         await edit.submit(in: browser, opener: .shared)
@@ -110,7 +107,7 @@ struct BrowserNameSheet: View {
             }
             .disabled(edit.isSubmitting)
         }
-        .frame(width: rename ? 320 : 360)
+        .frame(width: 360)
         .padding(20)
         #if os(macOS)
         .background(CreationEditorKeys())

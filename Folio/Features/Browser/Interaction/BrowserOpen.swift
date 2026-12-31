@@ -119,6 +119,14 @@ final class BrowserOpen {
     @discardableResult
     func activate(_ item: BrowserItem, in browser: BrowserState, from location: BrowserLocation?,
                   preservingSelection: Bool = false) -> Task<Void, Never>? {
+        if browser.isArchiveListing {
+            guard browser.currentLocation == location, let owner = browser.archiveOwner,
+                  let session = owner.archive, session.list === browser, let resource = item.resource,
+                  session.canActOnMembers, session.entries.contains(resource) else { return nil }
+            if !preservingSelection || browser.selectionMode.separatesFocus { browser.focusRow(item.id) }
+            owner.activateMember(resource)
+            return nil
+        }
         guard let location, let resource = item.resource, let reference = try? SavedResource(resource) else { return nil }
         let target = Target.clicked(item.id, reference, location, directoryID: browser.directory?.resource?.id)
         return begin(in: browser, method: .system, target: target, preservingSelection: preservingSelection)

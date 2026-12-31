@@ -1,8 +1,7 @@
 #if os(macOS)
 import SwiftUI
 
-/// Toolbar items have their own hosting view. Request the window's field editor
-/// after attachment, when the item can actually become first responder.
+/// Request the window's field editor only after the address field is attached.
 struct AddressTextField: NSViewRepresentable {
     let edit: PathEdit
     let submit: () -> Void

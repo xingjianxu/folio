@@ -133,7 +133,7 @@ struct BrowserTreemapView: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(item: item).fileIconSize().foregroundStyle(color(item))
-                    Text(verbatim: item.name).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: item.name).renamable(item, in: browser).lineLimit(1).truncationMode(.middle)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())

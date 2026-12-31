@@ -12,6 +12,15 @@ enum GridIconSize: Int, CaseIterable, Codable {
     }
 }
 
+extension FileViewKind {
+    var supportsArchive: Bool {
+        switch self {
+        case .list, .grid, .compact, .gallery, .masonry: true
+        default: false
+        }
+    }
+}
+
 struct BrowserArrangementMenu: View {
     let target: any FileViewTarget
 
@@ -44,13 +53,15 @@ struct BrowserArrangementMenu: View {
         }
     }
 
-    private func choice(_ kind: FileViewKind, _ title: String, _ image: String) -> some View {
-        Button {
-            target.viewKind = kind
-        } label: {
-            Label(title, systemImage: target.viewKind == kind ? "checkmark" : image)
+    @ViewBuilder private func choice(_ kind: FileViewKind, _ title: String, _ image: String) -> some View {
+        if (target as? BrowserState)?.isArchiveListing != true || kind.supportsArchive {
+            Button {
+                target.viewKind = kind
+            } label: {
+                Label(title, systemImage: target.viewKind == kind ? "checkmark" : image)
+            }
+            .accessibilityIdentifier("arrangement." + kind.rawValue)
         }
-        .accessibilityIdentifier("arrangement." + kind.rawValue)
     }
 }
 
@@ -113,9 +124,19 @@ struct BrowserGridLabel: View {
     var body: some View {
         if let tile {
             VStack(spacing: 3) {
-                MasonryThumbnail(item: item, browser: browser, tile: tile)
+                Group {
+                    #if os(macOS)
+                    if let archive = browser.archiveOwner?.archive, archive.list === browser {
+                        ArchiveMemberPreview(item: item, session: archive, tile: tile)
+                    } else {
+                        MasonryThumbnail(item: item, browser: browser, tile: tile)
+                    }
+                    #else
+                    MasonryThumbnail(item: item, browser: browser, tile: tile)
+                    #endif
+                }
                     .frame(width: grid.edge, height: tile.imageHeight)
-                title.font(.callout).truncationMode(.middle)
+                title.renamable(item, in: browser).font(.callout).truncationMode(.middle)
                 if let origin = item.flatOrigin {
                     Text(verbatim: origin.label)
                         .font(.caption.weight(origin.beginsGroup ? .semibold : .regular))
@@ -128,17 +149,22 @@ struct BrowserGridLabel: View {
         } else if grid.compact {
             HStack(spacing: 6) {
                 Image(item: item).fileIconSize(grid.edge).foregroundStyle(.secondary)
-                title.lineLimit(1).truncationMode(.middle)
+                title.renamable(item, in: browser).lineLimit(1).truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             VStack(spacing: 4) {
                 #if os(macOS)
-                LocalThumbnailView(item: item, context: browser.localFiles?.context, points: grid.edge)
+                if let archive = browser.archiveOwner?.archive, archive.list === browser {
+                    ArchiveMemberPreview(item: item, session: archive)
+                        .frame(width: grid.edge, height: grid.edge)
+                } else {
+                    LocalThumbnailView(item: item, context: browser.localFiles?.context, points: grid.edge)
+                }
                 #else
                 Image(item: item).fileIconSize(grid.edge)
                 #endif
-                title.font(.callout)
+                title.renamable(item, in: browser).font(.callout)
                     .lineLimit(grid.gallery ? 1 : 2, reservesSpace: true)
                     .multilineTextAlignment(.center)
                     .truncationMode(.middle)

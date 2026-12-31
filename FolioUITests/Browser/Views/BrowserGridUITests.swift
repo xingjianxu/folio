@@ -12,6 +12,36 @@ final class BrowserGridUITests: XCTestCase {
         app.menuItems[name].click()
     }
 
+    func testRenameEditsFolderNameInsideEachTileAndCancels() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.directory.appending(path: "Work.2026")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.outlineRows.staticTexts["Work.2026"].waitForExistence(timeout: 8))
+        for kind in ["图标网格", "紧凑排列", "画廊", "瀑布流"] {
+            choose(kind, in: app)
+            let tile = window.buttons["gridItem.Work.2026"]
+            XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            let frame = tile.frame
+            tile.rightClick()
+            window.menuItems["重命名…"].click()
+            let field = window.textFields["itemName"]
+            XCTAssertTrue(field.waitForExistence(timeout: 4), kind + window.debugDescription)
+            XCTAssertTrue(frame.contains(CGPoint(x: field.frame.midX, y: field.frame.midY)), kind)
+            XCTAssertEqual(window.sheets.count, 0)
+            app.typeText("New Folder")
+            XCTAssertEqual(field.value as? String, "New Folder", kind)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+        }
+    }
+
     func testThumbnailMenusShareFileActionsAndPinState() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

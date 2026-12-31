@@ -32,6 +32,10 @@ struct ToolbarEntry: Identifiable, Codable, Equatable {
         }
     }
 
+    var isNavigationButton: Bool {
+        kind == .button && actions.first.map(ToolbarLayout.navigationActions.contains) == true
+    }
+
     var defaultLabel: (title: String, symbol: String) {
         switch kind {
         case .button: actions.first?.label() ?? ("按钮", "questionmark")
@@ -47,8 +51,7 @@ struct ToolbarEntry: Identifiable, Codable, Equatable {
         return (name.isEmpty ? base.title : name, symbol.isEmpty ? base.symbol : symbol)
     }
 
-    // Native toolbar items are cached by identity. Resolve availability before
-    // building ForEach so asynchronous directory and selection changes reach it.
+    // Include availability in the identity so menus follow asynchronous directory and selection changes.
     struct Control: Identifiable {
         struct ID: Hashable {
             let entryID: UUID
@@ -109,13 +112,17 @@ struct ToolbarLayout: Codable, Equatable {
     }
     var mode = Mode.automatic
     static let navigationActions: [ToolbarAction] = [.back, .forward, .parent]
+    static let defaultNavigation = navigationActions.map(ToolbarEntry.button)
     private static let standard = navigationActions + [.split, .inspector]
     var entries = standard.map(ToolbarEntry.button)
     var extra: ExtraToolbar?
     var showsActivity: Bool?
     private(set) var version = 1
 
-    var usesNativeMain: Bool {
+    var navigationEntries: [ToolbarEntry] { entries.filter(\.isNavigationButton) }
+    var titleBarEntries: [ToolbarEntry] { entries.filter { !$0.isNavigationButton } }
+
+    var usesStandardMain: Bool {
         mode == .automatic && matchesStandardEntries(Self.standard)
     }
 

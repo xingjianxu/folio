@@ -39,6 +39,7 @@ enum BrowserNameCommand: CaseIterable {
         let parent = self == .rename && browser.outlineActive ? item.flatMap { browser.parentDirectory(of: $0) } : nil
         browser.nameEdit = BrowserNameEdit(command: self, directory: directory, selection: selection,
                                            item: item, parent: parent)
+        if self == .rename { browser.revealID = item?.id }
     }
 }
 
@@ -50,7 +51,9 @@ final class BrowserNameEdit: Identifiable {
     private(set) var moveReport: FolioJobSnapshot?
     let location: BrowserLocation
     let templateCandidate: StaticTemplate?
-    private let item: BrowserItem?
+    let item: BrowserItem?
+    @ObservationIgnored var renameFieldID: UUID?
+    var usesRenameBar = false
     private let parent: FolioResource?
     var draft = CreationDraft() {
         didSet {
@@ -70,8 +73,8 @@ final class BrowserNameEdit: Identifiable {
     private(set) var isSubmitting = false
     private(set) var pendingRequest: ActionRequestID?
 
-    fileprivate init(command: BrowserNameCommand, directory: BrowserDirectory,
-                     selection: TransferSelection?, item: BrowserItem?, parent: FolioResource?) {
+    init(command: BrowserNameCommand, directory: BrowserDirectory,
+         selection: TransferSelection?, item: BrowserItem?, parent: FolioResource?) {
         self.command = command
         self.selection = selection
         self.parent = parent
@@ -80,6 +83,43 @@ final class BrowserNameEdit: Identifiable {
         self.item = command == .rename ? item : nil
         templateCandidate = command == .rename ? nil : item.flatMap(StaticTemplate.init)
         name = self.item?.fileName ?? ""
+    }
+
+    @MainActor
+    func cancelRename(in browser: BrowserState) {
+        guard command == .rename, browser.nameEdit === self, !isSubmitting else { return }
+        browser.nameEdit = nil
+        if let owner = browser.archiveOwner, owner.archivePlan?.session?.list === browser,
+           case .rename = owner.archivePlan?.operation {
+            owner.archivePlan = nil
+        }
+    }
+
+    @MainActor
+    func confirmRename(in browser: BrowserState) async {
+        guard browser.nameEdit === self, let item, !isSubmitting else { return }
+        if pendingRequest == nil && (name.isEmpty || name == item.fileName) {
+            cancelRename(in: browser)
+            return
+        }
+        guard browser.isArchiveListing else {
+            await submit(in: browser, opener: .shared)
+            return
+        }
+        guard let owner = browser.archiveOwner, owner.archive?.list === browser,
+              let plan = owner.archivePlan, case .rename(let member) = plan.operation,
+              member == item.resource, browser.currentLocation == location,
+              owner.archive?.entries.contains(member) == true else {
+            cancelRename(in: browser)
+            return
+        }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            let job = try await plan.submit(ArchiveSettings(name: name), destination: nil)
+            browser.nameEdit = nil
+            owner.trackArchive(plan, job: job, destination: nil)
+        } catch { message = error.localizedDescription }
     }
 
     private func intent(in browser: BrowserState) throws -> FileAction {

@@ -42,8 +42,8 @@ struct ShortcutBinding: Equatable {
     func matches(_ context: CommandContext) -> Bool {
         switch scope {
         case .browser, .system: true
-        case .file: context.browser.focusedItem.map { $0.kind != .directory } ?? false
-        case .directory: context.browser.focusedItem?.kind == .directory
+        case .file: context.displayedList.focusedItem.map { $0.kind != .directory } ?? false
+        case .directory: context.displayedList.focusedItem?.kind == .directory
         }
     }
 }
@@ -104,7 +104,7 @@ final class ShortcutResolver {
     func handle(_ key: KeyboardShortcut, in context: CommandContext,
                 composing: Bool = false, repeated: Bool = false,
                 now: ContinuousClock.Instant = .now) -> Bool {
-        let browser = context.browser
+        let browser = context.displayedList
         let professional = browser.selectionMode == .professional
         let terminalFocus = context.focus == .terminal
         guard !composing, context.allowsShortcutInput else {

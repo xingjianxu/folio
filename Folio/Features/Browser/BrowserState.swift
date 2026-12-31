@@ -53,7 +53,11 @@ final class BrowserState {
         var favorite: FavoriteNavigation?
         var expectedDirectory: SavedResource?
     }
+    // Member selection belongs to this listing. Only the owner submits operations.
+    @ObservationIgnored weak var archiveOwner: BrowserState?
+    private(set) var isArchiveListing = false
     var archive: ArchiveSession?
+    var archiveForward: ArchiveSession.Bookmark?
     var archivePlan: ArchivePlan?
     var archiveError: String?
     var isOpening = false
@@ -87,6 +91,7 @@ final class BrowserState {
             }
             // Retire the old archive before a shortcut can open a new one.
             archive = nil
+            archiveForward = nil
             outlineSelectionStale = false
             outline.remembered.removeAll()
         }
@@ -121,12 +126,18 @@ final class BrowserState {
     var calendarField: BrowserDateField?
     var timeline: TimelineConfiguration?
     var listLayout: [FileListColumn]?
+    var listNameWidth: Int?
+    #if os(macOS)
+    @ObservationIgnored var displayedNameWidth: Int?
+    var temporaryColumns: [FileTableColumn]?
+    #endif
     var boardFieldID: String?
     private var attributeUpdate: (item: BrowserItem, label: String)?
     var boardNotice: String?
     // A recursive scan has no saved view source. Keep its temporary layout local.
     var flatMasonry = false
     var presentedKind: FileViewKind {
+        if isArchiveListing { return viewKind }
         if flatOptions != nil { return flatMasonry ? .masonry : .list }
         return viewSource == nil ? .list : viewKind
     }
@@ -157,7 +168,13 @@ final class BrowserState {
         }
     }
     private var restoring: SavedBrowser?
-    private(set) var flatOptions: FlatOptions?
+    private(set) var flatOptions: FlatOptions? {
+        didSet {
+            #if os(macOS)
+            if (oldValue == nil) != (flatOptions == nil) { temporaryColumns = nil }
+            #endif
+        }
+    }
     private var beforeFlat: (browser: SavedBrowser, history: SelectionHistory)?
     private var selection: SavedSelection {
         SavedSelection(ids: selectedIDs, focus: focusedID, row: topRow, hints: selectedRows.keys.sorted())
@@ -233,6 +250,62 @@ final class BrowserState {
             ordinaryView = parent.ordinaryView
             if directory?.canObserve == true { subscriptionID = UUID() }
         }
+    }
+
+    @MainActor
+    init(archiveOwner owner: BrowserState?) {
+        source = nil
+        sharedSource = SharedSource()
+        isArchiveListing = true
+        // Show the complete contents of a newly opened archive, including dotfiles.
+        showsHiddenItems = true
+        archiveOwner = owner
+        guard let owner else { return }
+        selectionMode = owner.selectionMode
+        viewKind = owner.viewKind.supportsArchive ? owner.viewKind : .list
+        iconSize = owner.iconSize
+        sortSpec = owner.sortSpec.forDirectory
+        sortSpec.keys.removeAll {
+            switch $0.key {
+            case .created, .attribute: true
+            default: false
+            }
+        }
+        if sortSpec.keys.isEmpty { sortSpec.keys = [.asc(.name())] }
+        filterOptions = owner.filterOptions
+        isQuickFind = owner.isQuickFind
+        inheritArchiveColumns(from: owner)
+    }
+
+    var archiveOriginalSelection: SavedSelection? { originalSelection }
+
+    func displayMembers(_ rows: [FolioDirectoryEntry], in folder: FolioResource, query: String,
+                        navigating: Bool, beforeFilter: SavedSelection? = nil) {
+        let items = rows.map(LocalDirectorySource.item)
+        directory = BrowserDirectory(location: folder.transferLocation, name: folder.displayName,
+                                     items: items, resource: folder)
+        filterError = nil
+        filterQuery = query
+        if navigating {
+            originalSelection = beforeFilter
+            selectionHistory = SelectionHistory()
+            collapsedGroupPaths.removeAll()
+            scrollAnchor = nil
+            focusedID = nil
+            select([], record: false)
+            listFocusRequest = UUID()
+        } else if query.isEmpty, let originalSelection {
+            select(originalSelection.ids, focus: originalSelection.focus, record: false)
+            self.originalSelection = nil
+        } else if isQuickFind, !query.isEmpty {
+            locate(matches.first?.id)
+        } else {
+            reconcileSelection()
+        }
+    }
+
+    func reportInvalidFilter(_ failure: DirectoryFailure) {
+        filterError = failure.localizedDescription
     }
 
     init(source: any BrowserDirectorySource, initialLocation: BrowserLocation) {
@@ -336,6 +409,9 @@ final class BrowserState {
             // Virtual row indices belong to a versioned directory result. Never
             // reorder only the pages that happen to be resident.
             guard directory.window == nil, flatOptions == nil, !showsRecentFiles else { return directory.items }
+            if isArchiveListing {
+                return sortSpec.apply(to: showsHiddenItems ? directory.items : directory.items.filter { !$0.isHidden })
+            }
             if directory.collection != nil {
                 guard !sortSpec.isDefault else { return directory.items }
                 return sortSpec.apply(to: directory.items, manualOrder: manualOrder)
@@ -363,6 +439,7 @@ final class BrowserState {
     }
 
     var hiddenCount: Int {
+        if isArchiveListing { return directory?.items.count(where: \.isHidden) ?? 0 }
         guard !isLive else { return directory?.hiddenCount ?? 0 }
         return directory?.items.filter {
             $0.isHidden && matchesTag($0) && (isQuickFind || matchRanges(for: $0) != nil)
@@ -375,7 +452,7 @@ final class BrowserState {
             showFlat(options)
             return
         }
-        if isLive {
+        if isLive && !isArchiveListing {
             // Keep the displayed count and menu in sync with the last successful snapshot.
             pendingVisibility = !(pendingVisibility ?? showsHiddenItems)
             enqueue(pending ?? Request(location: currentLocation ?? restoring?.location, move: .visit))
@@ -401,7 +478,7 @@ final class BrowserState {
             directory?.sortFlat(grouped: flatOptions.mode == .grouped, ascending: isAscending)
             return
         }
-        if isLive { enqueue(pending ?? Request(location: currentLocation ?? restoring?.location, move: .visit)) }
+        if isLive && !isArchiveListing { enqueue(pending ?? Request(location: currentLocation ?? restoring?.location, move: .visit)) }
     }
 
     func matchRanges(for item: BrowserItem) -> [Range<String.Index>]? {
@@ -449,6 +526,7 @@ final class BrowserState {
                 originalSelection = selection
             }
             filterQuery = query
+            if isArchiveListing { return }
             enqueue(Request(location: currentLocation, move: .visit))
             return
         }
@@ -1072,6 +1150,10 @@ final class BrowserState {
             calendarField = nil
             timeline = nil
             listLayout = nil
+            listNameWidth = nil
+            #if os(macOS)
+            temporaryColumns = nil
+            #endif
             boardFieldID = nil
             attributeUpdate = nil
             boardNotice = nil
@@ -1215,7 +1297,7 @@ extension BrowserState {
 extension BrowserState {
     /// Flat, archive and trash results have their own independent presentation.
     var viewSource: FileViewSource? {
-        guard let location = currentLocation, flatOptions == nil, archive == nil else { return nil }
+        guard !isArchiveListing, let location = currentLocation, flatOptions == nil, archive == nil else { return nil }
         if let localFiles = location.fileLocation, localFiles.address.local.kind != .directory,
            location.collectionID == nil { return nil }
         return .location(location)
@@ -1229,7 +1311,8 @@ extension BrowserState {
         )
         return FileViewConfiguration(kind: viewKind, columns: viewColumns, sort: sortSpec,
                                      filter: filter, group: groupSpec, iconSize: iconSize, boardFieldID: boardFieldID,
-                                     calendarField: calendarField, timeline: timeline, listLayout: listLayout)
+                                     calendarField: calendarField, timeline: timeline, listLayout: listLayout,
+                                     listNameWidth: listNameWidth)
     }
 
     /// A missing or deleted ID must never fall back to another named view.
@@ -1260,6 +1343,7 @@ extension BrowserState {
         calendarField = configuration.calendarField
         timeline = configuration.timeline
         listLayout = configuration.listLayout
+        listNameWidth = configuration.listNameWidth
         viewColumns = configuration.columns
         groupSpec = configuration.group
         let filter = configuration.filter

@@ -10,6 +10,53 @@ final class SidebarFavoritesUITests: XCTestCase {
         )
     }
 
+    func testFavoriteTabRowsAndKeyboardShortcuts() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.directory.appending(path: "Artwork")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data().write(to: folder.appending(path: "Draft.txt"))
+        try Data().write(to: folder.appending(path: "Second.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows
+        let favorites = window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'favorite.row.'"))
+        let tabs = window.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
+        ))
+        let artwork = rows.staticTexts["Artwork"]
+        XCTAssertTrue(artwork.waitForExistence(timeout: 8))
+        let original = tabs.firstMatch.identifier
+        artwork.rightClick()
+        window.menuItems["在新标签页中打开"].click()
+        let draft = rows.containing(.staticText, identifier: "Draft.txt").firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        window.buttons[original].rightClick()
+        app.menuItems["收藏"].firstMatch.click()
+        XCTAssertTrue(favorites["Fixture"].waitForExistence(timeout: 4))
+        XCTAssertTrue(draft.exists)
+        draft.click()
+        app.typeKey("d", modifierFlags: .command)
+        XCTAssertTrue(favorites["Artwork"].waitForExistence(timeout: 4))
+        rows.staticTexts["Second.txt"].rightClick()
+        window.menuItems["收藏"].click()
+        XCTAssertTrue(favorites["Second.txt"].waitForExistence(timeout: 4))
+        XCTAssertTrue(draft.isSelected)
+        app.typeKey("d", modifierFlags: [.command, .shift])
+        XCTAssertTrue(favorites["Draft.txt"].waitForExistence(timeout: 4))
+        favorites["Fixture"].click()
+        XCTAssertTrue(artwork.waitForExistence(timeout: 4))
+        artwork.rightClick()
+        window.menuItems["收藏"].click()
+        favorites["Draft.txt"].click()
+        XCTAssertTrue(draft.waitForExistence(timeout: 4))
+        XCTAssertTrue(draft.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        XCTAssertEqual(favorites.count, 4)
+    }
+
     func testDropRelaunchNavigateAndRetryDeniedDirectory() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
@@ -62,7 +109,7 @@ final class SidebarFavoritesUITests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), Data("original".utf8))
     }
 
-    func testAddGroupSeparatorAndDragToReorder() throws {
+    func testAddGroupAndDragToReorderWithoutSeparators() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
@@ -79,14 +126,7 @@ final class SidebarFavoritesUITests: XCTestCase {
         let folder = rows["Fixture"]
         XCTAssertTrue(folder.waitForExistence(timeout: 3))
         add.click()
-        app.menuItems["添加分隔线"].click()
-        let line = rows["分隔线"]
-        XCTAssertTrue(line.waitForExistence(timeout: 3))
-        XCTAssertGreaterThan(line.frame.midY, folder.frame.midY)
-        drag(line, to: folder)
-        XCTAssertTrue(rows.element(boundBy: 0).wait(for: \.identifier, toEqual: line.identifier, timeout: 3))
-        XCTAssertLessThan(line.frame.midY, folder.frame.midY)
-        add.click()
+        XCTAssertFalse(app.menuItems["添加分隔线"].exists)
         app.menuItems["新建分组…"].click()
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 3))
@@ -95,13 +135,18 @@ final class SidebarFavoritesUITests: XCTestCase {
         app.buttons["创建"].click()
         let group = rows["Design"]
         XCTAssertTrue(group.waitForExistence(timeout: 3), window.debugDescription)
+        group.rightClick()
+        XCTAssertFalse(app.menuItems["添加分隔线"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertGreaterThan(group.frame.midY, folder.frame.midY)
+        drag(group, to: folder)
+        XCTAssertTrue(rows.element(boundBy: 0).wait(for: \.identifier, toEqual: group.identifier, timeout: 3))
         drag(folder, to: group)
-        XCTAssertTrue(rows.element(boundBy: 1).wait(for: \.identifier, toEqual: group.identifier, timeout: 3))
         XCTAssertGreaterThan(folder.frame.midY, group.frame.midY)
         group.click()
         XCTAssertTrue(folder.waitForNonExistence(timeout: 3))
         group.click()
         XCTAssertTrue(folder.waitForExistence(timeout: 3))
-        captureWindow(window, named: "T084 分隔线重排与分组")
+        captureWindow(window, named: "收藏重排与分组")
     }
 }

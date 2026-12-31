@@ -22,6 +22,7 @@ struct MainWindowScene: Scene {
         } defaultValue: {
             UUID()
         }
+        .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .defaultSize(width: 720, height: 480)
         .onChange(of: policy.pendingMenu?.id, initial: true) {
             if let request = policy.pendingMenu {
@@ -45,6 +46,11 @@ struct MainWindowScene: Scene {
                                 y: screen.maxY
                             ))
                         }
+                    }
+                    Button("重置窗口大小") {
+                        guard let window = NSApp.mainWindow, let screen = window.screen?.visibleFrame else { return }
+                        window.setFrame(CGRect(x: screen.minX + 40, y: screen.maxY - 520, width: 720, height: 480),
+                                        display: true)
                     }
                     ForEach([520, 640, 720, 900], id: \.self) { width in
                         Button("\(width) pt") {

@@ -69,10 +69,13 @@ class FileDragView: NSView, NSDraggingSource, NSSpringLoadingDestination {
     }
     weak var surface: PaneDropSurface?
     private var viewport: BrowserViewport? {
-        guard surface?.browser === browser else { return nil }
+        // The pane owns the drop target, but an open archive's member
+        // list owns the visible table and its header.
+        guard let browser, surface?.browser === (browser.archive?.list ?? browser) else { return nil }
         return surface?.viewport
     }
     private(set) var fileDrag: FileDrag?
+    var archiveDrag: ArchiveDrag?
     private var loading: Task<Void, Never>?
     private var resolved: TransferSources.Resolved?
     private var summary = ""
@@ -104,7 +107,8 @@ class FileDragView: NSView, NSDraggingSource, NSSpringLoadingDestination {
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext)
         -> NSDragOperation {
-        context == .withinApplication ? [.copy, .move, .generic] : []
+        if archiveDrag != nil { return .copy }
+        return context == .withinApplication ? [.copy, .move, .generic] : []
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -175,7 +179,7 @@ class FileDragView: NSView, NSDraggingSource, NSSpringLoadingDestination {
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         if let decision = archiveDrop(sender) { return decision }
         if navigation == nil, NSEvent.modifierFlags.contains(.shift),
-           let local = sender.fileDrag, let table = viewport?.table,
+           let local = sender.fileDrag, let table = viewport?.table, table.containsFilePoint(sender.draggingLocation),
            let item = file(at: table.row(at: table.convert(sender.draggingLocation, from: nil))) {
             local.shelfSelection.append(item)
             appendLabel = "拖至暂存区 · " + BrowserDrop.summary(local.shelfSelection.items)
@@ -209,6 +213,7 @@ class FileDragView: NSView, NSDraggingSource, NSSpringLoadingDestination {
         var row: Int?
         if navigation == nil, !browser.visibleItems.isEmpty, viewport?.table == nil { return [] }
         if let table = viewport?.table {
+            guard table.containsFilePoint(sender.draggingLocation) else { return [] }
             let index = table.row(at: table.convert(sender.draggingLocation, from: nil))
             if index >= 0 {
                 guard let item = file(at: index) else { return [] }
@@ -363,6 +368,7 @@ class FileDragView: NSView, NSDraggingSource, NSSpringLoadingDestination {
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         fileDrag = nil
+        archiveDrag = nil
         spring.end(session.draggingSequenceNumber)
     }
 
@@ -391,13 +397,16 @@ class FileDragView: NSView, NSDraggingSource, NSSpringLoadingDestination {
     // Handle virtual members before local file URL decoding. Never fall back
     // to dropping into the enclosing directory behind a read-only archive.
     private func archiveDrop(_ sender: NSDraggingInfo, commit: Bool = false) -> NSDragOperation? {
-        let member = (sender.draggingSource as? ArchiveDrag.Handle)?.promised?.entry
+        let members = (sender.draggingSource as? BrowserOutline)?.archiveDrag?.members
+            ?? (sender.draggingSource as? FileDragView)?.archiveDrag?.members
         let session = navigation == nil ? browser?.archive : nil
-        guard member != nil || session != nil else { return nil }
+        guard members != nil || session != nil else { return nil }
+        guard viewport?.table?.containsFilePoint(sender.draggingLocation) != false else { return [] }
         guard window?.attachedSheet == nil, let browser, let localFiles = browser.localFiles,
               sender.draggingSourceOperationMask.contains(.copy) else { return [] }
         if let session {
-            guard member == nil, session.canEdit, let directory = session.directory else { return [] }
+            guard members == nil, session.canEdit, session.canActOnMembers,
+                  let directory = session.directory else { return [] }
             if commit {
                 do {
                     let files = try FileClipboard.read(sender.draggingPasteboard)
@@ -406,15 +415,18 @@ class FileDragView: NSView, NSDraggingSource, NSSpringLoadingDestination {
             }
             return .copy
         }
-        guard let member, member.id.source == localFiles.context.source, navigation == nil,
+        guard let members, members.allSatisfy({ $0.id.source == localFiles.context.source }), navigation == nil,
               var target = browser.directory?.resource else { return [] }
         if let table = viewport?.table {
             let index = table.row(at: table.convert(sender.draggingLocation, from: nil))
             if index >= 0, let item = file(at: index), item.kind == .directory,
                let resource = item.resource { target = resource }
+        } else if let item = viewport?.dragSource?.gridItem(at: sender.draggingLocation), item.kind == .directory,
+                  let resource = item.resource {
+            target = resource
         }
         guard target.capabilities.write else { return [] }
-        if commit { browser.prepareArchive(.extract([member], root: nil), drop: target) }
+        if commit { browser.prepareArchive(.extract(members, root: nil), drop: target) }
         return .copy
     }
 

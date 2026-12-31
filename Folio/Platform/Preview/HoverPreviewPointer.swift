@@ -31,7 +31,8 @@ struct HoverPreviewPointer: NSViewRepresentable {
                   NSEvent.pressedMouseButtons == 0, visibleRect.contains(point),
                   let content = window.contentView,
                   let hit = content.hitTest(content.superview?.convert(location, from: nil) ?? location),
-                  let table = hit.enclosingScrollView?.documentView as? NSTableView else {
+                  let table = hit.enclosingScrollView?.documentView as? NSTableView,
+                  table.containsFilePoint(location) else {
                 cancel()
                 return
             }

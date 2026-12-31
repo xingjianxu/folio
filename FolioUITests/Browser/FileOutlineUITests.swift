@@ -35,11 +35,11 @@ final class FileOutlineUITests: XCTestCase {
         root.click()
         XCTAssertTrue(disclosure.waitForExistence(timeout: 4), window.debugDescription)
         // The icon starts after the gap and the label's leading padding.
-        let nameHeader = window.staticTexts["名称"]
+        let nameHeader = window.fileHeader("名称")
         let left = rows.containing(.staticText, identifier: "Design").firstMatch.frame.minX
         XCTAssertEqual(disclosure.frame.midX - left, 18, accuracy: 0.5)
-        XCTAssertEqual(nameHeader.frame.minX - left, 31, accuracy: 0.5)
-        XCTAssertEqual(nameHeader.frame.minX, disclosure.frame.maxX + 6, accuracy: 1)
+        XCTAssertEqual(nameHeader.frame.minX, left, accuracy: 0.5)
+        XCTAssertEqual(nameHeader.frame.minX + 31, disclosure.frame.maxX + 6, accuracy: 1)
         XCTAssertEqual(design.frame.minX, root.frame.minX, accuracy: 1)
         // A click near the moved button's right edge still expands the folder.
         disclosure.coordinate(withNormalizedOffset: .init(dx: 0.875, dy: 0.5)).click()
@@ -337,8 +337,9 @@ final class FileOutlineUITests: XCTestCase {
             format: "identifier == 'browserSummary' AND value BEGINSWITH '已选 802 项，共 802 项'"
         )).firstMatch
         XCTAssertTrue(selected.waitForExistence(timeout: 8), String(describing: summary.value))
+        // Command-click on a folder opens it in a new tab. Exclude two files.
         XCUIElement.perform(withKeyModifiers: .command) {
-            pages.click()
+            rows.staticTexts["page-1.txt"].firstMatch.click()
             first.click()
         }
         XCTAssertTrue((summary.value as? String)?.hasPrefix("已选 800 项，共 802 项") == true,
@@ -357,6 +358,8 @@ final class FileOutlineUITests: XCTestCase {
         app.typeKey(.home, modifierFlags: [])
         XCTAssertTrue(first.waitForExistence(timeout: 7))
         XCTAssertFalse(rows.containing(.staticText, identifier: "page-0.txt").firstMatch.isSelected)
+        XCTAssertFalse(rows.containing(.staticText, identifier: "page-1.txt").firstMatch.isSelected)
+        XCTAssertTrue(rows.containing(.staticText, identifier: "Pages").firstMatch.isSelected)
     }
 
     func testSelectAllDuringExpansionDoesNotSelectFutureRows() throws {

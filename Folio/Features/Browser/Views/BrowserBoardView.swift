@@ -224,7 +224,7 @@ struct BrowserBoardView: View {
         let shape = RoundedRectangle(cornerRadius: 6)
         return HStack(spacing: 6) {
             Image(item: item).fileIconSize().foregroundStyle(.secondary)
-            Text(verbatim: item.name).lineLimit(2).truncationMode(.middle)
+            Text(verbatim: item.name).renamable(item, in: browser).lineLimit(2).truncationMode(.middle)
             Spacer(minLength: 0)
             if item.resource?.capabilities.write != true { Image(systemName: "lock") }
         }

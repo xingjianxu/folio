@@ -84,6 +84,7 @@ struct TabStrip<Icon: View>: View {
     var fileStyle: FolioTheme.FileTabStyle = .integrated
     @ViewBuilder let icon: (LocationTab) -> Icon
 
+    @Environment(\.favoriteDestination) private var favoriteDestination
     @State private var groupingID: UUID?
     @State private var groupName = ""
     @State private var stripID = UUID()
@@ -213,7 +214,7 @@ struct TabStrip<Icon: View>: View {
         }
     }
 
-    func actions(for item: LocationTab, shortcuts: MenuShortcuts? = .current) -> ContextMenuButtons {
+    func actions(for item: LocationTab, destination: FavoriteDestination? = nil, shortcuts: MenuShortcuts? = .current) -> ContextMenuButtons {
         func hint(_ action: WindowAction, group: TabGroup? = nil) -> MenuShortcut? {
             guard let shortcuts, list.selectedTab === item, list === shortcuts.context.layout?.activePane else { return nil }
             return shortcuts.hint(for: .window(action, group?.id.uuidString))
@@ -224,6 +225,13 @@ struct TabStrip<Icon: View>: View {
             case .pin:
                 return [.init(item.isPinned ? "取消固定" : "固定标签页", shortcut: hint(.pinTab)) {
                     list.togglePin(item.id)
+                }]
+            case .favorite:
+                guard let destination, let folder = FavoriteResource.directory(in: item.browser) else { return [] }
+                return [.init(action.title, shortcut: hint(.favoriteDirectory)) {
+                    guard list.tabs.contains(where: { $0 === item }),
+                          FavoriteResource.directory(in: item.browser) == folder else { return }
+                    destination.add([folder])
                 }]
             case .newGroup:
                 return [.init(action.title, shortcut: hint(.createGroup)) {
@@ -312,7 +320,7 @@ struct TabStrip<Icon: View>: View {
             tabBackground(selected: selected, hovered: hovered, last: item.id == list.tabs.last?.id)
         }
         .contentShape(Rectangle())
-        .contextMenu { actions(for: item) }
+        .contextMenu { actions(for: item, destination: favoriteDestination) }
         .modifier(TabDrop(list: list, target: item.id))
         #if os(macOS)
         .overlay {

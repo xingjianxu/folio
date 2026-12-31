@@ -80,6 +80,7 @@ struct FAReader {
     FACancel cancel;
     UInt32 count = 0;
     bool requested = false;
+    bool sevenZip = false;
     ~FAReader() { if (archive) archive->Close(); password.Wipe_and_Empty(); }
     HRESULT getPassword(BSTR *value) {
         requested = true;
@@ -110,6 +111,7 @@ FAReader *fa_open(int fd, uint8_t format, const char *password, FACancel cancel,
     auto reader = std::make_unique<FAReader>();
     if (!ConvertUTF8ToUnicode(AString(password), reader->password)) return nullptr;
     reader->cancel = cancel;
+    reader->sevenZip = format == 7;
     GUID id = handler(format);
     if (CreateArchiver(&id, &IID_IInArchive, (void **)&reader->archive) != S_OK) return nullptr;
     CMyComPtr<IInStream> input = new Input(fd, cancel, false);
@@ -155,6 +157,18 @@ bool fa_item(FAReader *r, uint32_t index, FAItem *item) try {
     item->size = item->directory ? 0 : size.uhVal.QuadPart;
     auto pack = r->property(index, kpidPackSize);
     item->packed = pack.vt == VT_UI8 ? pack.uhVal.QuadPart : UINT64_MAX;
+    item->block = UINT32_MAX;
+    if (r->sevenZip && !item->directory) {
+        auto block = r->property(index, kpidBlock);
+        if (block.vt == VT_UI4) item->block = block.ulVal;
+    }
+    auto modified = r->property(index, kpidMTime);
+    item->modifiedUnixMillis = INT64_MIN;
+    if (modified.vt == VT_FILETIME) {
+        const auto &time = modified.filetime;
+        const UInt64 ticks = (UInt64(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+        item->modifiedUnixMillis = int64_t(ticks / 10000) - 11644473600000LL;
+    }
     auto mode = r->property(index, kpidPosixAttrib);
     auto attr = r->property(index, kpidAttrib);
     UInt32 bits = mode.vt == VT_UI4 ? mode.ulVal : 0;

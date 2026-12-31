@@ -13,7 +13,15 @@ enum ShortcutPreset {
         .init(.window(.newTerminal), [KeyboardShortcut("`", modifiers: [.control, .shift])])
     ]
 
+    static let rename = ShortcutBinding(.name(.rename), ShortcutNotation.parse("F2")!)
     static let itemPin = ShortcutBinding(.toggleItemPin, [.init("p", modifiers: [.option, .command])])
+
+    static let favorites: [ShortcutBinding] = [
+        .init(.window(.favoriteDirectory), [.init("d")]),
+        .init(.window(.favoriteSelection), [.init("d", modifiers: [.shift, .command])])
+    ]
+
+    static let migrated = [rename] + terminal + [itemPin] + favorites
 
     static let defaults: [ShortcutBinding] = {
         let table: [(BrowserCommand, String)] = [
@@ -26,7 +34,7 @@ enum ShortcutPreset {
             (.window(.preview), "Space"), (.window(.preview), "⌘Y"),
             (.window(.path), "⇧⌘G"), (.window(.path), "⌘L"),
             (.back, "⌘["), (.forward, "⌘]"), (.parent, "⌘↑"),
-            (.open, "⌘O"), (.open, "⌘↓"), (.name(.rename), "↩"),
+            (.open, "⌘O"), (.open, "⌘↓"),
             (.name(.newFolder), "⇧⌘N"), (.name(.newFile), "⌥⌘N"),
             (.delete, "⌘⌫"), (.window(.copyAs(.path)), "⌥⌘C"),
             (.selectAll, "⌘A"), (.clearSelection, "⌥⌘A"), (.selection(.invert), "⌃⌘I"),
@@ -35,7 +43,7 @@ enum ShortcutPreset {
             (.transfer(.copy), "⌃⇧⌘C"), (.transfer(.move), "⌃⇧⌘M"),
             (.toggleSplit, "⌃⇧⌘D"), (.switchPane, "⌥⌘]"), (.reverseSort, "⌃⌘R")
         ]
-        return table.map { ShortcutBinding($0.0, ShortcutNotation.parse($0.1)!) } + terminal + [itemPin]
+        return table.map { ShortcutBinding($0.0, ShortcutNotation.parse($0.1)!) } + migrated
     }()
 }
 
@@ -175,9 +183,15 @@ struct ShortcutOverrides: Equatable {
         guard fields.count == 2, let removals = fields["removed"], let additions = fields["added"],
               var removed = ShortcutBinding.validated(removals), let added = ShortcutBinding.validated(additions)
         else { return nil }
+        // A removed Return meant the user unbound or replaced Rename.
+        let legacyRename = ShortcutBinding(.name(.rename), [.init(.return, modifiers: [])])
+        if removed.contains(legacyRename) {
+            removed.removeAll { $0 == legacyRename }
+            if !removed.contains(ShortcutPreset.rename) { removed.append(ShortcutPreset.rename) }
+        }
         // Older profiles may already own a new default key (or its chord prefix).
         // Keep their explicit bindings and respect the 256-row limit.
-        let candidates = (ShortcutPreset.terminal + [ShortcutPreset.itemPin]).filter { !removed.contains($0) }
+        let candidates = ShortcutPreset.migrated.filter { !removed.contains($0) }
         removed += candidates.filter { added.contains(where: $0.conflicts) }
         var count = ShortcutPreset.defaults.filter { !removed.contains($0) }.count + added.count
         for binding in candidates.reversed() where count > 256 && !removed.contains(binding) {

@@ -18,6 +18,32 @@ final class ArchiveBrowserUITests: XCTestCase {
         XCTAssertEqual(tool.terminationStatus, 0)
     }
 
+    func testRenameWritableMemberInline() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try create(fixture)
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows.staticTexts
+        XCTAssertTrue(rows["Sample.zip"].waitForExistence(timeout: 8))
+        rows["Sample.zip"].doubleClick()
+        XCTAssertTrue(rows["Notes"].waitForExistence(timeout: 5))
+        rows["Notes"].click()
+        app.typeKey(.F2, modifierFlags: [])
+        let field = window.textFields["itemName"]
+        XCTAssertTrue(field.waitForExistence(timeout: 4), window.debugDescription)
+        XCTAssertTrue(window.staticTexts["将校验并重新打包，原有注释和扩展字段可能丢失。"].exists)
+        XCTAssertEqual(window.sheets.count, 0)
+        app.typeText("Renamed")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(rows["Renamed"].waitForExistence(timeout: 8), window.debugDescription)
+        rows["Renamed"].doubleClick()
+        XCTAssertTrue(rows["Blue.txt"].waitForExistence(timeout: 5))
+    }
+
     func testBrowseFilterPreviewExtractAndReveal() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
@@ -148,6 +174,14 @@ final class ArchiveBrowserUITests: XCTestCase {
     }
 
     func testDragInAndOutAcrossPanes() throws {
+        try dragAcrossPanes(grid: false)
+    }
+
+    func testGridMemberMenuAndDragAcrossPanes() throws {
+        try dragAcrossPanes(grid: true)
+    }
+
+    private func dragAcrossPanes(grid: Bool) throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
@@ -176,14 +210,42 @@ final class ArchiveBrowserUITests: XCTestCase {
             )
         }
         let other = window.outlineRows.staticTexts
-        drag(other["More.txt"], to: members["Notes"])
+        // Activating the other pane can move the archive breadcrumb to its
+        // own line. Resolve both drop coordinates after this layout change.
+        other["More.txt"].click()
+        let local = window.outlines["源面板文件列表"].outlineRows.staticTexts["More.txt"]
+        XCTAssertTrue(local.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(members["Notes"].wait(for: \.isHittable, toEqual: true, timeout: 4))
         let confirm = app.buttons["confirmArchive"]
+        if !grid {
+            let header = window.outlines["压缩包成员"].buttons["名称"].firstMatch
+            XCTAssertTrue(header.waitForExistence(timeout: 4))
+            drag(local, to: header)
+            XCTAssertFalse(confirm.waitForExistence(timeout: 1), "表头不能接收拖入的文件")
+        }
+        drag(local, to: members["Notes"])
         XCTAssertTrue(confirm.waitForExistence(timeout: 6), app.debugDescription)
         captureWindow(window, named: "拖入时显示目标目录和原文件")
         confirm.click()
         XCTAssertTrue(members["More.txt"].waitForExistence(timeout: 8), app.debugDescription)
-        let handle = window.descendants(matching: .any)["archiveDrag.More.txt"].firstMatch
-        XCTAssertTrue(handle.waitForExistence(timeout: 3), app.debugDescription)
+        let handle: XCUIElement
+        if grid {
+            let frame = window.outlines["压缩包成员"].frame
+            let menu = try XCTUnwrap(window.menuButtons.matching(identifier: "browserViewMenu").allElementsBoundByIndex
+                .first { (frame.minX...frame.maxX).contains($0.frame.midX) })
+            menu.click()
+            app.menuItems["图标网格"].click()
+            handle = window.buttons["gridItem.More.txt"]
+        } else {
+            handle = members["More.txt"]
+        }
+        XCTAssertTrue(handle.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+        handle.rightClick()
+        XCTAssertTrue(app.menuItems["提取所选…"].waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(app.menuItems["重命名成员…"].exists)
+        XCTAssertFalse(window.menuItems["打开方式"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.menuItems["提取所选…"].waitForNonExistence(timeout: 3))
         captureWindow(window, named: "重打包后列出新增文件")
         drag(handle, to: other["Output"])
         XCTAssertTrue(confirm.waitForExistence(timeout: 6), app.debugDescription)
@@ -258,7 +320,7 @@ final class ArchiveBrowserUITests: XCTestCase {
         rows["Sample.zip"].doubleClick()
         XCTAssertTrue(rows["Notes"].waitForExistence(timeout: 5))
         rows["Notes"].doubleClick()
-        let handle = window.descendants(matching: .any)["archiveDrag.Blue.txt"].firstMatch
+        let handle = rows["Blue.txt"]
         XCTAssertTrue(handle.waitForExistence(timeout: 5))
         let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
         NSWorkspace.shared.activateFileViewerSelecting([marker])
@@ -320,5 +382,114 @@ extension ArchiveBrowserUITests {
         let status = window.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "CP437", "CP437")).firstMatch
         XCTAssertTrue(status.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(rows["Notes"].exists)
+    }
+}
+
+extension ArchiveBrowserUITests {
+    func testSharedMemberViewsKeyboardAndHistory() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try create(fixture)
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let archive = window.outlineRows.staticTexts["Sample.zip"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 8))
+        archive.doubleClick()
+        let members = window.outlines["压缩包成员"]
+        let notes = members.staticTexts["Notes"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 5), window.debugDescription)
+        notes.click()
+        app.typeKey(.downArrow, modifierFlags: .command)
+        let blue = members.staticTexts["Blue.txt"]
+        let amber = members.staticTexts["Amber.txt"]
+        XCTAssertTrue(blue.waitForExistence(timeout: 5), window.debugDescription)
+        blue.click()
+        app.typeText("amb")
+        XCTAssertTrue(blue.waitForNonExistence(timeout: 4), window.debugDescription)
+        XCTAssertTrue(amber.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        let selected = members.outlineRows.containing(.staticText, identifier: "Blue.txt").firstMatch
+        XCTAssertTrue(selected.wait(for: \.isSelected, toEqual: true, timeout: 4), window.debugDescription)
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["Preview Blue.txt"].waitForExistence(timeout: 4), app.debugDescription)
+        app.buttons["cancelArchive"].click()
+        XCTAssertTrue(window.sheets.firstMatch.waitForNonExistence(timeout: 3))
+        app.typeKey("[", modifierFlags: .command)
+        XCTAssertTrue(notes.waitForExistence(timeout: 4))
+        app.typeKey("]", modifierFlags: .command)
+        XCTAssertTrue(selected.wait(for: \.isSelected, toEqual: true, timeout: 4), window.debugDescription)
+        let menu = window.menuButtons["browserViewMenu"]
+        for view in ["图标网格", "紧凑排列", "瀑布流", "画廊"] {
+            menu.click()
+            app.menuItems[view].click()
+            let tile = window.buttons["gridItem.Blue.txt"]
+            XCTAssertTrue(tile.wait(for: \.isSelected, toEqual: true, timeout: 4), view + window.debugDescription)
+            if view == "画廊" {
+                XCTAssertTrue(window.staticTexts["Preview Blue.txt"].waitForExistence(timeout: 4))
+            }
+            tile.rightClick()
+            XCTAssertTrue(app.menuItems["提取所选…"].waitForExistence(timeout: 3), view)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(app.menuItems["提取所选…"].waitForNonExistence(timeout: 3))
+        }
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(selected.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        menu.click()
+        app.menuItems["列表列设置…"].click()
+        XCTAssertTrue(app.buttons["saveListColumns"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.fileHeader("压缩后大小").exists)
+        app.buttons["saveListColumns"].click()
+        window.buttons["closeArchive"].click()
+        XCTAssertTrue(archive.waitForExistence(timeout: 4))
+    }
+}
+
+extension ArchiveBrowserUITests {
+    func testCheckedMembersStaySeparateFromPreviewFocus() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try create(fixture)
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows
+        let zip = rows.staticTexts["Sample.zip"]
+        XCTAssertTrue(zip.waitForExistence(timeout: 8))
+        zip.doubleClick()
+        let notes = rows.staticTexts["Notes"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 4))
+        notes.doubleClick()
+        let blue = rows.staticTexts["Blue.txt"]
+        XCTAssertTrue(blue.waitForExistence(timeout: 4))
+        window.buttons["checkboxSelection"].click()
+        let amber = rows.checkBoxes["checkItem.Amber.txt"]
+        XCTAssertTrue(amber.waitForExistence(timeout: 4))
+        amber.click()
+        blue.click()
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["Preview Blue.txt"].waitForExistence(timeout: 4))
+        app.buttons["cancelArchive"].click()
+        XCTAssertTrue(window.sheets.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(amber.value as? Int, 1)
+        XCTAssertEqual(rows.checkBoxes["checkItem.Blue.txt"].value as? Int, 0)
+        app.menuBars.menuBarItems["浏览"].click()
+        app.menuBars.menuItems.matching(identifier: "选择模式").firstMatch.hover()
+        app.menuBars.menuItems["专业选择"].click()
+        XCTAssertTrue(rows.images["selectionMark.Blue.txt"].waitForExistence(timeout: 4))
+        blue.click()
+        app.typeKey(.space, modifierFlags: [])
+        let summary = window.staticTexts["browserSummary"]
+        XCTAssertTrue((summary.value as? String)?.hasPrefix("已选 2 项") == true, window.debugDescription)
+        app.typeKey(.upArrow, modifierFlags: [])
+        app.typeKey(.space, modifierFlags: .shift)
+        XCTAssertTrue(app.staticTexts["Preview Amber.txt"].waitForExistence(timeout: 4), app.debugDescription)
+        app.buttons["cancelArchive"].click()
+        XCTAssertTrue(window.sheets.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertTrue((summary.value as? String)?.hasPrefix("已选 2 项") == true)
     }
 }

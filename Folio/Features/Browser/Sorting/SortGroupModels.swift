@@ -142,6 +142,7 @@ enum SortKey: Codable, Hashable, Sendable {
     case modified
     case created
     case attribute(id: String, label: String, textMode: NameSortMode = .natural)
+    case archive(ArchiveColumn)
     case manual
     case random(seed: UInt64)
 
@@ -154,6 +155,7 @@ enum SortKey: Codable, Hashable, Sendable {
         case .modified: "修改时间"
         case .created: "创建时间"
         case let .attribute(_, label, _): label
+        case let .archive(field): field.title
         case .manual: "手动顺序"
         case .random: "随机快照"
         }
@@ -168,6 +170,7 @@ enum SortKey: Codable, Hashable, Sendable {
         case .modified: "clock"
         case .created: "calendar"
         case .attribute: "slider.horizontal.3"
+        case .archive: "doc.zipper"
         case .manual: "line.3.horizontal"
         case .random: "shuffle"
         }
@@ -179,6 +182,7 @@ enum SortKey: Codable, Hashable, Sendable {
         case .kind, .extension: "kind"
         case .size: "size"
         case .modified: "modified"
+        case let .archive(field): field.columnID
         default: nil
         }
     }
@@ -591,6 +595,19 @@ private func compareKey(
                 rhsFolded: pinyinCache[rhs.id]?[id],
                 textMode: textMode
             )
+        }
+
+    case let .archive(field):
+        func order<T: Comparable>(_ lhs: T?, _ rhs: T?) -> ComparisonResult {
+            compareOptional(lhs, rhs, direction: direction, nulls: nulls) {
+                $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
+            }
+        }
+        switch field {
+        case .packed: return order(lhs.resource?.archivePackedBytes, rhs.resource?.archivePackedBytes)
+        case .ratio: return order(lhs.resource?.archiveCompressionRatio, rhs.resource?.archiveCompressionRatio)
+        case .encrypted:
+            return order(lhs.resource?.archiveEncrypted.map { $0 ? 1 : 0 }, rhs.resource?.archiveEncrypted.map { $0 ? 1 : 0 })
         }
 
     case .manual:

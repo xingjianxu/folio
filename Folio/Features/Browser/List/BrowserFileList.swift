@@ -17,18 +17,20 @@ struct BrowserFileList: View {
 
     @Environment(\.folioTheme) private var theme
     @Environment(\.folioRowMetrics) private var metrics
+    @Environment(\.paneNavigation) private var navigation
     @Environment(\.showsMultipleBrowserPanes) private var showsMultipleBrowserPanes
     @Environment(PaneLayout.self) private var layout: PaneLayout?
     @Environment(TagSession.self) private var tags: TagSession?
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var hasFocus: Bool
-    @State private var horizontalOffset: CGFloat = 0
 
-    private var isSource: Bool { layout == nil || layout?.activePane.browser === browser }
+
+    private var isSource: Bool { layout == nil || layout?.activePane.browser === (browser.archiveOwner ?? browser) }
 
     private var inColumns: Bool { browser.viewKind == .columns && browser.viewSource != nil }
 
     private var listLabel: String {
+        if browser.isArchiveListing { return "压缩包成员" }
         if isSource { return "源面板文件列表" }
         return layout?.targetPane?.browser === browser ? "目标面板文件列表" : "文件列表"
     }
@@ -43,6 +45,7 @@ struct BrowserFileList: View {
     #if os(macOS)
     @State private var viewport = BrowserViewport()
     @State private var hover = HoverPreviewSession()
+    @State private var columnError: String?
     #else
     @State private var presentedRows: Set<Int> = []
     #endif
@@ -51,8 +54,10 @@ struct BrowserFileList: View {
         let boundaries = FolioVisualStyle.Boundaries(contrast: contrast, reduceTransparency: theme.bar == .opaque)
         #if os(macOS)
         // Match the native cell padding, including the leading selection mark.
+        let customHeader = inColumns || browser.presentedKind != .list
         let headerInset = NativeFileTable.horizontalInset
         #else
+        let customHeader = true
         let headerInset = FolioVisualStyle.Spacing.large
         #endif
         GeometryReader { geometry in
@@ -61,43 +66,47 @@ struct BrowserFileList: View {
             let grid = BrowserGridLayout(kind: browser.presentedKind,
                                          size: browser.iconSize, width: geometry.size.width)
             VStack(spacing: 0) {
-                Group {
-                    if let grid {
-                        HStack {
-                            Text(grid.title).foregroundStyle(.secondary)
-                            Spacer(minLength: 0)
-                            if !grid.compact && !grid.gallery && browser.flatOptions == nil {
-                                Menu {
-                                    ForEach(GridIconSize.allCases, id: \.self) { size in
-                                        Button(size.title) { browser.iconSize = size }
+                if customHeader {
+                    Group {
+                        if let grid {
+                            HStack {
+                                Text(grid.title).foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                                if !grid.compact && !grid.gallery && browser.flatOptions == nil {
+                                    Menu {
+                                        ForEach(GridIconSize.allCases, id: \.self) { size in
+                                            Button(size.title) { browser.iconSize = size }
+                                        }
+                                    } label: {
+                                        Text((browser.iconSize ?? .medium).title)
                                     }
-                                } label: {
-                                    Text((browser.iconSize ?? .medium).title)
+                                    .menuStyle(.borderlessButton)
+                                    .fixedSize()
+                                    .accessibilityIdentifier("gridIconSize")
                                 }
-                                .menuStyle(.borderlessButton)
-                                .fixedSize()
-                                .accessibilityIdentifier("gridIconSize")
+                                sortGroupPopoverButton
                             }
-                            sortGroupPopoverButton
+                            .font(.callout)
+                            .lineLimit(1)
+                        } else if inColumns {
+                            HStack {
+                                BrowserColumnTitle(name: browser.listing.name ?? "", active: true)
+                                sortGroupPopoverButton
+                            }
+                        } else {
+                            #if !os(macOS)
+                            columns(plan, item: nil)
+                            #endif
                         }
-                        .font(.callout)
-                        .lineLimit(1)
-                    } else if inColumns {
-                        HStack {
-                            BrowserColumnTitle(name: browser.listing.name ?? "", active: true)
-                            sortGroupPopoverButton
-                        }
-                    } else {
-                        columns(plan, item: nil)
                     }
+                    .padding(.leading, grid == nil && browser.selectionMode.separatesFocus
+                             ? BrowserListLayout.selectionColumnWidth : 0)
+                    .padding(.horizontal, headerInset)
+                    .padding(.vertical, FolioVisualStyle.Spacing.small)
+                    .background(theme.bar.style)
+                    .accessibilityAddTraits(.isHeader)
+                    Divider()
                 }
-                .padding(.leading, grid == nil && browser.selectionMode.separatesFocus
-                         ? BrowserListLayout.selectionColumnWidth : 0)
-                .padding(.horizontal, headerInset)
-                .padding(.vertical, FolioVisualStyle.Spacing.small)
-                .background(theme.bar.style)
-                .accessibilityAddTraits(.isHeader)
-                Divider()
                 if let groupedSnapshot, !browser.showsRecentFiles {
                     ActiveGroupBar(browser: browser, snapshot: groupedSnapshot)
                     Divider()
@@ -128,22 +137,7 @@ struct BrowserFileList: View {
                                 .id(ObjectIdentifier(browser))
                         } else {
                             #if os(macOS)
-                            let grouped = groupedSnapshot?.visibleRows(collapsedPaths: browser.collapsedGroupPaths)
-                            let rows = Rows(items: items, listing: browser.listing,
-                                            outline: browser.outlineActive ? browser.outline.rows : nil)
-                            NativeFileTable(browser: browser, viewport: viewport, listing: rows.listing,
-                                            items: items, groups: grouped,
-                                            outline: rows.outline, label: listLabel,
-                                            metrics: metrics) { index in
-                                if let grouped, let groupedSnapshot {
-                                    return AnyView(groupedRowView(grouped[index], position: index,
-                                                                  snapshot: groupedSnapshot, width: geometry.size.width,
-                                                                  boundaries: boundaries))
-                                }
-                                return AnyView(FileRow {
-                                    fileRow(.position(index), in: rows, plan: plan, boundaries: boundaries)
-                                })
-                            }
+                            nativeTable(plan: plan, groupedSnapshot: groupedSnapshot, boundaries: boundaries)
                             #else
                             if let groupedSnapshot {
                                 groupedFileRows(snapshot: groupedSnapshot, width: geometry.size.width, boundaries: boundaries)
@@ -155,7 +149,7 @@ struct BrowserFileList: View {
                     }
                     #if os(macOS)
                     .overlay {
-                        if grid == nil, SettingsStore.shared.active[.hoverPreview] == .flag(true) {
+                        if !browser.isArchiveListing, grid == nil, SettingsStore.shared.active[.hoverPreview] == .flag(true) {
                             let groups = groupedSnapshot?.visibleRows(collapsedPaths: browser.collapsedGroupPaths)
                             let listing = browser.listing
                             HoverPreviewOverlay(session: hover, localFiles: browser.localFiles) { row in
@@ -188,7 +182,8 @@ struct BrowserFileList: View {
                         guard isSource else { return }
                         // A restored task may be installing both native lists this turn.
                         await Task.yield()
-                        if !Task.isCancelled { hasFocus = true }
+                        // Clicking another pane’s address activates it and starts editing in the same turn.
+                        if !Task.isCancelled, navigation?.edit?.browser !== browser { hasFocus = true }
                     }
                     .environment(\.defaultMinListRowHeight, metrics.rowHeight)
                     .sheet(item: $preview, onDismiss: { hasFocus = true }) { session in
@@ -208,7 +203,7 @@ struct BrowserFileList: View {
                         preview = SamplePreview(browser: browser, focus: id)
                     }
                     .onKeyPress(.space, phases: .down) { press in
-                        guard hasFocus, composition.isEmpty else { return .ignored }
+                        guard browser.nameEdit == nil, hasFocus, composition.isEmpty else { return .ignored }
                         if press.modifiers.isEmpty {
                             if !browser.filterQuery.isEmpty, browser.filterOptions.acceptsSpaces {
                                 browser.updateFilter(browser.filterQuery + " ")
@@ -226,6 +221,12 @@ struct BrowserFileList: View {
                             return .ignored
                         }
                         #if os(macOS)
+                        if browser.isArchiveListing {
+                            if let owner = browser.archiveOwner, let target = owner.archive?.openTarget {
+                                owner.activateMember(target, preview: true)
+                            }
+                            return .handled
+                        }
                         if browser.isLive {
                             quickLook = LocalPreview(browser: browser)
                             return .handled
@@ -239,9 +240,7 @@ struct BrowserFileList: View {
                     .background {
                         // Let the enclosing horizontal scroll view handle column navigation.
                         if !inColumns {
-                            BrowserPointerInput(browser: browser) { delta in
-                                horizontalOffset = min(max(0, horizontalOffset + delta), plan.overflow)
-                            }
+                            BrowserPointerInput(browser: browser)
                             // The filmstrip owns horizontal scrolling, including Shift-wheel.
                             .padding(.bottom, grid?.gallery == true
                                      ? BrowserGridLayout.stripHeight + 2 * BrowserGridLayout.inset : 0)
@@ -259,7 +258,7 @@ struct BrowserFileList: View {
                         hasFocus = true
                     })
                     .onKeyPress { _ in
-                        guard browser.flatOptions == nil else { return .ignored }
+                        guard browser.flatOptions == nil, browser.nameEdit == nil else { return .ignored }
                         let receiver = input ?? BrowserFilterInput()
                         input = receiver
                         return receiver.handle(in: browser, composition: $composition)
@@ -309,7 +308,7 @@ struct BrowserFileList: View {
                         } else {
                             scroll(Row.resource(id), nil)
                         }
-                        if isSource { hasFocus = true }
+                        if isSource && browser.nameEdit == nil { hasFocus = true }
                     }
                     .onChange(of: browser.requestID) {
                         guard browser.requestID == nil, browser.directory?.window == nil else { return }
@@ -355,13 +354,16 @@ struct BrowserFileList: View {
             hover.cancel()
             composition = ""
             input = nil
-            horizontalOffset = 0
         }
+        .alert("无法保存列表列设置", isPresented: Binding(
+            get: { columnError != nil }, set: { if !$0 { columnError = nil } }
+        )) {
+            Button("好") { columnError = nil }
+        } message: { Text(columnError ?? "") }
         #endif
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             groupDate = .now
         }
-        .onChange(of: listColumns) { horizontalOffset = 0 }
     }
 
     enum Row: Hashable {
@@ -624,15 +626,25 @@ struct BrowserFileList: View {
             }
             FormattedBrowserRow(item: item, browser: browser) { style in
                 if inColumns {
-                    BrowserColumnLabel(item: item, title: highlightedName(item), style: style)
+                    BrowserColumnLabel(item: item, title: highlightedName(item), style: style, browser: browser)
                 } else {
+                    #if os(macOS)
+                    nameCell(item, plan: plan, position: position, style: style)
+                        .font(theme.metadataFont)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.leading, Self.nameInset)
+                    #else
                     columns(plan, item: item, position: position, style: style)
+                    #endif
                 }
             }
         }
+        #if !os(macOS)
         .overlay(alignment: .bottom) {
             if theme.gridLines { Divider().allowsHitTesting(false) }
         }
+        #endif
         .overlay(alignment: showsDisclosure ? .trailing : .leading) {
             if browser.selectionMode == .standard, theme.marksSelection, browser.isSelected(item.id) {
                 Image(systemName: FolioVisualStyle.selectionSymbol)
@@ -645,6 +657,7 @@ struct BrowserFileList: View {
                     .allowsHitTesting(false)
             }
         }
+        #if !os(macOS)
         .overlay {
             if browser.selectionMode.separatesFocus && hasFocus && browser.focusedID == item.id {
                 RoundedRectangle(cornerRadius: 4)
@@ -654,6 +667,7 @@ struct BrowserFileList: View {
                     .allowsHitTesting(false)
             }
         }
+        #endif
     }
 
     private func outlineProgress(_ count: Int) -> some View {
@@ -744,9 +758,9 @@ struct BrowserFileList: View {
         return browser.groupedSnapshot(for: items)
     }
 
-    // Keep the initial responsive layout. Shift-wheel reveals only the
-    // columns hidden at this width, moving header and rows together.
+    // Keep enabled fields separate from this pane's initial visible subset.
     private var listColumns: [FileListColumn] {
+        if browser.isArchiveListing { return browser.archiveListColumns }
         if browser.showsRecentFiles { return [] }
         if browser.viewSource == nil { return FileViewConfiguration(columns: browser.viewColumns).listColumns }
         return browser.viewConfiguration.listColumns
@@ -760,57 +774,80 @@ struct BrowserFileList: View {
             width: width, columns: listColumns, split: showsMultipleBrowserPanes,
             automatic: browser.listLayout == nil, flat: browser.flatOptions != nil,
             separatesFocus: browser.selectionMode.separatesFocus,
-            horizontalOffset: horizontalOffset
+            horizontalOffset: 0
         )
     }
 
+    private func nameCell(_ item: BrowserItem, plan: BrowserListLayout, position: Int, style: RowStyle) -> some View {
+        HStack(spacing: FolioVisualStyle.Spacing.small) {
+            HStack(spacing: 0) {
+                #if os(macOS)
+                if browser.outlineEnabled {
+                    outlineMarker(item, plan: plan)
+                }
+                #endif
+                FolioDensityLabel(title: style.title(highlightedName(item)).renamable(item, in: browser)) {
+                    #if os(macOS)
+                    ListFileIcon(item: item, style: style, points: metrics.fileIconSize, position: position,
+                                 schedule: viewport.icons, browser: browser)
+                    #else
+                    Image(item: item, style: style).fileIconSize(metrics.fileIconSize)
+                    #endif
+                }
+                .foregroundStyle(.primary)
+                .help(item.recentFile?.url.path ?? item.name)
+            }
+            if let tags, !browser.isArchiveListing {
+                ListTagMarks(tags: tags.tags(for: item), showsSymbols: theme.marksSelection)
+            }
+            if browser.isExpanding(item) {
+                ProgressView().controlSize(.mini).allowsHitTesting(false)
+            } else if let issue = browser.outlineError(item) {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                    .accessibilityLabel(issue)
+                    .help(issue)
+            }
+            style.badgeImage(for: item)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func originCell(_ item: BrowserItem?, options: FlatOptions) -> some View {
+        HStack(spacing: FolioVisualStyle.Spacing.small) {
+            if let origin = item?.flatOrigin {
+                if options.mode == .grouped {
+                    if origin.beginsGroup {
+                        Image(directoryAt: browser.currentLocation?.replacingPath(origin.path))
+                            .fileIconSize(metrics.fileIconSize)
+                    } else {
+                        Image(systemName: "arrow.turn.down.right").accessibilityHidden(true)
+                    }
+                }
+                Text(verbatim: origin.label)
+                    .fontWeight(origin.beginsGroup ? .semibold : .regular)
+                    .truncationMode(.head)
+                    .help(origin.label)
+            } else {
+                Text(options.mode == .grouped ? "按来源目录分组" : "来源目录")
+            }
+        }
+    }
+
+    #if !os(macOS)
     private func columns(_ plan: BrowserListLayout, item: BrowserItem?, position: Int = 0,
                          style: RowStyle = RowStyle()) -> some View {
         columnContent(plan, item: item, position: position, style: style)
             .padding(.leading, -plan.offset)
             .padding(.trailing, plan.offset - plan.extra)
             .clipped()
-            #if os(macOS)
-            .padding(.leading, Self.nameInset)
-            #endif
     }
 
     private func columnContent(_ plan: BrowserListLayout, item: BrowserItem?, position: Int, style: RowStyle) -> some View {
         let rule = FolioColumnRule(enabled: theme.gridLines, height: item == nil ? nil : metrics.rowHeight)
         return HStack(spacing: FolioVisualStyle.Spacing.medium) {
             if let item {
-                HStack(spacing: FolioVisualStyle.Spacing.small) {
-                    HStack(spacing: 0) {
-                        #if os(macOS)
-                        if browser.outlineEnabled {
-                            outlineMarker(item, plan: plan)
-                        }
-                        #endif
-                        FolioDensityLabel(title: style.title(highlightedName(item))) {
-                            #if os(macOS)
-                            ListFileIcon(item: item, style: style, points: metrics.fileIconSize, position: position,
-                                         schedule: viewport.icons, browser: browser)
-                            #else
-                            Image(item: item, style: style).fileIconSize(metrics.fileIconSize)
-                            #endif
-                        }
-                        .foregroundStyle(.primary)
-                        .help(item.recentFile?.url.path ?? item.name)
-                    }
-                    if let tags {
-                        ListTagMarks(tags: tags.tags(for: item), showsSymbols: theme.marksSelection)
-                    }
-                    if browser.isExpanding(item) {
-                        ProgressView().controlSize(.mini).allowsHitTesting(false)
-                    } else if let issue = browser.outlineError(item) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-                            .accessibilityLabel(issue)
-                            .help(issue)
-                    }
-                    style.badgeImage(for: item)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                nameCell(item, plan: plan, position: position, style: style)
             } else if browser.showsRecentFiles {
                 Text("名称").frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -823,24 +860,7 @@ struct BrowserFileList: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let options = browser.flatOptions {
-                HStack(spacing: FolioVisualStyle.Spacing.small) {
-                    if let origin = item?.flatOrigin {
-                        if options.mode == .grouped {
-                            if origin.beginsGroup {
-                                Image(directoryAt: browser.currentLocation?.replacingPath(origin.path))
-                                    .fileIconSize(metrics.fileIconSize)
-                            } else {
-                                Image(systemName: "arrow.turn.down.right").accessibilityHidden(true)
-                            }
-                        }
-                        Text(verbatim: origin.label)
-                            .fontWeight(origin.beginsGroup ? .semibold : .regular)
-                            .truncationMode(.head)
-                            .help(origin.label)
-                    } else {
-                        Text(options.mode == .grouped ? "按来源目录分组" : "来源目录")
-                    }
-                }
+                originCell(item, options: options)
                 .frame(width: plan.width * 0.43, alignment: .leading)
                 .modifier(rule)
             }
@@ -848,10 +868,9 @@ struct BrowserFileList: View {
                 RecentFileColumns(item: item, width: plan.width, rule: rule)
             }
             ForEach(plan.shown) { column in
-                let trailing = column.id == .standard(.size) || column.id == .standard(.modified)
                 metadata(column, item: item, style: style)
                     .minimumScaleFactor(item == nil ? 1 : theme.metadataScale)
-                    .frame(width: CGFloat(column.width), alignment: trailing ? .trailing : .leading)
+                    .frame(width: CGFloat(column.width), alignment: column.alignsTrailing ? .trailing : .leading)
                     .modifier(rule)
             }
         }
@@ -860,15 +879,81 @@ struct BrowserFileList: View {
         .lineLimit(1)
     }
 
-    #if os(macOS)
+    #else
+    private struct HeaderAccessory: View {
+        let position: BrowserViewport.HeaderPosition
+        let inset: CGFloat
+        let button: AnyView
+
+        var body: some View {
+            button.frame(width: 22, height: 24)
+                .allowsHitTesting(position.offset < inset + 43)
+                .offset(x: inset + 32 - position.offset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
+        }
+    }
+
+    private func nativeTable(plan: BrowserListLayout, groupedSnapshot: GroupedSnapshot?,
+                             boundaries: FolioVisualStyle.Boundaries) -> some View {
+        let grouped = groupedSnapshot?.visibleRows(collapsedPaths: browser.collapsedGroupPaths)
+        let rows = Rows(items: items, listing: browser.listing, outline: browser.outlineActive ? browser.outline.rows : nil)
+        let fields = attributes?.listFields(project: attributeSelection?.projectScope) ?? []
+        let layout = inColumns ? nil : FileTableLayout(browser: browser, plan: plan, enabled: listColumns, fields: fields)
+        return NativeFileTable(
+            browser: browser, viewport: viewport, listing: rows.listing, items: items,
+            groups: grouped, outline: rows.outline, label: listLabel, metrics: metrics,
+            columns: layout, columnError: { columnError = $0 },
+            detail: { item, field in
+                AnyView(FormattedBrowserRow(item: item, browser: browser, registersGit: false) { style in
+                    detailCell(item, field: field, style: style)
+                }
+                .font(theme.metadataFont).minimumScaleFactor(theme.metadataScale)
+                .foregroundStyle(.secondary).lineLimit(1))
+            },
+            attributeLabel: { item, field in
+                guard case let .file(.attribute(id)) = field,
+                      let definition = fields.first(where: { $0.id == id }) else { return nil }
+                return attributes?.columnText(for: item, field: definition)
+            },
+            focusWidth: browser.selectionMode.separatesFocus && hasFocus ? boundaries.focusWidth : 0
+        ) { index in
+            if let grouped, let groupedSnapshot {
+                return AnyView(groupedRowView(grouped[index], position: index, snapshot: groupedSnapshot,
+                                              width: plan.width, boundaries: boundaries))
+            }
+            return AnyView(FileRow {
+                fileRow(.position(index), in: rows, plan: plan, boundaries: boundaries)
+            })
+        }
+        .overlay(alignment: .topLeading) {
+            if let layout, !browser.showsRecentFiles {
+                HeaderAccessory(position: viewport.header, inset: layout.nameInset, button: AnyView(sortGroupPopoverButton))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func detailCell(_ item: BrowserItem, field: FileTableColumn.Field, style: RowStyle) -> some View {
+        switch field {
+        case let .file(id): metadata(FileListColumn(id), item: item, style: style)
+        case .origin:
+            if let options = browser.flatOptions { originCell(item, options: options) }
+        case .folder: RecentFileColumns.folder(item, metrics: metrics)
+        case .opened: RecentFileColumns.opened(item)
+        case .name: EmptyView()
+        }
+    }
+
     private static let nameInset: CGFloat = 3
 
     private func outlineMarker(_ item: BrowserItem, plan: BrowserListLayout) -> some View {
         let depth = browser.outlineDepth(of: item.id)
         // Reserve enough room for the disclosure button, icon and filename at
         // every depth. Metadata columns retain the same x positions on all rows.
-        let metadata = plan.shown.reduce(0) { $0 + CGFloat($1.width) + FolioVisualStyle.Spacing.medium }
-        let available = plan.width + plan.extra - metadata - 2 * NativeFileTable.horizontalInset - Self.nameInset
+        let metadata = plan.shown.reduce(0) { $0 + CGFloat($1.width) }
+        let nameWidth = browser.listNameWidth.map(CGFloat.init) ?? (plan.width - metadata)
+        let available = nameWidth - NativeFileTable.horizontalInset - 6 - Self.nameInset
             - (browser.selectionMode.separatesFocus ? BrowserListLayout.selectionColumnWidth : 0)
         let indent = min(CGFloat(depth) * 15, max(0, available - 92))
         return Group {
@@ -912,6 +997,14 @@ struct BrowserFileList: View {
                 Text(label).formatTint(style.modified).help(label)
             } else {
                 sortableColumnHeader(title: "修改时间", columnID: "modified", key: .modified,
+                                     defaultDirection: .desc, alignment: .trailing)
+            }
+        case let .archive(field):
+            if let item {
+                let label = field.label(for: item.resource)
+                Text(label).formatTint(style.size).help(label)
+            } else {
+                sortableColumnHeader(title: field.title, columnID: field.columnID, key: .archive(field),
                                      defaultDirection: .desc, alignment: .trailing)
             }
         case let .attribute(id):

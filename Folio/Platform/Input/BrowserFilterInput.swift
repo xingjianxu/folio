@@ -6,15 +6,15 @@ import Carbon.HIToolbox
 /// Keep key events in the list, but let the system input method compose text.
 final class BrowserFilterInput: NSTextView {
     // The list remains first responder while this offscreen client composes.
-    private static let receivers = NSMapTable<NSTableView, BrowserFilterInput>.weakToWeakObjects()
+    private static let receivers = NSMapTable<NSResponder, BrowserFilterInput>.weakToWeakObjects()
 
     func attach(to table: NSTableView) {
         Self.receivers.setObject(self, forKey: table)
     }
 
     static func isComposing(in responder: NSResponder?) -> Bool {
-        guard let table = responder as? NSTableView else { return false }
-        return receivers.object(forKey: table)?.hasMarkedText() == true
+        guard let responder else { return false }
+        return receivers.object(forKey: responder)?.hasMarkedText() == true
     }
 
     var commit: ((String) -> Void)?
@@ -35,7 +35,8 @@ final class BrowserFilterInput: NSTextView {
 
     func handle(in browser: BrowserState, composition: Binding<String>) -> KeyPress.Result {
         guard let event = NSApp.currentEvent, event.type == .keyDown,
-              let table = event.window?.firstResponder as? NSTableView,
+              let responder = event.window?.firstResponder,
+              responder is NSTableView || (browser.presentedKind != .list && !(responder is NSText)),
               event.modifierFlags.intersection([.command, .control]).isEmpty else { return .ignored }
         if !hasMarkedText() {
             switch Int(event.keyCode) {
@@ -51,7 +52,7 @@ final class BrowserFilterInput: NSTextView {
                 else { return .ignored }
             }
         }
-        if browser.filterQuery.isEmpty {
+        if let table = responder as? NSTableView, browser.filterQuery.isEmpty {
             var topRow = table.rows(in: table.visibleRect).location
             if browser.item(at: topRow) != nil, table.rect(ofRow: topRow).minY < table.visibleRect.minY {
                 topRow += 1
@@ -63,7 +64,7 @@ final class BrowserFilterInput: NSTextView {
             guard let browser else { return }
             browser.updateFilter(browser.filterQuery + text)
         }
-        attach(to: table)
+        Self.receivers.setObject(self, forKey: responder)
         interpretKeyEvents([event])
         return .handled
     }

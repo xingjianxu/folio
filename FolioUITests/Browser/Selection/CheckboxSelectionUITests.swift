@@ -16,7 +16,7 @@ final class CheckboxSelectionUITests: XCTestCase {
         let actions = window.descendants(matching: .any).matching(identifier: "paneActions")
         XCTAssertEqual(actions.count, 2)
         let editors = window.buttons.matching(identifier: "editPath").allElementsBoundByIndex
-        XCTAssertEqual(editors.count, 1)
+        XCTAssertEqual(editors.count, 2)
         XCTAssertTrue(editors.allSatisfy { $0.isHittable })
         let right = actions.allElementsBoundByIndex.max { $0.frame.midX < $1.frame.midX }
         XCTAssertTrue(right?.isHittable == true)
@@ -57,7 +57,7 @@ final class CheckboxSelectionUITests: XCTestCase {
         let folderCheck = rows.checkBoxes["checkItem.Other"]
         XCTAssertTrue(disclosure.exists)
         XCTAssertLessThan(folderCheck.frame.maxX, disclosure.frame.minX)
-        XCTAssertEqual(window.staticTexts["名称"].frame.minX, disclosure.frame.maxX + 6, accuracy: 1)
+        XCTAssertEqual(window.fileHeader("名称").frame.minX + 53, disclosure.frame.maxX + 6, accuracy: 1)
         a.click()
         b.click()
         rows.staticTexts["C.txt"].click()
@@ -80,7 +80,7 @@ final class CheckboxSelectionUITests: XCTestCase {
         rows.staticTexts["Other"].doubleClick()
         XCTAssertTrue(rows.staticTexts["Inside.txt"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(rows.checkBoxes.firstMatch.value as? Int, 0)
-        window.toolbars.buttons["goBack"].click()
+        window.buttons["goBack"].click()
         XCTAssertTrue(c.waitForExistence(timeout: 5))
         verifyChecks()
         try FileManager.default.removeItem(at: fixture.directory.appending(path: "A.txt"))

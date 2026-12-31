@@ -26,6 +26,52 @@ struct BrowserListColumnTests {
         #expect(plan(840, flat: true).shown.count == 2)
     }
 
+    @Test func archiveColumnsAdaptAndKeepExplicitLocalWidthsWithoutEditingParent() {
+        let parent = BrowserState(items: [])
+        let child = BrowserState(archiveOwner: parent)
+        let columns = child.archiveListColumns
+        #expect(columns == parent.viewConfiguration.listColumns + ArchiveColumn.columns)
+        func plan(_ width: CGFloat, offset: CGFloat = 0) -> BrowserListLayout {
+            BrowserListLayout(width: width, columns: columns, split: true, automatic: true,
+                              flat: false, separatesFocus: true, horizontalOffset: offset)
+        }
+        #expect(plan(420).shown.map(\.id) == [.standard(.size)])
+        #expect(plan(420, offset: 900).shown == columns)
+        #expect(plan(900).shown == columns)
+        let size = FileListColumn(.standard(.size), width: 130)
+        let layout = [FileListColumn(.attribute("rating")), size]
+        parent.listLayout = layout
+        child.inheritArchiveColumns(from: parent)
+        #expect(child.archiveListColumns == [size])
+        child.listLayout = [FileListColumn(.archive(.packed), width: 120)]
+        #expect(parent.listLayout == layout)
+    }
+
+    @Test func archiveColumnsSortByValueAndKeepUnknownRatiosLast() {
+        func row(_ id: String, _ size: UInt64, _ packed: UInt64?, _ encrypted: Bool) -> BrowserItem {
+            var file = FolioResource()
+            file.sizeBytes = size
+            file.archivePackedBytes = packed
+            file.archiveEncrypted = encrypted
+            return BrowserItem(id: id, name: id, kind: .file, resource: file)
+        }
+        let items = [row("a", 100, 30, false), row("b", 20, 19, true),
+                     row("c", 0, 0, false), row("d", 20, nil, false)]
+        #expect(ArchiveColumn.ratio.label(for: items[2].resource) == "—")
+        #expect(ArchiveColumn.packed.label(for: items[3].resource) == "—")
+        let browser = BrowserState(archiveOwner: nil)
+        func sorted() -> [String] { browser.sortSpec.apply(to: items).map(\.id) }
+        browser.sortByColumn(.archive(.packed), defaultDirection: .desc)
+        #expect(sorted() == ["a", "b", "c", "d"])
+        browser.sortByColumn(.archive(.packed))
+        #expect(sorted() == ["c", "b", "a", "d"])
+        browser.sortByColumn(.archive(.ratio), defaultDirection: .desc)
+        #expect(sorted() == ["b", "a", "c", "d"])
+        browser.sortByColumn(.archive(.encrypted))
+        #expect(sorted() == ["a", "c", "d", "b"])
+        #expect(browser.sortSpec.keys.count == 4)
+    }
+
     @Test func narrowSplitReservesSpaceForFileNames() {
         let columns = [FileListColumn(.standard(.size)), FileListColumn(.standard(.kind)),
                        FileListColumn(.standard(.modified)), FileListColumn(.attribute("rating"))]

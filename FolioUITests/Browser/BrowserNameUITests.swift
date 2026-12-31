@@ -34,9 +34,16 @@ final class BrowserNameUITests: XCTestCase {
         XCTAssertFalse(folder.isSelected)
         XCTAssertEqual(try Data(contentsOf: fixture.directory.appending(path: "Draft.txt")), Data())
 
+        let originalRow = draft.frame
         app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(field.waitForExistence(timeout: 0.5))
+        app.typeKey(.F2, modifierFlags: [])
+        XCTAssertTrue(field.waitForExistence(timeout: 4), window.debugDescription)
+        XCTAssertEqual(window.sheets.count, 0)
+        XCTAssertTrue(originalRow.contains(CGPoint(x: field.frame.midX, y: field.frame.midY)))
         XCTAssertEqual(field.value as? String, "Draft.txt")
+        app.typeText("Updated")
+        XCTAssertEqual(field.value as? String, "Updated.txt")
         app.typeKey("a", modifierFlags: .command)
         app.typeText("Artwork")
         app.typeKey(.return, modifierFlags: [])
@@ -45,15 +52,18 @@ final class BrowserNameUITests: XCTestCase {
         captureWindow(window, named: "T070 改名冲突保留输入")
         app.typeKey("a", modifierFlags: .command)
         app.typeText("A.txt")
+        XCTAssertEqual(field.value as? String, "A.txt", window.debugDescription)
         app.typeKey(.return, modifierFlags: [])
         let renamed = rows.containing(.staticText, identifier: "A.txt").firstMatch
+        XCTAssertTrue(field.waitForNonExistence(timeout: 6), window.debugDescription)
+        XCTAssertTrue(renamed.waitForExistence(timeout: 6), window.debugDescription)
         XCTAssertTrue(renamed.wait(for: \.isSelected, toEqual: true, timeout: 6), window.debugDescription)
         XCTAssertFalse(draft.exists)
         XCTAssertLessThan(renamed.frame.midY, folder.frame.midY)
         XCTAssertEqual(rows.count, 2)
         captureWindow(window, named: "T070 修正后只保留一个结果并选中")
 
-        XCUIElement.perform(withKeyModifiers: .command) { folder.click() }
+        XCUIElement.perform(withKeyModifiers: .shift) { folder.click() }
         XCTAssertTrue(renamed.isSelected && folder.isSelected)
         app.menuBars.menuBarItems["File"].click()
         let rename = app.menuBars.menuItems["重命名…"]

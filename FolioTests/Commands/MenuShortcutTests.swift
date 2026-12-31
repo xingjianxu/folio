@@ -33,7 +33,7 @@ struct MenuShortcutTests {
             browser.select([a.id])
             let selected = try menu(a, in: context)
             let rename = try #require(selected.item(withTitle: "重命名…"))
-            #expect(rename.keyEquivalent == "\r" && rename.keyEquivalentModifierMask.isEmpty)
+            #expect(rename.keyEquivalent == "\u{F705}" && rename.keyEquivalentModifierMask.isEmpty)
             #expect(selected.item(withTitle: "快速查看")?.keyEquivalent == " ")
             #expect(selected.item(withTitle: "打开")?.keyEquivalent == "o")
             let deletion = try #require(selected.items.first { $0.keyEquivalent == "\u{8}" })

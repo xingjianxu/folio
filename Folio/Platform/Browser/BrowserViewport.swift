@@ -7,6 +7,10 @@ import SwiftUI
 @MainActor
 final class BrowserViewport: NSObject {
     let icons = ListIconSchedule()
+    @Observable final class HeaderPosition {
+        var offset: CGFloat = 0
+    }
+    let header = HeaderPosition()
     weak var dragSource: FileContextMenu.Host?
 
     func scroll(to row: BrowserFileList.Row, anchor: UnitPoint?) {
@@ -99,6 +103,8 @@ final class BrowserViewport: NSObject {
             guard let self else { return }
             scheduled = false
             guard let table, table.window != nil, let browser else { return }
+            let x = table.visibleRect.minX
+            if header.offset != x { header.offset = x }
             let range = table.rows(in: table.visibleRect)
             rowCount = table.numberOfRows
             guard range.length > 0 else { return icons.reset() }

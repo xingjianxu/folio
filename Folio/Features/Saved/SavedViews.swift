@@ -45,6 +45,8 @@ struct FileViewConfiguration: Codable, Equatable {
     var calendarField: BrowserDateField?
     var timeline: TimelineConfiguration?
     var listLayout: [FileListColumn]?
+    // Older layouts leave the name column flexible.
+    var listNameWidth: Int?
 }
 
 struct NamedFileView: Identifiable, Codable, Equatable {
@@ -92,7 +94,7 @@ final class SavedViewStore {
     }
 
     enum Problem: LocalizedError {
-        case emptyName, duplicateName, invalidSource, unreadable
+        case emptyName, duplicateName, invalidSource, unreadable, staleColumns
 
         var errorDescription: String? {
             switch self {
@@ -100,6 +102,7 @@ final class SavedViewStore {
             case .duplicateName: "此位置已有同名项目，请换一个名称。"
             case .invalidSource: "此位置已不可用。"
             case .unreadable: "无法读取已保存的视图，原有数据已保留。"
+            case .staleColumns: "此视图的列设置已更改。请重新选择该视图，再调整列设置。"
             }
         }
     }

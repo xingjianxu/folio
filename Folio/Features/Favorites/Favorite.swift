@@ -2,7 +2,8 @@ import Foundation
 
 struct Favorite: Codable, Identifiable, Equatable {
     enum Target: Codable, Equatable {
-        case group, separator
+        case group
+        case separator // Decode legacy favorites.json entries only.
         case file(SavedResource)
         case location(SavedResource)
         case directoryView(SavedResource, UUID)

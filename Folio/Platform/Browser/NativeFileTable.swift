@@ -24,6 +24,11 @@ struct NativeFileTable: NSViewRepresentable {
     let outline: BrowserOutlineState.Rows?
     let label: String
     let metrics: FolioRowMetrics
+    var columns: FileTableLayout?
+    var columnError: ((String) -> Void)?
+    var detail: ((BrowserItem, FileTableColumn.Field) -> AnyView)?
+    var attributeLabel: ((BrowserItem, FileTableColumn.Field) -> String?)?
+    var focusWidth: CGFloat = 0
     let content: (Int) -> AnyView
 
     @Environment(SidebarGitBadges.self) var git
@@ -31,6 +36,10 @@ struct NativeFileTable: NSViewRepresentable {
     @Environment(CollectionNavigator.self) var navigator: CollectionNavigator?
     @Environment(\.rowFormatting) var formatting
     @Environment(\.folioTheme) var theme
+
+    var usesPlainMetadata: Bool {
+        formatting.isEmpty && theme.usesStandardMetadataFont
+    }
 
     var instanceID: String { tags?.instanceID ?? "local" }
 
@@ -135,12 +144,13 @@ struct NativeFileTable: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = FileScrollView()
         scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = columns != nil
         scroll.autohidesScrollers = true
         let table = BrowserOutline()
+        table.configure(multiple: columns != nil)
         scroll.documentView = table
-        table.configure()
         return scroll
     }
 
@@ -158,6 +168,34 @@ struct NativeFileTable: NSViewRepresentable {
     }
 }
 
+private final class FileScrollView: NSScrollView {
+    override func reflectScrolledClipView(_ clip: NSClipView) {
+        super.reflectScrolledClipView(clip)
+        // Programmatic Shift-wheel scrolling can move just the document clip.
+        // Keep the header in the same coordinates as the native columns.
+        guard clip === contentView, let table = documentView as? BrowserOutline,
+              let header = table.headerView?.superview as? NSClipView,
+              header.bounds.minX != clip.bounds.minX else { return }
+        header.scroll(to: NSPoint(x: clip.bounds.minX, y: header.bounds.minY))
+    }
+}
+
+extension NSTableView {
+    // Converting a header hit to document coordinates can return a real
+    // (scrolled-off) file. Only the clip view can own file interactions.
+    func containsFilePoint(_ location: NSPoint) -> Bool {
+        guard let scroll = enclosingScrollView else { return false }
+        if let headerView, headerView.bounds.contains(headerView.convert(location, from: nil)) { return false }
+        let clip = scroll.contentView
+        guard clip.bounds.contains(clip.convert(location, from: nil)) else { return false }
+        for case let scroller? in [scroll.verticalScroller, scroll.horizontalScroller]
+            where !scroller.isHidden && scroller.alphaValue > 0 {
+            if scroller.bounds.contains(scroller.convert(location, from: nil)) { return false }
+        }
+        return true
+    }
+}
+
 private final class FileCell: NSTableCellView {
     let host: NSHostingView<AnyView>
 
@@ -167,13 +205,61 @@ private final class FileCell: NSTableCellView {
         host.sizingOptions = []
         host.frame = bounds
         host.autoresizingMask = [.width, .height]
+        clipsToBounds = true
         addSubview(host)
     }
 
     required init?(coder: NSCoder) { nil }
 }
 
+/// Ordinary text cells do not need a separate SwiftUI graph for every
+/// column. Formatted values and attribute editors still use the observed host.
+private final class FileTextCell: NSTableCellView {
+    private let label = NSTextFieldCell(textCell: "")
+    private var points: CGFloat = 0
+
+    init() {
+        super.init(frame: .zero)
+        label.lineBreakMode = .byTruncatingTail
+        label.usesSingleLineMode = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func display(_ value: String, field: FileTableColumn.Field, metrics: FolioRowMetrics) {
+        let size = max(10, (metrics.listFontSize ?? 13) - 1)
+        if points != size {
+            points = size
+            label.font = .monospacedDigitSystemFont(ofSize: size, weight: .regular)
+        }
+        label.alignment = field.trailing ? .right : .left
+        label.stringValue = value
+        toolTip = value.isEmpty ? nil : value
+        setAccessibilityValue(value)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let height = min(bounds.height, ceil(points * 1.4))
+        let rect = NSRect(x: 4, y: floor((bounds.height - height) / 2),
+                          width: max(0, bounds.width - 8), height: height)
+        label.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
+        label.drawInterior(withFrame: rect, in: self)
+    }
+
+    override func accessibilityFrame() -> NSRect {
+        super.accessibilityFrame().insetBy(dx: 5, dy: 0)
+    }
+}
+
 final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSGestureRecognizerDelegate {
+    var hasColumnOverflow: Bool {
+        guard source?.columns != nil, let clip = enclosingScrollView?.contentView else { return false }
+        return bounds.width > clip.bounds.width + 0.5
+    }
+
     fileprivate(set) var source: NativeFileTable?
     private var applying = false
     // Native identifiers must survive insertion above an existing row.
@@ -191,17 +277,23 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         }
     }
 
-    func configure() {
+    private func configureSingleColumn() {
         let column = NSTableColumn(identifier: Self.cell)
         column.resizingMask = .autoresizingMask
         column.minWidth = 1
         addTableColumn(column)
         outlineTableColumn = column
+        headerView = nil
+        columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        enclosingScrollView?.hasHorizontalScroller = false
+        gridStyleMask = []
+    }
+
+    func configure(multiple: Bool = false) {
+        style = .plain
         indentationPerLevel = 0
         indentationMarkerFollowsCell = false
-        headerView = nil
-        style = .plain
-        columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        if !multiple { configureSingleColumn() }
         autoresizingMask = [.width]
         allowsEmptySelection = true
         allowsTypeSelect = false
@@ -240,9 +332,24 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
             && ((switching && delta <= 512) || (projecting && delta <= Self.animatedRowLimit))
         let reload = (!reuse && (previous?.listing !== next.listing || oldCount != next.count))
             || !NativeFileTable.sameGroupRows(previous?.groups, next.groups)
+            || previous?.columns?.columns.map(\.field) != next.columns?.columns.map(\.field)
+            || previous?.usesPlainMetadata != next.usesPlainMetadata
             || previous?.metrics != next.metrics
             || (!rowIDs.isEmpty && next.count > Self.animatedRowLimit)
         source = next
+        if previous?.listing !== next.listing, next.listing.version != nil {
+            observePages(next.listing)
+        }
+        if next.columns != nil {
+            applyColumns(next)
+        } else if previous?.columns != nil {
+            for column in tableColumns { removeTableColumn(column) }
+            configureSingleColumn()
+        }
+        if switching || previous?.listing.location != next.listing.location ||
+            (previous?.columns != nil && next.columns == nil) {
+            scroll(NSPoint(x: 0, y: visibleRect.minY))
+        }
         setAccessibilityLabel(next.label)
         allowsMultipleSelection = !next.browser.selectionMode.separatesFocus
         usesAlternatingRowBackgroundColors = next.theme.alternatingRows
@@ -256,10 +363,17 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
                 resize(from: previous, to: next)
             }
             enumerateAvailableRowViews { row, index in
-                guard index >= 0, index < next.count,
-                      let cell = row.view(atColumn: 0) as? FileCell else { return }
+                guard index >= 0, index < next.count else { return }
                 (row as? FileMenuRowView)?.segment = self.menuRows?.segment(at: index, in: next)
-                cell.host.rootView = self.root(at: index)
+                (row as? FileMenuRowView)?.focusWidth = next.focusWidth
+                for column in 0..<min(row.numberOfColumns, self.numberOfColumns) {
+                    let field = (self.tableColumns[column] as? FileColumn)?.field ?? .name
+                    if let cell = row.view(atColumn: column) as? FileCell {
+                        cell.host.rootView = self.root(at: index, field: field)
+                    } else if let cell = row.view(atColumn: column) as? FileTextCell {
+                        self.updateText(cell, field: field, index: index)
+                    }
+                }
             }
         }
         let selection = next.selection
@@ -354,11 +468,27 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
 
     override func frameOfOutlineCell(atRow row: Int) -> NSRect { .zero }
 
-    private func root(at index: Int) -> AnyView {
+    private struct Detail: View {
+        let source: NativeFileTable
+        let index: Int
+        let field: FileTableColumn.Field
+
+        var body: some View {
+            // Keep page lookup inside SwiftUI's block-level observation scope.
+            if let item = source.item(at: index) {
+                source.detail?(item, field)
+                    .frame(maxWidth: .infinity, alignment: field.trailing ? .trailing : .leading)
+            }
+        }
+    }
+
+    private func root(at index: Int, field: FileTableColumn.Field) -> AnyView {
         guard let source, index >= 0, index < source.count else { return AnyView(EmptyView()) }
-        return AnyView(source.content(index)
-            .padding(.leading, NativeFileTable.leadingInset(outlineEnabled: source.browser.outlineEnabled))
-            .padding(.trailing, NativeFileTable.horizontalInset)
+        let name = field == .name
+        let cell = name ? source.content(index) : AnyView(Detail(source: source, index: index, field: field))
+        return AnyView(cell
+            .padding(.leading, name ? NativeFileTable.leadingInset(outlineEnabled: source.browser.outlineEnabled) : 6)
+            .padding(.trailing, source.columns == nil ? NativeFileTable.horizontalInset : 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .environment(source.git)
             .environment(source.tags)
@@ -373,19 +503,67 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         let row = makeView(withIdentifier: FileMenuRowView.reuseID, owner: self) as? FileMenuRowView
             ?? FileMenuRowView()
         row.identifier = FileMenuRowView.reuseID
+        row.focusWidth = source.focusWidth
         row.segment = menuRows?.segment(at: index, in: source)
         return row
     }
 
+    func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
+        guard let groups = source?.groups, let row = position(of: item), groups.indices.contains(row),
+              case .header = groups[row] else { return false }
+        return true
+    }
+
+    // One observation per result, independent of the number of rows and
+    // columns. An arrival or eviction only touches existing text cells.
+    private func observePages(_ listing: DirectoryListing) {
+        let id = ObjectIdentifier(listing)
+        let blocks = listing.residentBlocks
+        withObservationTracking {
+            _ = listing.snapshot
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, let listing = self.source?.listing, ObjectIdentifier(listing) == id else { return }
+                self.observePages(listing)
+                let changed = blocks.symmetricDifference(listing.residentBlocks)
+                self.enumerateAvailableRowViews { row, index in
+                    guard changed.contains(DirectoryWindow.start(index)) else { return }
+                    for column in 0..<min(row.numberOfColumns, self.numberOfColumns) {
+                        guard let cell = row.view(atColumn: column) as? FileTextCell,
+                              let field = (self.tableColumns[column] as? FileColumn)?.field else { continue }
+                        self.updateText(cell, field: field, index: index)
+                    }
+                }
+            }
+        }
+    }
+
+    private func updateText(_ cell: FileTextCell, field: FileTableColumn.Field, index: Int) {
+        guard let source else { return }
+        let paged = source.listing.version != nil && source.outline == nil && source.groups == nil
+        let item = paged ? source.listing.residentItem(at: index) : source.item(at: index)
+        cell.display(item.flatMap(field.label) ?? "", field: field, metrics: source.metrics)
+    }
+
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
-        guard let index = position(of: item) else { return nil }
-        let content = root(at: index)
-        if let cell = makeView(withIdentifier: Self.cell, owner: self) as? FileCell {
+        guard let index = position(of: item), let source else { return nil }
+        let field = (tableColumn as? FileColumn)?.field ?? .name
+        if case let .file(id) = field, FileListColumn(id).attributeID == nil,
+           source.usesPlainMetadata {
+            let identifier = NSUserInterfaceItemIdentifier("metadata")
+            let cell = makeView(withIdentifier: identifier, owner: self) as? FileTextCell ?? FileTextCell()
+            cell.identifier = identifier
+            updateText(cell, field: field, index: index)
+            return cell
+        }
+        let identifier = tableColumn?.identifier ?? Self.cell
+        let content = root(at: index, field: field)
+        if let cell = makeView(withIdentifier: identifier, owner: self) as? FileCell {
             cell.host.rootView = content
             return cell
         }
         let cell = FileCell(content)
-        cell.identifier = Self.cell
+        cell.identifier = identifier
         return cell
     }
 
@@ -491,8 +669,9 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     }
 
     private(set) var fileDrag: FileDrag?
+    private(set) var archiveDrag: ArchiveDrag?
     private var dragSequence: Int?
-    private var writers: [BrowserItem.ID: NSPasteboardItem] = [:]
+    private var writers: [BrowserItem.ID: NSPasteboardWriting] = [:]
     private var contextClick: (NSEvent, ContextMenuTarget)?
 
     // AppKit calls this once for each row after deciding a drag should begin.
@@ -501,6 +680,19 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         guard let source, source.browser.listing === source.listing,
               let row = position(of: item), let file = source.item(at: row) else { return nil }
         let browser = source.browser
+        // A cancelled drag may still be animating back when AppKit asks
+        // for the next batch. Never reuse the preceding session's writers.
+        if dragSequence != nil { clearDrag() }
+        if browser.isArchiveListing {
+            if archiveDrag == nil {
+                guard let batch = ArchiveDrag(list: browser, hit: file) else { return nil }
+                archiveDrag = batch
+                writers = batch.providers
+                setDraggingSourceOperationMask(.copy, forLocal: true)
+                setDraggingSourceOperationMask(.copy, forLocal: false)
+            }
+            return writers[file.id]
+        }
         if !browser.isLive {
             let entry = NSPasteboardItem()
             let ref = TagSession.itemRef(for: file, instanceID: source.instanceID)
@@ -510,9 +702,6 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
             }
             return entry
         }
-        // A cancelled drag may still be animating back when AppKit asks
-        // for the next batch. Never reuse the preceding session's writers.
-        if dragSequence != nil { clearDrag() }
         if fileDrag == nil {
             guard browser.resultSelection == nil, CommandContext(browser: browser).acceptsCommands else { return nil }
             let selected = browser.selectedIDs.contains(file.id)
@@ -533,9 +722,10 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         let dragRows = IndexSet(draggedItems.compactMap { position(of: $0) })
         // Only the focus row belongs to AppKit's selection in checkbox and
         // professional modes. Publish the complete validated batch together.
-        if let fileDrag, fileDrag.entries.count > dragRows.count {
+        if writers.count > dragRows.count {
             let included = Set(dragRows.compactMap { source?.item(at: $0)?.id })
-            let additional = fileDrag.shelfSelection.items.compactMap { included.contains($0.id) ? nil : writers[$0.id] }
+            let ids = archiveDrag?.members.map(\.id.objectID) ?? fileDrag?.shelfSelection.items.map(\.id) ?? []
+            let additional = ids.compactMap { included.contains($0) ? nil : writers[$0] }
             guard session.draggingPasteboard.writeObjects(additional) else {
                 // A partial batch must not leave the focused item draggable.
                 session.draggingPasteboard.clearContents()
@@ -560,6 +750,8 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     private func clearDrag() {
         dragSequence = nil
         fileDrag = nil
+        archiveDrag = nil
+        setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         writers.removeAll()
         setDraggingSourceOperationMask([], forLocal: false)
     }

@@ -12,6 +12,7 @@ struct FileContextMenu: NSViewRepresentable {
     var preview: ((BrowserItem.ID) -> Void)?
     @Environment(PaneDropSurface.self) private var surface: PaneDropSurface?
     @Environment(PaneLayout.self) private var layout: PaneLayout?
+    @Environment(\.favoriteDestination) private var favoriteDestination
     @Environment(FavoritePresentation.self) private var favorites: FavoritePresentation?
     @Environment(CommandPresentation.self) private var presentation: CommandPresentation?
 
@@ -30,19 +31,12 @@ struct FileContextMenu: NSViewRepresentable {
             .rightMouseDown, .leftMouseDown, .leftMouseDragged, .leftMouseUp
         ]) { [weak view] event in
             if event.type == .leftMouseDragged || event.type == .leftMouseUp {
+                if view?.trackMemberDrag(event) == true { return nil }
                 guard let view, view.stroke != nil else { return event }
-                defer { if event.type == .leftMouseUp { view.stroke = nil } }
-                if let source = view.source, let table = source.viewport?.table,
-                   table.window === event.window, source.browser === view.strokeBrowser {
-                    let point = table.convert(event.locationInWindow, from: nil)
-                    guard let display = (table as? BrowserOutline)?.source,
-                          display.browser === source.browser,
-                          display.listing === source.browser.listing else { return nil }
-                    view.stroke?.extend(to: table.row(at: point), in: source.browser, itemAtRow: display.item(at:),
-                                        skipsGroupHeaders: display.groups != nil)
-                }
+                view.trackStroke(event)
                 return nil
             }
+            view?.memberPress = nil
             view?.stroke = nil
             let secondary = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
             guard secondary || event.clickCount == 1, let view else { return event }
@@ -57,10 +51,10 @@ struct FileContextMenu: NSViewRepresentable {
             if !secondary, hit is FileDisclosure.Button { return event }
             let table = hit?.enclosingScrollView?.documentView as? NSTableView
             // Empty folders can extend beneath SwiftUI's sidebar and overlays.
-            guard source.acceptsHit(in: table),
+            guard table?.containsFilePoint(event.locationInWindow) != false, source.acceptsHit(in: table),
                   source.favorites?.pointerInside.isEmpty != false else { return event }
-            if !secondary, source.gridItems != nil { return event }
-            if !secondary, let outline {
+            if !secondary, source.gridItems != nil, !source.browser.isArchiveListing { return event }
+            if !secondary, source.gridItems == nil, let outline {
                 outline.prepareClick(at: outline.row(at: outline.convert(event.locationInWindow, from: nil)),
                                      layout: source.layout)
                 if source.browser.selectionMode != .professional, source.browser.resultSelection == nil {
@@ -71,11 +65,13 @@ struct FileContextMenu: NSViewRepresentable {
                 return event
             }
             var item: BrowserItem?
-            if let gridItems = source.gridItems {
-                var point = view.convert(event.locationInWindow, from: nil)
-                if !view.isFlipped { point.y = view.bounds.height - point.y }
-                guard let hit = gridItems.first(where: { $0.frame.contains(point) }) else { return event }
-                item = hit.item
+            if source.gridItems != nil {
+                item = view.gridItem(at: event.locationInWindow)
+                if !secondary {
+                    if let item { view.memberPress = (event.locationInWindow, item) }
+                    return event
+                }
+                if item == nil, !source.browser.isArchiveListing { return event }
             } else if let table {
                 let point = table.convert(event.locationInWindow, from: nil)
                 let index = table.row(at: point)
@@ -100,7 +96,7 @@ struct FileContextMenu: NSViewRepresentable {
                    display.listing === source.browser.listing, let item,
                    let stroke = SelectionStroke(browser: source.browser, row: index, item: item) {
                     outline?.cancelClick()
-                    if let layout = source.layout, let pane = layout.pane(showing: source.browser) {
+                    if let layout = source.layout, let pane = layout.pane(showing: source.browser.archiveOwner ?? source.browser) {
                         layout.activate(pane)
                     }
                     window.makeFirstResponder(table)
@@ -112,6 +108,11 @@ struct FileContextMenu: NSViewRepresentable {
             guard secondary else { return event }
             guard let target = ContextMenuTarget(browser: source.browser, item: item, layout: source.layout,
                                                  presentation: source.presentation) else { return event }
+            // Member actions must never reach local file commands, Services or pointer mappings.
+            if source.browser.isArchiveListing {
+                view.showMenu(event, target: target)
+                return nil
+            }
             let profile = SettingsStore.shared.active
             if event.modifierFlags.contains(.option), profile[.pointerGestures] == .flag(true),
                window.isKeyWindow, !ShortcutInput.protectsInput(in: window), target.isCurrent {
@@ -147,11 +148,33 @@ struct FileContextMenu: NSViewRepresentable {
         var target: ContextMenuTarget?
         var stroke: SelectionStroke?
         weak var strokeBrowser: BrowserState?
+        var memberPress: (point: NSPoint, item: BrowserItem)?
+
+        func trackStroke(_ event: NSEvent) {
+            defer { if event.type == .leftMouseUp { stroke = nil } }
+            guard let source, let table = source.viewport?.table as? BrowserOutline,
+                  table.window === event.window, source.browser === strokeBrowser,
+                  table.containsFilePoint(event.locationInWindow),
+                  let display = table.source, display.browser === source.browser,
+                  display.listing === source.browser.listing else { return }
+            let row = table.row(at: table.convert(event.locationInWindow, from: nil))
+            stroke?.extend(to: row, in: source.browser, itemAtRow: display.item(at:),
+                           skipsGroupHeaders: display.groups != nil)
+        }
+
+        func gridItem(at location: NSPoint) -> BrowserItem? {
+            var point = convert(location, from: nil)
+            guard visibleRect.contains(point) else { return nil }
+            if !isFlipped { point.y = bounds.height - point.y }
+            return source?.gridItems?.first(where: { $0.frame.contains(point) })?.item
+        }
 
         func showMenu(_ event: NSEvent, target: ContextMenuTarget) {
             let menu = FileMenu(target: target, preview: source?.preview,
                                 shortcuts: window?.isKeyWindow == true ? .current : nil,
-                                listHasFocus: source?.listHasFocus == true).makeMenu()
+                                listHasFocus: source?.listHasFocus == true,
+                                favoriteDestination: source?.favoriteDestination).makeMenu()
+            guard !menu.items.isEmpty else { return }
             self.target = menu.allowsContextMenuPlugIns ? target : nil
             let outline = source?.gridItems == nil ? source?.viewport?.table as? BrowserOutline : nil
             outline?.menuRows = FileMenuRows(target)
@@ -200,12 +223,14 @@ struct FileMenu {
     let preview: ((BrowserItem.ID) -> Void)?
     var shortcuts: MenuShortcuts?
     var listHasFocus = false
+    var favoriteDestination: FavoriteDestination?
     var applications: @MainActor (URL) -> (preferred: URL?, candidates: [URL]) = { url in
         let workspace = NSWorkspace.shared
         return (workspace.urlForApplication(toOpen: url), workspace.urlsForApplications(toOpen: url))
     }
 
     func makeMenu(settings: ContextMenuSettings = SettingsStore.shared.active.contextMenus) -> NSMenu {
+        if target.context.browser.isArchiveListing { return archiveMenu() }
         let layout = settings[target.menuScope]
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -236,6 +261,21 @@ struct FileMenu {
         let context = target.context
         let browser = context.browser
         switch action {
+        case .favorite:
+            guard let favoriteDestination else { return [] }
+            let background = target.items.isEmpty
+            let command = BrowserCommand.window(background ? .favoriteDirectory : .favoriteSelection)
+            func resources() -> [FavoriteResource]? {
+                if background { return FavoriteResource.directory(in: browser).map { [$0] } }
+                return FavoriteResource.selection(in: browser, items: target.items)
+            }
+            guard let captured = resources() else { return [] }
+            let item = actionItem(action.title, command, enabled: target.isCurrent) {
+                guard target.isCurrent, resources() == captured else { return }
+                favoriteDestination.add(captured)
+            }
+            item.image = NSImage(systemSymbolName: "star", accessibilityDescription: nil)
+            return [item]
         case .openWith: return [openWithMenu()]
         case .compressFiles:
             guard target.isSource, browser.localFiles != nil, target.urls != nil else { return [] }

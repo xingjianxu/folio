@@ -248,10 +248,11 @@ struct BrowserColumnLabel: View {
     let item: BrowserItem
     let title: Text
     var style = RowStyle()
+    var browser: BrowserState?
 
     var body: some View {
         HStack(spacing: 4) {
-            FolioDensityLabel(title: style.title(title), fileIcon: Image(item: item, style: style))
+            FolioDensityLabel(title: style.title(title).renamable(item, in: browser), fileIcon: Image(item: item, style: style))
                 .frame(maxWidth: .infinity, alignment: .leading)
             style.badgeImage(for: item)
             if item.kind == .directory {

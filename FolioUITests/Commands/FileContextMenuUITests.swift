@@ -306,7 +306,7 @@ final class FileContextMenuUITests: XCTestCase {
         try checkHint(preview, shown: true)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(rename.waitForNonExistence(timeout: 3))
-        app.typeKey(.return, modifierFlags: [])
+        app.typeKey(.F2, modifierFlags: [])
         let field = app.textFields["itemName"]
         XCTAssertTrue(field.waitForExistence(timeout: 4))
         XCTAssertEqual(field.value as? String, "Selected.txt")

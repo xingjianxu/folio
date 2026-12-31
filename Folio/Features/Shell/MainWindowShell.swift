@@ -17,6 +17,7 @@ struct MainWindowShell: View {
     @State private var layout = WindowLayout()
     @State private var windowWidth: CGFloat = 720
     @State private var sidebarWidth: CGFloat = 168
+    @State private var toolsWidth: CGFloat = 200
     @State private var tags = TagSession.shared
     @State private var collections = CollectionNavigator()
     @State private var columns: NavigationSplitViewVisibility = .all
@@ -83,7 +84,7 @@ struct MainWindowShell: View {
                 detail(session, workspace: workspace, tools: tools)
             } else {
                 NavigationSplitView(columnVisibility: $columns) {
-                    SidebarView(browser: browser, tree: tree, space: session.space)
+                    sidebar(session, browser: browser)
                         .navigationSplitViewColumnWidth(min: 140, ideal: 168, max: 240)
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { sidebarWidth = $0 }
                 } detail: {
@@ -93,6 +94,7 @@ struct MainWindowShell: View {
         }
         .modifier(ShortcutDialogs(request: $request, context: context))
         .focusedSceneValue(\.shortcutContext, context)
+        .environment(\.favoriteDestination, context.window?.favoriteDestination)
         .modifier(FavoritePanel(browser: browser, space: session.space, presentation: favorites))
         .inspector(isPresented: inspector) {
             SelectionInspector(browser: browser, tags: tags, close: { inspector.wrappedValue = false })
@@ -153,7 +155,56 @@ struct MainWindowShell: View {
             Text(spaces?.failure ?? "")
         }
 
+        let bookmarks = browser.isLive ? FavoriteStore.shared : nil
+        let hasBookmarks = bookmarks?.entries.contains {
+            $0.parentID == nil && $0.placements.contains(.toolbar) && session.space.includesFavorite(root: $0)
+        } == true
+        let minimumBookmarks: CGFloat = hasBookmarks ? 100 : 0
         return shell
+            .toolbar {
+                if layout.width.floatsSidebar {
+                    ToolbarItem(placement: .navigation) {
+                        floatingSidebarButton(session, browser: browser)
+                    }
+                    .withoutTitleBarBackground()
+                }
+                if hasBookmarks, let store = bookmarks {
+                    ToolbarItem(placement: .navigation) {
+                        BookmarkHost {
+                            FavoriteList(browser: browser, store: store, space: session.space, placement: .toolbar)
+                                .id(session.space.id)
+                                .environment(favorites)
+                                .environment(commands)
+                                .environment(spaces)
+                                .environment(tags)
+                                .environment(collections)
+                                .modifier(FolioThemeModifier())
+                                .frame(maxWidth: max(minimumBookmarks, toolbarWidth - toolsWidth), alignment: .leading)
+                                .fixedSize()
+                        }
+                    }
+                    .withoutTitleBarBackground()
+                }
+                // Let the window handle dragging and double-clicks in the space between items.
+                ToolbarItem(placement: .principal) { Spacer() }
+                ToolbarItem(placement: .primaryAction) {
+                    MainToolbar(
+                        layout: workspace.layout, context: toolbarContext,
+                        isInspectorPresented: inspector,
+                        savingLayout: $savingLayout, removingLayout: $removingLayout,
+                        compact: layout.width.floatsSidebar,
+                        controls: toolbar?.usesStandardMain == true ? nil :
+                            toolbar?.titleBarEntries.map { $0.control(in: toolbarContext) },
+                        mode: toolbar?.displayMode(profile: SettingsStore.shared.active) ?? .automatic,
+                        edit: { editingToolbar = true }, favorites: favorites
+                    )
+                    .frame(maxWidth: max(180, toolbarWidth - minimumBookmarks))
+                    .fixedSize()
+                    .id(layout.width.floatsSidebar)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { toolsWidth = $0 }
+                }
+                .withoutTitleBarBackground()
+            }
             #if DEBUG
             .overlay {
                 if WindowTimingProbe.enabled {
@@ -167,9 +218,12 @@ struct MainWindowShell: View {
             .environment(commands)
             .focusedSceneValue(commands)
             .navigationTitle(browser.directory?.name ?? (browser.isLive ? "Folio" : "示例文件"))
-            .modifier(HideBrowserTitle())
-            .onChange(of: ObjectIdentifier(browser)) { pathEdit = nil }
-            .onChange(of: browser.currentLocation) { pathEdit = nil }
+            .onChange(of: ObjectIdentifier(browser)) {
+                if pathEdit?.browser !== browser { pathEdit = nil }
+            }
+            .onChange(of: browser.currentLocation) {
+                if pathEdit?.current != browser.currentLocation { pathEdit = nil }
+            }
             .focusedSceneValue(\.browserCommandFocus, pathEdit == nil ? nil : .text)
             .focusedSceneValue(workspace.layout)
             .onReceive(NotificationCenter.default.publisher(for: .folioJobSubmitted)) { notification in
@@ -185,37 +239,55 @@ struct MainWindowShell: View {
                 layout.resize(to: width)
                 if !width.floatsSidebar { showsSidebarPopover = false }
             }
-            .toolbar {
-                if layout.width.floatsSidebar {
-                    ToolbarItem(placement: .navigation) {
-                        Button("显示侧边栏", systemImage: "sidebar.left") {
-                            showsSidebarPopover.toggle()
-                        }
-                        .accessibilityIdentifier("floatingSidebar")
-                        .popover(isPresented: $showsSidebarPopover) {
-                            SidebarView(browser: browser, tree: tree, space: session.space)
-                                // Toolbar popovers are hosted outside the detail view's environment.
-                                .environment(favorites)
-                                .environment(commands)
-                                .environment(spaces)
-                                .environment(tags)
-                                .environment(collections)
-                                .frame(width: 200, height: 380)
-                                .onChange(of: browser.currentLocation) { showsSidebarPopover = false }
-                        }
-                    }
+    }
+
+    private var toolbarWidth: CGFloat {
+        let leading = layout.width.floatsSidebar || columns == .detailOnly ? 130 : sidebarWidth
+        // Leave room for the native item margins and a draggable gap between the two groups.
+        return windowWidth - leading - 64
+    }
+
+    @ViewBuilder
+    private func sidebar(_ session: WindowSession, browser: BrowserState) -> some View {
+        let sidebar = SidebarView(browser: browser, tree: tree, space: session.space)
+        if #available(macOS 26, *) {
+            // The system sidebar toggle keeps its own glass even when shared backgrounds are hidden.
+            sidebar
+                .toolbar(removing: .sidebarToggle)
+                .toolbar {
+                    ToolbarItem { sidebarButton.accessibilityIdentifier("toggleSidebar") }
+                        .sharedBackgroundVisibility(.hidden)
                 }
-                MainToolbar(
-                    layout: workspace.layout, context: toolbarContext, pathEdit: $pathEdit, tags: tags,
-                    isInspectorPresented: inspector,
-                    savingLayout: $savingLayout, removingLayout: $removingLayout,
-                    compact: layout.width != .regular,
-                    availableWidth: windowWidth - (layout.width.floatsSidebar ? 136 : max(136, sidebarWidth)),
-                    controls: toolbar?.usesNativeMain == true ? nil : toolbar?.entries.map { $0.control(in: toolbarContext) },
-                    mode: toolbar?.displayMode(profile: SettingsStore.shared.active) ?? .automatic,
-                    edit: { editingToolbar = true }, favorites: favorites
-                )
+        } else {
+            sidebar
+        }
+    }
+
+    private var sidebarButton: some View {
+        let collapsed = layout.width.floatsSidebar || columns == .detailOnly
+        let title = collapsed ? "显示侧边栏" : "隐藏侧边栏"
+        return Button(title, systemImage: "sidebar.left", action: toggleSidebar)
+            .help(SettingsStore.shared.active.hint(title, for: .window(.sidebar)))
+    }
+
+    private func floatingSidebarButton(_ session: WindowSession, browser: BrowserState) -> some View {
+        sidebarButton
+            .accessibilityIdentifier("floatingSidebar")
+            .popover(isPresented: $showsSidebarPopover) {
+                SidebarView(browser: browser, tree: tree, space: session.space)
+                    .environment(favorites)
+                    .environment(commands)
+                    .environment(spaces)
+                    .environment(tags)
+                    .environment(collections)
+                    .frame(width: 200, height: 380)
+                    .onChange(of: browser.currentLocation) { showsSidebarPopover = false }
             }
+    }
+
+    private func toggleSidebar() {
+        if layout.width.floatsSidebar { showsSidebarPopover.toggle() }
+        else { columns = columns == .detailOnly ? .all : .detailOnly }
     }
 
     private func makeContext(_ session: WindowSession, workspace: WorkspaceState) -> CommandContext {
@@ -236,9 +308,7 @@ struct MainWindowShell: View {
             case .inbox: MacInbox.shared.showList()
             #endif
             case .inspector: layout.setInspector(!layout.showsInspector(for: workspace), for: workspace)
-            case .sidebar:
-                if layout.width.floatsSidebar { showsSidebarPopover.toggle() }
-                else { columns = columns == .detailOnly ? .all : .detailOnly }
+            case .sidebar: toggleSidebar()
             case .path:
                 if let current = workspace.browser.currentLocation {
                     pathEdit = PathEdit(browser: workspace.browser, current: current, spaces: spaces, tags: tags)
@@ -254,10 +324,6 @@ struct MainWindowShell: View {
 
     private func detail(_ session: WindowSession, workspace: WorkspaceState, tools: WorkspaceTools) -> some View {
         VStack(spacing: 0) {
-            if workspace.browser.isLive, let store = FavoriteStore.shared {
-                FavoriteList(browser: workspace.browser, store: store, space: session.space, placement: .toolbar)
-                    .id(session.space.id)
-            }
             BottomPanelSplit(panel: session.bottomPanel, layout: workspace.layout) {
                 VStack(spacing: 0) {
                     if layout.width == .focusedPane, !workspace.layout.hasTools,
@@ -277,6 +343,7 @@ struct MainWindowShell: View {
                         PaneLayoutView(layout: workspace.layout)
                     }
                 }
+                .environment(\.paneNavigation, PaneNavigation(space: session.space.id, context: tools.context, edit: $pathEdit))
                 .modifier(tools)
                 .environment(workspace.layout)
                 .environment(session.jobs)
@@ -290,23 +357,16 @@ struct MainWindowShell: View {
             Divider()
             BrowserStatusBar(context: tools.context, jobs: session.jobs, panel: session.bottomPanel)
         }
-        .overlay(alignment: .top) {
-            if let pathEdit, pathEdit.browser === workspace.browser {
-                PathSuggestions(edit: pathEdit) {
-                    self.pathEdit = nil
-                    pathEdit.browser.listFocusRequest = UUID()
-                }
-            }
-        }
     }
 }
 
-private struct HideBrowserTitle: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 15, iOS 18, *) {
-            content.toolbar(removing: .title)
+private extension ToolbarContent {
+    @ToolbarContentBuilder
+    func withoutTitleBarBackground() -> some ToolbarContent {
+        if #available(macOS 26, *) {
+            sharedBackgroundVisibility(.hidden)
         } else {
-            content
+            self
         }
     }
 }
