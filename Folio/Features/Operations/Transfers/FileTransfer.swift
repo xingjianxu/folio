@@ -35,11 +35,11 @@ enum FileTransfer {
 
         init(_ url: URL) throws {
             self.url = url
-            stamp = try DeleteStamp(LocalFiles.metadata(url))
+            stamp = try DeleteStamp(LocalFiles.metadata(url), path: LocalFiles.path(of: url))
         }
 
         func cleanUp() {
-            guard let current = try? DeleteStamp(LocalFiles.metadata(url)),
+            guard let current = try? DeleteStamp(LocalFiles.metadata(url), path: LocalFiles.path(of: url)),
                   current.identity == stamp.identity else { return }
             if stamp.isDirectory { try? FileManager.default.removeItem(at: url) }
             else { unlink(url.path) }
@@ -49,7 +49,8 @@ enum FileTransfer {
     private static func matches(_ file: URL, _ expected: stat) -> Bool {
         guard let observed = try? LocalFiles.metadata(file) else { return false }
         // A rename changes ctime, but leaves the object, mtime and size intact.
-        return DeleteStamp(observed).identity == DeleteStamp(expected).identity &&
+        let path = LocalFiles.path(of: file)
+        return DeleteStamp(observed, path: path).identity == DeleteStamp(expected, path: path).identity &&
             observed.st_size == expected.st_size && observed.st_mode == expected.st_mode &&
             observed.st_mtimespec.tv_sec == expected.st_mtimespec.tv_sec &&
             observed.st_mtimespec.tv_nsec == expected.st_mtimespec.tv_nsec
@@ -57,6 +58,9 @@ enum FileTransfer {
 
     static func publish(_ work: URL, to target: URL, replacing expected: String? = nil) throws {
         try Task.checkCancellation()
+        if let entry = try NetworkVolumes.check(target, writing: true) {
+            return try NetworkFileSafety.publish(work, to: target, expected: expected, volume: entry)
+        }
         if let expected {
             let incoming = try LocalFiles.metadata(work)
             let previous = try LocalFiles.metadata(target)
@@ -83,7 +87,9 @@ enum FileTransfer {
         guard unlink(work.path) == 0 else { throw LocalFiles.error() }
     }
 
-    static func write(_ data: Data, to target: URL, replacing expected: String? = nil) throws {
+    @discardableResult
+    static func write(_ data: Data, to target: URL, replacing expected: String? = nil) throws -> Bool {
+        let remote = try NetworkVolumes.check(target, writing: true)
         let temporary = staging(at: target)
         let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw LocalFiles.error() }
@@ -92,11 +98,17 @@ enum FileTransfer {
         let staged = try StagingEntry(temporary)
         defer { staged.cleanUp() }
         try file.write(contentsOf: data)
+        var preserved = true
         if expected != nil {
-            guard try fchmod(fd, LocalFiles.metadata(target).st_mode & 0o777) == 0 else { throw LocalFiles.error() }
+            let permissions = try LocalFiles.metadata(target).st_mode & 0o777
+            if fchmod(fd, permissions) != 0 && remote == nil { throw LocalFiles.error() }
+            var written = stat()
+            preserved = fstat(fd, &written) == 0 && written.st_mode & 0o777 == permissions
         }
         try file.synchronize()
+        try file.close()
         try publish(temporary, to: target, replacing: expected)
+        return preserved
     }
 
     /// Resolve intermediate creation components relative to open directory
@@ -214,6 +226,7 @@ enum FileTransfer {
             guard try LocalFiles.version(at: input) == originalVersion,
                   try LocalFiles.resource(at: parent, source: source).id == parentID,
                   try LocalFiles.resource(at: temporary, source: source).id == temporaryID else { throw changed }
+            try writer.close()
             try publish(temporary, to: target, replacing: job.choices[index] == .replace ? job.existing[index] : nil)
             return preserved
         } catch {

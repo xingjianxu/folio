@@ -2,6 +2,7 @@ import Foundation
 
 enum MenuBarAction: Codable, Equatable {
     case main, shelf, recent, settings, inbox, jobs
+    case networkVolume(UUID)
     case message(instance: String, id: Int64, job: String)
 }
 

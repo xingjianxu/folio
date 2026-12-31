@@ -61,6 +61,8 @@ final class SettingsStore {
         return profile.id
     }
 
+    func persistProfile() throws { try commit(document) }
+
     func selectProfile(_ id: UUID) throws {
         var next = document
         try next.select(id)

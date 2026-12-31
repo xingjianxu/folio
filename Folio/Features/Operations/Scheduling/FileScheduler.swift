@@ -24,6 +24,18 @@ actor FileScheduler {
     var lastBudget: [String: TimeInterval] = [:]
     var sharedBudget: TimeInterval = 0
 
+    func uses(_ volume: VolumeReceipt) -> Bool {
+        jobs.values.contains { job in
+            guard job.active || workers[job.id] != nil else { return false }
+            if job.targets.values.contains(where: { volume.contains($0.path) }) { return true }
+            return job.record.job.items.contains { item in
+                guard item.hasSource else { return false }
+                if let file = try? LocalFiles.url(item.source.address) { return volume.contains(file.path) }
+                return true
+            }
+        }
+    }
+
     init(source: FolioSourceKey, directory: URL, archives: LocalArchives, information: FileInformation,
          active: OSAllocatedUnfairLock<Bool>) throws {
         self.source = source

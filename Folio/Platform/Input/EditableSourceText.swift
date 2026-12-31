@@ -9,6 +9,14 @@ struct EditableSourceText: NSViewRepresentable {
     let close: () -> Void
     private static let editors = NSHashTable<Coordinator>.weakObjects()
 
+    static func uses(_ volume: VolumeReceipt) -> Bool {
+        editors.allObjects.contains { editor in
+            guard editor.document.changed || editor.document.saving,
+                  let path = editor.document.savedReference?.reference.address.local.path else { return false }
+            return volume.contains(String(decoding: path, as: UTF8.self))
+        }
+    }
+
     static func canTerminate() -> Bool {
         guard let editor = editors.allObjects.first(where: {
             $0.document.saving || $0.document.changed

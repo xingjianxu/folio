@@ -2,7 +2,7 @@
 
 Folio 是用 Swift、SwiftUI 和 AppKit 开发的 macOS 原生文件管理应用。浏览、搜索、预览、文件任务、菜单栏和终端会话由同一个 Folio 应用管理。仓库只需构建一个 Xcode 工程。
 
-在主窗口底部点击终端按钮可展开或收起[终端面板](docs/design-system.md#底部终端)。收起保留会话，关闭主窗口会直接结束该窗口的全部终端会话。关闭最后一个窗口后，菜单栏和文件任务可以继续运行。按 ⌘Q 时，Folio 会检查未保存的编辑、文件任务和终端会话。退出后所有工作停止。重新打开时，请在任务列表核对中断的操作。
+在主窗口底部点击终端按钮可展开或收起[终端面板](docs/design-system.md#底部终端)。收起保留会话，关闭主窗口会直接结束该窗口的全部终端会话。关闭最后一个窗口后，菜单栏和文件任务可以继续运行。按 ⌘Q 时，Folio 会检查未保存的编辑、文件任务和终端会话。退出后 Folio 的文件任务会停止，已连接的网络卷继续挂载。重新打开时，请在任务列表核对中断的操作。
 
 新建终端会话会使用当前 macOS 账号的默认 Shell，并按交互式登录方式加载个人配置。fish 和 zsh 支持[目录双向联动与拖入路径](docs/design-system.md#面板联动)。其他 Shell 可正常输入命令。修改默认 Shell 或启动配置后，请新建会话。
 
@@ -23,6 +23,20 @@ Folio 是用 Swift、SwiftUI 和 AppKit 开发的 macOS 原生文件管理应用
 使用 Xcode 27.3，最低运行版本为 macOS 14，默认应用标识为 `cn.bixlab.Folio`，日常版使用 `cn.bixlab.Folio.Local`。
 
 压缩包功能使用[随仓库保存的 7-Zip 源码](ThirdParty/7zip/)与 macOS 系统 ICU。首次构建由 Xcode 在派生目录编译并嵌入动态库，无需另装命令行工具。使用说明见[压缩包管理](docs/product-design.md#压缩包管理)。
+
+### 网络连接
+
+在侧边栏「位置」点「添加远程存储…」，选择 SMB、SFTP 或 FTP/FTPS，输入主机名或粘贴不含账号和密码的地址，点「保存并连接」。挂载成功后，Folio 直接打开远程目录。也可以从「浏览 → 网络连接…」或「设置 → 网络连接」管理连接。详见[网络连接与卸载](docs/product-design.md#网络连接与卸载)。
+
+SMB 使用 macOS 自带的 NetFS。SFTP 需要 macFUSE 和 SSHFS，FTP 需要 macFUSE 和支持 cmount 的 rclone。按需用 Homebrew 安装，Folio 只检测组件。
+
+```sh
+brew install --cask macfuse
+brew install gromgit/fuse/sshfs-mac
+brew install gromgit/fuse/rclone-mac
+```
+
+macOS 26 及以上使用 [macFUSE 的 FSKit 后端](https://github.com/macfuse/macfuse/wiki/FUSE-Backends)。请按系统提示允许安装并启用文件系统扩展。使用 FSKit 只读挂载需要 macOS 26.4 及以上与 [macFUSE 5.5](https://github.com/macfuse/macfuse/releases/tag/macfuse-5.5.0) 或更高版本。旧系统需要已获准加载的 macFUSE 驱动。SMB 发现需要本地网络权限，读取挂载目录还可能需要网络卷权限。
 
 ### 准备命令行环境
 

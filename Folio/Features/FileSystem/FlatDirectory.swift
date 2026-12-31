@@ -55,7 +55,7 @@ private actor DirectoryWalk {
                     folders.append((url, depth + 1))
                     if options.mode == .files { continue }
                     if options.mode == .emptyDirectories {
-                        guard try FileManager.default.contentsOfDirectory(atPath: url.path).isEmpty else { continue }
+                        guard try LocalFiles.names(in: url).isEmpty else { continue }
                     }
                 case .file:
                     if options.mode == .emptyDirectories { continue }

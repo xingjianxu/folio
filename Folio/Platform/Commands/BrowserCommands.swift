@@ -78,6 +78,7 @@ struct BrowserCommands: Commands {
         CommandMenu("浏览") {
             button(.commandCenter)
             button(.window(.path))
+            button(.window(.networkConnections))
             button(.window(.previousTab))
             button(.window(.nextTab))
             button(.fullSearch(""))

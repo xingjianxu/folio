@@ -35,7 +35,7 @@ extension FileScheduler {
         case .file:
             return signature + "/" + (try FileTransfer.digest(url).base64EncodedString())
         case .directory:
-            let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
+            let names = try LocalFiles.names(in: url)
             var hash = SHA256()
             for name in names.sorted() {
                 try Task.checkCancellation()
@@ -159,22 +159,32 @@ extension FileScheduler {
             guard editing || job.choices[index] == .replace, let target = job.targets[index] else { return }
             url = target
         }
-        guard let (_, duration) = retention(for: url),
+        let network = try NetworkVolumes.check(url, writing: true)
+        let protectReplacement = network != nil && ![.trash, .permanentDelete].contains(job.kind)
+        let defaultBackup: UInt64? = protectReplacement ? 7 * 86_400_000 : nil
+        guard let duration = retention(for: url)?.1 ?? defaultBackup,
               try LocalFiles.resource(at: url, source: source).address.local.kind == .file else { return }
+        job.safety[index] = try makeBackup(of: url, duration: duration)
+    }
+
+    private func makeBackup(of url: URL, duration: UInt64) throws -> SavedVersion {
         let folder = directory.appending(path: "safety")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard try LocalFiles.metadata(folder).st_mode & S_IFMT == S_IFDIR else { throw FileTransfer.changed }
         let backup = folder.appending(path: UUID().uuidString)
         try FileManager.default.copyItem(at: url, to: backup)
         let entry = try FileTransfer.StagingEntry(backup)
-        defer { if job.safety[index]?.contents != backup { entry.cleanUp() } }
+        var verified = false
+        defer { if !verified { entry.cleanUp() } }
         let digest = try FileTransfer.digest(backup)
         guard try FileTransfer.digest(url) == digest else { throw FileTransfer.changed }
-        job.safety[index] = SavedVersion(file: url, contents: backup, digest: digest, version: nil,
-                                         expires: Job.now + Int64(duration), backupVersion: try LocalFiles.version(at: backup))
+        let version = try LocalFiles.version(at: backup)
+        verified = true
+        return SavedVersion(file: url, contents: backup, digest: digest, version: nil,
+                            expires: Job.now + Int64(duration), backupVersion: version)
     }
 
-    func safety(_ summary: FolioJobSummary, index: UInt64, restore: Bool) throws -> FolioSafetyRestore {
+    func safety(_ summary: FolioJobSummary, index: UInt64, restore: Bool) async throws -> FolioSafetyRestore {
         guard let job = jobs[summary.jobID], job.record.job.summary == summary,
               index < job.record.job.items.count, job.record.job.items[Int(index)].state == .completed,
               let copy = job.safety[Int(index)], copy.expires > Job.now,
@@ -183,12 +193,30 @@ extension FileScheduler {
             throw ActionFailure.rejected("没有可用的旧内容，或文件已更改。")
         }
         if restore {
+            var protection: SavedVersion?
+            if try NetworkVolumes.check(copy.file, writing: true) != nil {
+                try await NetworkFileSafety.confirm(copy.file)
+                guard try LocalFiles.version(at: copy.file) == copy.version else { throw FileTransfer.changed }
+                protection = try makeBackup(of: copy.file, duration: 7 * 86_400_000)
+            }
             let temporary = FileTransfer.staging(at: copy.file)
             try FileManager.default.copyItem(at: copy.contents, to: temporary)
             let stage = try FileTransfer.StagingEntry(temporary)
             defer { stage.cleanUp() }
             guard try FileTransfer.digest(temporary) == copy.digest else { throw FileTransfer.changed }
-            try FileTransfer.publish(temporary, to: copy.file, replacing: copy.version)
+            do {
+                try NetworkFileSafety.$replacement.withValue(protection) {
+                    try FileTransfer.publish(temporary, to: copy.file, replacing: copy.version)
+                }
+                if let protection, try LocalFiles.version(at: protection.contents) == protection.backupVersion {
+                    try FileManager.default.removeItem(at: protection.contents)
+                }
+            } catch {
+                if let protection {
+                    throw ActionFailure.rejected("\(error.localizedDescription) 本机备份位于 \(protection.contents.path)")
+                }
+                throw error
+            }
         }
         return FolioSafetyRestore(path: LocalFiles.path(of: copy.file), expiresUnixMillis: copy.expires)
     }

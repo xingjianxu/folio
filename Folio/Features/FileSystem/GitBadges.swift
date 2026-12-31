@@ -36,6 +36,7 @@ private enum WorktreeStatus {
     fileprivate static func project(for directory: URL) -> URL? {
         guard !directory.pathComponents.contains(".git"),
               let metadata = try? LocalFiles.metadata(directory), metadata.st_mode & S_IFMT == S_IFDIR,
+              NetworkVolumes.known(directory) == nil,
               (try? directory.resourceValues(forKeys: [.volumeIsInternalKey]).volumeIsInternal) == true,
               access(directory.path, R_OK | X_OK) == 0 else { return nil }
         var url = directory

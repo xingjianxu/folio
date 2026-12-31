@@ -10,6 +10,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case pointer = "鼠标与触控板"
     case menus = "右键菜单"
     case index = "索引"
+    case network = "网络连接"
     case copy = "复制"
     case configurationBackup = "配置备份"
     case libraryBackup = "数据备份"
@@ -27,6 +28,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .pointer: "computermouse"
         case .menus: "menubar.rectangle"
         case .index: "magnifyingglass"
+        case .network: "network"
         case .copy: "doc.on.doc"
         case .configurationBackup: "macbook"
         case .libraryBackup: "externaldrive"
@@ -54,7 +56,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             [("鼠标", [.pointerGestures, .pointerMappings])]
         case .menus:
             [("菜单显示", [.menuShortcuts]), ("菜单内容", [.contextMenus])]
-        case .index, .copy, .configurationBackup, .libraryBackup, .profiles:
+        case .index, .network, .copy, .configurationBackup, .libraryBackup, .profiles:
             []
         }
     }
@@ -63,6 +65,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var searchTerms: String {
         switch self {
+        case .network: "网络连接 挂载 SMB FTP FTPS SFTP SSH 服务器 共享"
         case .copy: "复制 继承 标签 评分 备注 全局自定义属性"
         case .configurationBackup: "配置备份 导出 恢复 本机配置"
         case .libraryBackup: "数据备份 导出 恢复 资料库数据"

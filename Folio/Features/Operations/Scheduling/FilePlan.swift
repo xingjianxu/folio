@@ -13,10 +13,11 @@ struct DeleteStamp: Sendable, Equatable {
     let isDirectory: Bool
     let links: UInt16
 
-    init(_ info: stat) {
-        identity = "\(info.st_dev):\(info.st_ino):\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec)"
-        version = LocalFiles.version(info)
+    init(_ info: stat, path: Data) {
         isDirectory = info.st_mode & S_IFMT == S_IFDIR
+        // Track the inode across hard links in the same review.
+        identity = LocalFiles.objectIdentity(info, path: path)
+        version = LocalFiles.version(info)
         links = info.st_nlink
     }
 }
@@ -27,7 +28,10 @@ extension FileScheduler {
         func visit(_ url: URL) throws {
             try Task.checkCancellation()
             let path = LocalFiles.path(of: url)
-            let stamp = try DeleteStamp(LocalFiles.metadata(url))
+            if let network = try NetworkVolumes.check(url, writing: true), network.volume.path == url.path {
+                throw ActionFailure.rejected("请使用卸载操作断开网络卷。")
+            }
+            let stamp = try DeleteStamp(LocalFiles.metadata(url), path: path)
             guard path.count > 1, entries[path] == nil else { throw DirectoryFailure(.stale) }
             entries[path] = stamp
             if stamp.isDirectory {
@@ -55,21 +59,21 @@ extension FileScheduler {
         // directory is only removed when empty, never recursively by path.
         for (path, stamp) in relevant {
             let address = FolioAddress.with { $0.local.path = path; $0.local.kind = .file }
-            guard try DeleteStamp(LocalFiles.metadata(LocalFiles.url(address))) == stamp else { throw stale }
+            guard try DeleteStamp(LocalFiles.metadata(LocalFiles.url(address)), path: path) == stamp else { throw stale }
         }
         var removed: [String: UInt16] = [:]
         func remove(_ entry: URL) throws {
             try Task.checkCancellation()
             let path = LocalFiles.path(of: entry)
             guard let expected = relevant[path] else { throw stale }
-            let observed = try DeleteStamp(LocalFiles.metadata(entry))
+            let observed = try DeleteStamp(LocalFiles.metadata(entry), path: path)
             guard expected.identity == observed.identity else { throw stale }
             if expected.isDirectory {
                 guard observed == expected else { throw stale }
                 for child in try LocalFiles.children(of: entry) {
                     try remove(child)
                 }
-                guard try DeleteStamp(LocalFiles.metadata(entry)).identity == expected.identity,
+                guard try DeleteStamp(LocalFiles.metadata(entry), path: path).identity == expected.identity,
                       rmdir(entry.path) == 0 else { throw stale }
             } else {
                 let prior = removed[expected.identity, default: 0]
@@ -89,6 +93,7 @@ extension FileScheduler {
         var root: URL?
         if action.hasDestination {
             let url = try LocalFiles.url(action.destination.address)
+            try NetworkVolumes.check(url, writing: true)
             let folder = try LocalFiles.resource(at: url, source: source)
             guard folder.capabilities.list && folder.capabilities.write,
                   folder.address.local.kind == .directory, action.destination.source == source else {
@@ -213,10 +218,17 @@ extension FileScheduler {
     }
 
     func verify(_ job: Job, at index: Int) throws {
+        if let target = job.targets[index] {
+            try NetworkVolumes.check(target, writing: true)
+        }
         if let original = job.targetRoot { _ = try LocalFiles.resolve(original) }
         let item = job.record.job.items[index]
         if item.hasSource && item.source.address.archiveMember.member.isEmpty {
             let url = try LocalFiles.resolve(item.source)
+            let mutating = [.move, .rename, .moveToNewDirectory, .saveEdit, .trash, .permanentDelete].contains(job.kind)
+            if let network = try NetworkVolumes.check(url, writing: mutating), network.volume.path == url.path && mutating {
+                throw MountFailure.busy
+            }
             if let original = job.versions[index], try LocalFiles.version(at: url) != original {
                 throw ActionFailure.rejected("源项目已更改，请重新选择。")
             }

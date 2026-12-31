@@ -51,8 +51,24 @@ enum LocalFiles {
     /// Build child paths from the displayed folder so saved addresses, PTY working
     /// directories and file operations all refer to the same spelling.
     static func children(of directory: URL) throws -> [URL] {
-        try FileManager.default.contentsOfDirectory(atPath: directory.path).map {
+        try names(in: directory).map {
             directory.appending(component: $0, directoryHint: .notDirectory)
+        }
+    }
+
+    static func names(in directory: URL) throws -> [String] {
+        let mount = try NetworkVolumes.check(directory)
+        do {
+            return try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        } catch {
+            // On FSKit, bulk enumeration can return EINVAL when a whole batch
+            // consists of AppleDouble sidecars. Retry only that specific failure.
+            guard let mount, mount.connection.kind != .smb,
+                  let cause = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError,
+                  cause.domain == NSPOSIXErrorDomain, cause.code == EINVAL else { throw error }
+            let names = try NetworkVolumes.readNames(in: directory)
+            guard try NetworkVolumes.check(directory) == mount else { throw MountFailure.offline }
+            return names
         }
     }
 
@@ -107,9 +123,18 @@ enum LocalFiles {
         }
     }
 
-    static func identity(_ info: stat, path: Data) -> String {
+    static func objectIdentity(_ info: stat, path: Data) -> String {
+        // rclone synthesizes birth time from mtime. Writing a file or adding a
+        // child can change it without changing the inode on this mount.
+        if let volume = NetworkVolumes.ftpVolume(for: path) {
+            return "\(info.st_dev):\(info.st_ino):\(volume.identity)"
+        }
         let birth = info.st_birthtimespec
-        var id = "\(info.st_dev):\(info.st_ino):\(birth.tv_sec * 1_000_000_000 + birth.tv_nsec)"
+        return "\(info.st_dev):\(info.st_ino):\(birth.tv_sec * 1_000_000_000 + birth.tv_nsec)"
+    }
+
+    static func identity(_ info: stat, path: Data) -> String {
+        var id = objectIdentity(info, path: path)
         if info.st_mode & S_IFMT != S_IFDIR, info.st_nlink > 1 {
             id += ":" + SHA256.hash(data: path).prefix(16).map { String(format: "%02x", $0) }.joined()
         }

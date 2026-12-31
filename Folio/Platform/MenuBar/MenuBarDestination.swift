@@ -44,6 +44,8 @@ struct MenuBarCommands: ViewModifier {
                     }
                 case .recent: commands.showsRecent = true
                 case .jobs: commands.showsJobs = true
+                case .networkVolume(let id):
+                    FolioContext.shared.network.open(id, in: context.browser)
                 default: return
                 }
                 _ = window.policy.takeRequest(in: window.id)

@@ -156,7 +156,7 @@ struct SettingsWindow: View {
                     Divider()
                     pageRows([.shortcuts, .pointer, .menus])
                     Divider()
-                    pageRows([.index, .copy, .configurationBackup, .libraryBackup])
+                    pageRows([.network, .index, .copy, .configurationBackup, .libraryBackup])
                 }
                 .listStyle(.sidebar)
             }
@@ -261,6 +261,7 @@ struct SettingsWindow: View {
             }
             switch page {
             case .index, .configurationBackup, .libraryBackup: EmptyView()
+            case .network: NetworkSettings(mounts: FolioContext.shared.network).id(store.active.id)
             case .copy: CopyInheritanceSettingsView()
             case .profiles:
                 ProfileSettingsView(store: store, exchange: $exchange, failure: $failure) { reset = .group($0) }
@@ -268,6 +269,12 @@ struct SettingsWindow: View {
                 preferences
                     .id(store.active.id)
                     .disabled(store.readError != nil)
+            }
+        }
+        .onChange(of: FolioContext.shared.network.showSettings, initial: true) { _, requested in
+            if requested {
+                visit(.network)
+                FolioContext.shared.network.showSettings = false
             }
         }
         .onChange(of: page, initial: true) { _, page in visited.insert(page) }

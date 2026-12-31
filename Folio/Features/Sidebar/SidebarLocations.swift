@@ -3,6 +3,7 @@ import SwiftUI
 struct SidebarLocations: View {
     let browser: BrowserState
     @Environment(CommandPresentation.self) private var commands
+    @Environment(\.openSettings) private var openSettings
     @State private var storage = SidebarStorage()
     @State private var revision = 0
     @State private var failure: String?
@@ -14,6 +15,7 @@ struct SidebarLocations: View {
     }
 
     var body: some View {
+        let mounts = FolioContext.shared.network
         let items = store.active.locationItems
         let request = Request(enabled: items.visible.intersection(SidebarStorage.categories),
                               revision: revision)
@@ -30,7 +32,43 @@ struct SidebarLocations: View {
                 case .recent:
                     action(place) { commands.showsRecent = true }
                 case .internalDisks, .externalDisks, .network, .diskImages, .iCloud, .cloudStorage:
-                    ForEach(storage.rows(for: place, showingComputer: items.visible.contains(.computer))) { entry in
+                    if place == .network {
+                        row(place) {
+                            Button {
+                                mounts.addRequested = true
+                                mounts.showSettings = true
+                                openSettings()
+                            } label: {
+                                SidebarPlaceLabel(place: place, title: "添加远程存储…")
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("network-sidebar-add")
+                        }
+                        ForEach(mounts.connections) { spec in
+                            row(place) {
+                                HStack(spacing: 4) {
+                                    Button {
+                                        mounts.connect(spec, in: browser)
+                                    } label: {
+                                        SidebarPlaceLabel(place: place, title: spec.name)
+                                    }.buttonStyle(.plain)
+                                        .accessibilityIdentifier("network-sidebar-" + spec.name)
+                                        .help(mounts.messages[spec.id] ?? spec.kind.rawValue + " · " + spec.host)
+                                    if mounts.busy(spec.id) {
+                                        ProgressView().controlSize(.mini)
+                                    } else if mounts.volume(spec.id) != nil {
+                                        Button("卸载", systemImage: "eject") { mounts.disconnect(spec) }
+                                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                                    } else {
+                                        Image(systemName: mounts.messages[spec.id] == nil ? "circle" : "exclamationmark.triangle")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ForEach(storage.rows(for: place, showingComputer: items.visible.contains(.computer))
+                        .filter { !mounts.listed($0.url.path) }) { entry in
                         if let target = browser.initialLocation?.replacingPath(LocalFiles.path(of: entry.url)) {
                             folder(place, title: entry.title, target: target)
                         }
@@ -50,7 +88,7 @@ struct SidebarLocations: View {
             .merge(with: center.publisher(for: NSWorkspace.didUnmountNotification),
                    center.publisher(for: NSWorkspace.didRenameVolumeNotification),
                    NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
-        ) { _ in revision += 1 }
+        ) { _ in mounts.refresh(); revision += 1 }
         .alert("无法保存位置设置", isPresented: Binding(
             get: { failure != nil }, set: { if !$0 { failure = nil } }
         )) { Button("好") {} } message: { Text(failure ?? "") }
