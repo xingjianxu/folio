@@ -8,7 +8,9 @@ struct MainWindowScene: Scene {
 
     var body: some Scene {
         WindowGroup("Folio", id: Self.id, for: UUID.self) { $windowID in
+            let preferred = policy.activeWindow == nil || policy.activeWindow == windowID
             MainWindowShell()
+                .handlesExternalEvents(preferring: preferred ? ["*"] : [], allowing: ["*"])
                 .modifier(MenuBarDestination(window: windowID, policy: policy))
                 .environment(\.tabWindow, TabWindow(id: windowID, policy: policy))
                 .onAppear { policy.opened(windowID) }
@@ -22,6 +24,7 @@ struct MainWindowScene: Scene {
         } defaultValue: {
             UUID()
         }
+        .handlesExternalEvents(matching: ["*"])
         .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .defaultSize(width: 720, height: 480)
         .onChange(of: policy.pendingMenu?.id, initial: true) {

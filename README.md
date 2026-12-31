@@ -8,6 +8,23 @@ Folio 是用 Swift、SwiftUI 和 AppKit 开发的 macOS 原生文件管理应用
 
 要将 Folio 安装到本机，请参阅[构建与启动](#构建与启动)。开发时，用 Xcode 打开 [Folio.xcodeproj](Folio.xcodeproj)，选择 `Folio` 和 `My Mac`，按 ⌘R 运行。阅读源码可从[目录约定](#目录约定)开始。
 
+## 从终端打开目录
+
+安装日常版后，在任意目录执行 `folio` 或 `folio .` 即可用 Folio 浏览当前目录。也可以指定一个目录。
+
+```sh
+folio ..
+folio ~/Downloads
+folio "项目资料/设计 文件"
+folio --help
+```
+
+Folio 会将最近使用的主窗口切到前台，在活动面板中新建标签页。已在目标目录时保留当前标签页和选区。没有主窗口时会打开窗口并恢复之前的标签页。命令提交后即可继续使用终端。路径不存在或指向普通文件时，命令会报错并返回非零退出码。
+
+日常版安装脚本会将命令装到 `~/.local/bin/folio`，保留已有的同名第三方文件及符号链接。如果 Shell 找不到命令，fish 用户可执行一次 `fish_add_path --append ~/.local/bin`。zsh 或 bash 用户可在相应的启动文件中加入 `export PATH="$PATH:$HOME/.local/bin"`，然后重新打开终端。
+
+要单独移除命令，确认它是 Folio 安装的副本后执行 `rm ~/.local/bin/folio`。下次安装日常版时会重新安装命令。
+
 ## 产品与技术文档
 
 | 文档 | 内容 |
