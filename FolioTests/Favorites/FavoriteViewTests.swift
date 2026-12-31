@@ -26,10 +26,9 @@ struct FavoriteViewTests {
         let location = BrowserLocation.collection("art", source: source)
         let collection = Favorite(.collection(location, viewID: nil), name: "集合", in: folder.id)
         var global = Favorite(.collection(location, viewID: UUID()), name: "集合视图")
-        global.placements = [.floating, .toolbar]
+        global.placements = [.toolbar]
         for entry in [group, folder, search, collection, global] { try store.add(entry) }
         #expect(store.rows(at: .toolbar, space: home).map(\.id) == [global.id])
-        #expect(store.rows(at: .floating, space: home).map(\.id) == [global.id])
         group.placements = Set(Favorite.Placement.allCases)
         try store.update(group)
         try store.drop(.favorite(collection.id), into: folder.id, before: search.id, space: home, placement: .toolbar)
@@ -44,7 +43,7 @@ struct FavoriteViewTests {
         }
         try reopened.drop(.favorite(global.id), into: nil, space: home, placement: .sidebar)
         #expect(reopened.rows(at: .sidebar, space: other).map(\.id) == [global.id])
-        try reopened.drop(.favorite(search.id), into: nil, space: home, placement: .floating)
+        try reopened.drop(.favorite(search.id), into: nil, space: home, placement: .toolbar)
         #expect(reopened.children().last?.placements == group.placements)
         #expect(!reopened.contains(search, in: other))
         try reopened.remove(group.id)

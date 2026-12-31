@@ -79,33 +79,27 @@ struct FavoriteList: View {
     }
 
     private func verticalList(_ rows: [FavoriteStore.Row]) -> some View {
-        VStack(alignment: .leading, spacing: placement == .sidebar ? 0 : FolioVisualStyle.Spacing.small) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                SidebarDisclosure(title: placement == .floating ? "快速收藏" : "收藏夹", isCollapsed: !expanded) {
+                SidebarDisclosure(title: "收藏夹", isCollapsed: !expanded) {
                     expanded.toggle()
                 }
-                .accessibilityIdentifier(placement == .floating ? "favorite.quick" : "sidebar.section.favorites")
+                .accessibilityIdentifier("sidebar.section.favorites")
                 Menu("添加收藏", systemImage: "plus") { addActions(in: nil) }
                     .labelStyle(.iconOnly)
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .help("添加收藏")
-                    .accessibilityIdentifier(placement == .floating ? "favorite.quick.add" : "favorite.add")
-                if placement == .floating {
-                    Button("关闭快速收藏", systemImage: "xmark.circle.fill") { presentation.showsQuick = false }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.cancelAction)
-                }
+                    .accessibilityIdentifier("favorite.add")
             }
             .padding(.horizontal, FolioVisualStyle.Spacing.small)
-            .padding(.bottom, placement == .sidebar ? 3 : 0)
+            .padding(.bottom, 3)
             .tint(.secondary)
             .modifier(FavoriteDropTarget { drop($0) })
             if expanded {
                 if rows.isEmpty {
-                    Text(placement == .floating ? "在收藏的右键菜单中勾选「显示在快速收藏」，或在这里添加收藏。" : "拖入文件夹以收藏")
+                    Text("拖入文件夹以收藏")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 28)
@@ -214,7 +208,7 @@ struct FavoriteList: View {
             activate(entry)
         } label: {
             HStack(spacing: 0) {
-                if placement != .sidebar, entry.icon == nil, case .location = entry.target {
+                if placement == .toolbar, entry.icon == nil, case .location = entry.target {
                     FolioDensityLabel(title: Text(entry.name),
                                       fileIcon: Image(directoryAt: entry.isUnavailable ? nil : entry.target.location))
                 } else {
@@ -309,7 +303,7 @@ private struct FavoriteHover: ViewModifier {
         switch placement {
         case .sidebar:
             content
-        case .toolbar, .floating:
+        case .toolbar:
             content
                 .background {
                     if hovering {
@@ -343,7 +337,6 @@ private extension Favorite.Placement {
         switch self {
         case .sidebar: "显示在侧边栏"
         case .toolbar: "显示在标题栏"
-        case .floating: "显示在快速收藏"
         }
     }
 }

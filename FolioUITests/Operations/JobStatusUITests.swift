@@ -462,12 +462,12 @@ final class JobStatusUITests: XCTestCase {
             XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
             XCTAssertTrue(clear.isEnabled)
             XCTAssertGreaterThanOrEqual(clear.frame.minX, inbox.frame.maxX)
-            let favorites = app.buttons["menu.favorites"]
-            let before = favorites.frame.midY
+            let shelf = app.buttons["menu.shelf"]
+            let before = shelf.frame.midY
             clear.click()
             XCTAssertTrue(message.waitForNonExistence(timeout: 5), app.debugDescription)
             XCTAssertTrue(inbox.exists && clear.exists)
-            XCTAssertEqual(favorites.frame.midY, before, accuracy: 1)
+            XCTAssertEqual(shelf.frame.midY, before, accuracy: 1)
             XCTAssertFalse(clear.isEnabled)
             XCTAssertFalse(app.windows["消息中心"].exists)
             XCTAssertTrue(item.wait(for: \.label, toEqual: "Folio，0 条未读", timeout: 5))

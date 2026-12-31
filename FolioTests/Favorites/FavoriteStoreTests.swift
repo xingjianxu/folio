@@ -51,6 +51,41 @@ struct FavoriteStoreTests {
         #expect(try FavoriteStore(url: url).entries == [app])
     }
 
+    @Test func legacyPanelOnlyFavoritesMoveToSidebarWithoutChangingOtherPlacements() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var group = Favorite(.group, name: "项目")
+        group.workspaceID = UUID()
+        let child = Favorite(.command("reverseSort"), name: "排序", in: group.id)
+        var bookmark = Favorite(.group, name: "书签")
+        bookmark.placements = [.toolbar]
+        var shared = Favorite(.group, name: "共享")
+        shared.placements = [.sidebar, .toolbar]
+        let expected = [group, child, bookmark, shared]
+        let encoded = try JSONEncoder().encode(expected)
+        var entries = try #require(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
+        entries[0]["placements"] = ["floating"]
+        entries[2]["placements"] = ["floating", "toolbar"]
+        entries[3]["placements"] = ["sidebar", "floating", "toolbar"]
+        let data = try JSONSerialization.data(withJSONObject: ["version": 1, "entries": entries])
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try data.write(to: url)
+
+        let store = try FavoriteStore(url: url)
+        #expect(store.entries == expected)
+        #expect(store.rows(at: .sidebar).map(\.entry) == [group, child, shared])
+        #expect(store.rows(at: .toolbar).map(\.entry) == [bookmark, shared])
+        #expect(try Data(contentsOf: url) == data)
+        try store.update(group)
+        #expect(try !String(contentsOf: url, encoding: .utf8).contains("floating"))
+        #expect(try FavoriteStore(url: url).entries == expected)
+
+        entries[0]["placements"] = ["floating", "unknown"]
+        let invalid = try JSONSerialization.data(withJSONObject: ["version": 1, "entries": entries])
+        try invalid.write(to: url)
+        #expect(throws: DecodingError.self) { _ = try FavoriteStore(url: url) }
+        #expect(try Data(contentsOf: url) == invalid)
+    }
+
     @Test func legacySeparatorsAreIgnoredWithoutLosingFavoritesOrRewritingOnOpen() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         struct LegacyDocument: Encodable {
@@ -58,7 +93,7 @@ struct FavoriteStoreTests {
             let entries: [Favorite]
         }
         var group = Favorite(.group, name: "项目")
-        group.placements = [.sidebar, .toolbar, .floating]
+        group.placements = [.sidebar, .toolbar]
         let first = Favorite(.location(try SavedResource(resource(Data("/Album".utf8)))), name: "相册", in: group.id)
         let last = Favorite(.file(try SavedResource(resource(Data("/Draft".utf8), directory: false))),
                             name: "草稿", in: group.id)

@@ -19,7 +19,7 @@ final class FavoriteViewsUITests: XCTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 4))
     }
 
-    func testOnlyToolbarAndQuickFavoritesHighlightOnHover() throws {
+    func testOnlyToolbarBookmarksHighlightOnHover() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
@@ -39,10 +39,8 @@ final class FavoriteViewsUITests: XCTestCase {
         for name in ["Fixture", "Artwork"] {
             let favorite = row(name, in: window)
             XCTAssertTrue(favorite.waitForExistence(timeout: 3))
-            for action in ["显示在标题栏", "显示在快速收藏"] {
-                favorite.rightClick()
-                app.menuItems[action].click()
-            }
+            favorite.rightClick()
+            app.menuItems["显示在标题栏"].click()
         }
 
         // Sample the background above the label, away from icons and rounded corners.
@@ -78,23 +76,8 @@ final class FavoriteViewsUITests: XCTestCase {
         artwork.hover()
         try checkHover(at: "row", highlights: false)
         try checkHover(at: "toolbar", highlights: true)
-        let quick = row("Artwork", at: "floating", in: window)
-        func openQuickFavorites() {
-            window.toolbars.descendants(matching: .any)["viewOptions"].firstMatch.click()
-            app.menuItems["快速收藏"].click()
-            XCTAssertTrue(quick.waitForExistence(timeout: 3))
-        }
-        openQuickFavorites()
-        let before = try brightness(quick)
-        try checkHover(at: "floating", highlights: true)
-        quick.click()
+        row("Artwork", at: "toolbar", in: window).click()
         XCTAssertTrue(window.outlineRows.staticTexts["Draft.txt"].waitForExistence(timeout: 4))
-        XCTAssertFalse(quick.exists)
-        openQuickFavorites()
-        XCTAssertEqual(try brightness(quick), before, accuracy: 0.02)
-        XCTAssertEqual(quick.value as? String ?? "", "")
-        app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(quick.waitForNonExistence(timeout: 3))
         row("Fixture", in: window).click()
         XCTAssertTrue(artwork.waitForExistence(timeout: 4))
     }
@@ -127,10 +110,8 @@ final class FavoriteViewsUITests: XCTestCase {
         group.rightClick()
         app.menuItems["收藏当前目录"].click()
         let toolbar = row("Fixture", at: "toolbar", in: window)
-        let quick = row("Fixture", at: "floating", in: window)
         XCTAssertTrue(row("Fixture", in: window).waitForExistence(timeout: 3))
         XCTAssertFalse(toolbar.exists)
-        XCTAssertFalse(quick.exists)
         window.buttons["newCollection"].click()
         let name = app.textFields["collectionName"]
         XCTAssertTrue(name.waitForExistence(timeout: 4))
@@ -143,10 +124,10 @@ final class FavoriteViewsUITests: XCTestCase {
         let album = row("Album", in: window)
         XCTAssertTrue(album.waitForExistence(timeout: 4))
         captureWindow(window, named: "T254 默认仅侧栏显示分组")
-        for action in ["显示在标题栏", "显示在快速收藏"] {
-            group.rightClick()
-            app.menuItems[action].click()
-        }
+        group.rightClick()
+        XCTAssertTrue(app.menuItems["显示在侧边栏"].exists)
+        XCTAssertFalse(app.menuItems["显示在快速收藏"].exists)
+        app.menuItems["显示在标题栏"].click()
         XCTAssertTrue(toolbar.waitForExistence(timeout: 4), window.debugDescription)
         let toolbarAlbum = row("Album", at: "toolbar", in: window)
         let bar = window.toolbars.firstMatch
@@ -177,14 +158,12 @@ final class FavoriteViewsUITests: XCTestCase {
         toolbar.click()
         XCTAssertTrue(ready.waitForExistence(timeout: 5), window.debugDescription)
         window.toolbars.descendants(matching: .any)["viewOptions"].firstMatch.click()
-        app.menuItems["快速收藏"].click()
-        XCTAssertTrue(quick.waitForExistence(timeout: 3), window.debugDescription)
-        let quickAlbum = row("Album", at: "floating", in: window)
-        XCTAssertLessThan(quickAlbum.frame.midY, quick.frame.midY)
-        captureWindow(window, named: "标题栏重排后侧栏与快速收藏同步")
-        quickAlbum.click()
+        XCTAssertTrue(app.menuItems["快速查看"].exists)
+        XCTAssertFalse(app.menuItems["快速收藏"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+        captureWindow(window, named: "标题栏重排后侧边栏同步")
+        album.click()
         XCTAssertTrue(rule.waitForExistence(timeout: 5), window.debugDescription)
-        XCTAssertFalse(quick.exists)
         XCTAssertFalse(album.isSelected)
         XCTAssertEqual(album.value as? String ?? "", "")
     }
