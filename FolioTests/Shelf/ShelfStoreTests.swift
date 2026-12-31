@@ -75,7 +75,7 @@ struct ShelfStoreTests {
         let ids = try store.edit(shelf) { try $0.collect([a, b, localFiles, source, moved]) }
         #expect(ids[0] == ids[4])
         #expect(Set(ids).count == 4)
-        let group = try store.edit(shelf) { $0.addGroup(named: "封面") }
+        let group = try store.edit(shelf) { try $0.addGroup(named: "封面") }
         try store.edit(shelf) { draft in
             try draft.move(ids[1], into: group)
             try draft.move(ids[3], into: group, before: ids[1])
@@ -89,7 +89,7 @@ struct ShelfStoreTests {
         #expect(snapshot.entries.map(\.groupID) == [nil, nil, group, group])
         #expect(snapshot.entries.map(\.source) == (try [localFiles, a, source, b].map(SavedResource.init)))
         try restored.edit(shelf) {
-            $0.removeGroup(group)
+            try $0.removeGroup(group)
             $0.remove(ids[2])
         }
         let updated = try #require(try ShelfStore(url: url).visible().first)
@@ -98,11 +98,48 @@ struct ShelfStoreTests {
         #expect(updated.entries.map(\.id) == [ids[0], ids[3], ids[1]])
     }
 
+    @Test func groupChangesPreserveOrderAndRejectStaleIDsAndAmbiguousNames() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try ShelfStore(url: url)
+        let shelf = try #require(store.visible().first?.id)
+        let ids = try store.edit(shelf) { try $0.collect([file("a"), file("b")]) }
+        let first = try store.edit(shelf) { try $0.addGroup(named: "  草稿  ") }
+        let second = try store.edit(shelf) { try $0.addGroup(named: "定稿") }
+        try store.edit(shelf) { draft in
+            try draft.move(ids[0], into: first)
+            #expect(try draft.collect([file("a")], into: second) == [ids[0]])
+            #expect(draft.entries.first?.groupID == first)
+            try draft.move(ids[0], into: second)
+            try draft.move(ids[1], into: first)
+            try draft.move(ids[1], into: nil)
+            try draft.removeGroup(first)
+        }
+        let saved = try #require(try ShelfStore(url: url).visible().first)
+        #expect(saved.groups.map(\.name) == ["定稿"])
+        #expect(saved.entries.map(\.id) == ids)
+        #expect(saved.entries.map(\.groupID) == [second, nil])
+        for name in ["  ", "未分组", " 定稿 "] {
+            #expect(throws: ShelfStore.Failure.invalidGroupName) {
+                try store.edit(shelf) { try $0.addGroup(named: name) }
+            }
+        }
+        #expect(throws: ShelfStore.Failure.missingGroup) {
+            try store.edit(shelf) { try $0.move(ids[0], into: first) }
+        }
+        #expect(throws: ShelfStore.Failure.missingGroup) {
+            try store.edit(shelf) { try $0.removeGroup(first) }
+        }
+        #expect(throws: ShelfStore.Failure.missingEntry) {
+            try store.edit(shelf) { try $0.move(UUID(), into: second) }
+        }
+        #expect(try ShelfStore(url: url).visible().first == saved)
+    }
+
     @Test func flatReorderingAcrossGroupsPreservesEveryMembership() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try ShelfStore(url: url)
         let shelf = try #require(store.visible().first?.id)
-        let group = try store.edit(shelf) { $0.addGroup(named: "附件") }
+        let group = try store.edit(shelf) { try $0.addGroup(named: "附件") }
         let ids = try store.edit(shelf) { try $0.collect([file("a"), file("b"), file("c")]) }
         try store.edit(shelf) {
             try $0.move(ids[2], into: group)

@@ -68,6 +68,77 @@ final class ShelfPanelUITests: XCTestCase {
         }
     }
 
+    func testGroupMembershipPersistsAndDeletingAGroupKeepsReferences() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let names = ["A.txt", "B.txt"]
+        for name in names {
+            try Data(name.utf8).write(to: fixture.directory.appending(path: name))
+        }
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlines["源面板文件列表"].outlineRows.staticTexts
+        XCTAssertTrue(rows["A.txt"].waitForExistence(timeout: 8))
+        openPanel(app)
+        func collect(_ name: String) {
+            rows[name].click()
+            app.typeKey("s", modifierFlags: [.command, .shift])
+            XCTAssertTrue(window.buttons["shelfPreview-\(name)"].waitForExistence(timeout: 5))
+        }
+        for name in names { collect(name) }
+
+        let groups = window.menuButtons["shelfGroups"]
+        let a = window.menuButtons["shelfGroup-A.txt"]
+        let b = window.menuButtons["shelfGroup-B.txt"]
+        groups.click()
+        app.menuItems["新建分组…"].click()
+        let field = app.textFields.firstMatch
+        let create = app.buttons["创建分组"]
+        XCTAssertTrue(create.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(create.isEnabled)
+        field.click()
+        field.typeText("Draft")
+        create.click()
+        XCTAssertTrue(a.waitForExistence(timeout: 4), window.debugDescription)
+        a.click()
+        app.menuItems["Draft"].click()
+        XCTAssertEqual(a.value as? String, "Draft")
+        XCTAssertEqual(b.value as? String, "未分组")
+        XCTAssertLessThan(a.frame.midY, b.frame.midY)
+        collect("A.txt")
+        XCTAssertEqual(window.buttons["shelfStatus"].label, "暂存区，2 项")
+        window.staticTexts["shelfEntry-B.txt"].rightClick()
+        app.menuItems["移到开头"].click()
+        XCTAssertLessThan(b.frame.midY, a.frame.midY)
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 6))
+        app.launch()
+        XCTAssertTrue(a.waitForExistence(timeout: 8), window.debugDescription)
+        XCTAssertLessThan(b.frame.midY, a.frame.midY)
+        XCTAssertEqual(a.value as? String, "Draft")
+        a.click()
+        app.menuItems["未分组"].click()
+        XCTAssertEqual(a.value as? String, "未分组")
+        b.click()
+        app.menuItems["Draft"].click()
+        XCTAssertEqual(b.value as? String, "Draft")
+        groups.click()
+        app.menuItems["删除分组「Draft」…"].click()
+        let confirm = app.buttons["删除分组"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4), app.debugDescription)
+        confirm.click()
+        XCTAssertTrue(a.waitForNonExistence(timeout: 4))
+        XCTAssertLessThan(window.buttons["shelfPreview-B.txt"].frame.midY,
+                          window.buttons["shelfPreview-A.txt"].frame.midY)
+        XCTAssertEqual(window.buttons["shelfStatus"].label, "暂存区，2 项")
+        for name in names {
+            XCTAssertEqual(try Data(contentsOf: fixture.directory.appending(path: name)), Data(name.utf8))
+        }
+    }
+
     func testShiftDraggingOverAnotherRowAppendsOnlyToTheShelf() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

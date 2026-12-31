@@ -54,14 +54,21 @@ struct SavedShelf: Identifiable, Codable, Equatable {
         spaceID == nil || spaceID == space?.id
     }
 
+    func acceptsGroupName(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed != "未分组" && !groups.contains { $0.name == trimmed }
+    }
+
     @discardableResult
-    mutating func addGroup(named name: String) -> UUID {
-        let group = Group(id: UUID(), name: name)
+    mutating func addGroup(named name: String) throws -> UUID {
+        guard acceptsGroupName(name) else { throw ShelfStore.Failure.invalidGroupName }
+        let group = Group(id: UUID(), name: name.trimmingCharacters(in: .whitespacesAndNewlines))
         groups.append(group)
         return group.id
     }
 
-    mutating func removeGroup(_ id: UUID) {
+    mutating func removeGroup(_ id: UUID) throws {
+        try checkGroup(id)
         groups.removeAll { $0.id == id }
         for index in entries.indices where entries[index].groupID == id {
             entries[index].groupID = nil
@@ -97,10 +104,17 @@ struct SavedShelf: Identifiable, Codable, Equatable {
 
     mutating func move(_ id: UUID, into groupID: UUID?, before sibling: UUID? = nil) throws {
         try checkGroup(groupID)
-        if let sibling, !entries.contains(where: { $0.id == sibling && $0.groupID == groupID }) {
-            throw ShelfStore.Failure.missingEntry
+        // Changing membership alone must not reorder a transfer or a new collection.
+        let index: Int
+        if let sibling {
+            guard entries.contains(where: { $0.id == sibling && $0.groupID == groupID }) else {
+                throw ShelfStore.Failure.missingEntry
+            }
+            index = try reorder(id, before: sibling)
+        } else {
+            guard let current = entries.firstIndex(where: { $0.id == id }) else { throw ShelfStore.Failure.missingEntry }
+            index = current
         }
-        let index = try reorder(id, before: sibling)
         entries[index].groupID = groupID
     }
 

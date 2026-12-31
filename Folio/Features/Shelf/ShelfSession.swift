@@ -43,6 +43,12 @@ final class ShelfSession {
         do {
             try action()
             error = nil
+        } catch ShelfStore.Failure.invalidGroupName {
+            self.error = "请使用其他分组名称。"
+        } catch ShelfStore.Failure.missingGroup {
+            self.error = "分组已删除，请重新选择。"
+        } catch ShelfStore.Failure.missingEntry {
+            self.error = "暂存项目已移除，请重新选择。"
         } catch {
             self.error = "无法更新暂存区，请检查位置与写入权限。"
         }
