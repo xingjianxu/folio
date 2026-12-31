@@ -21,9 +21,11 @@ folio --help
 
 Folio 会将最近使用的主窗口切到前台，在活动面板中新建标签页。已在目标目录时保留当前标签页和选区。没有主窗口时会打开窗口并恢复之前的标签页。命令提交后即可继续使用终端。路径不存在或指向普通文件时，命令会报错并返回非零退出码。
 
-日常版安装脚本会将命令装到 `~/.local/bin/folio`，保留已有的同名第三方文件及符号链接。如果 Shell 找不到命令，fish 用户可执行一次 `fish_add_path --append ~/.local/bin`。zsh 或 bash 用户可在相应的启动文件中加入 `export PATH="$PATH:$HOME/.local/bin"`，然后重新打开终端。
+日常版每次启动时都会在后台检查 `~/.local/bin/folio`。命令缺失时自动安装，应用版本、构建号或脚本变化时更新 Folio 自己的副本。删除该副本后，下次启动日常版会重新安装。
 
-要单独移除命令，确认它是 Folio 安装的副本后执行 `rm ~/.local/bin/folio`。下次安装日常版时会重新安装命令。
+Folio 会保留同名的第三方文件、符号链接和手动修改过的脚本。首次安装或补装前，如果在应用进程的 `PATH`、`/opt/homebrew/bin` 或 `/usr/local/bin` 中找到其他可执行的 `folio`，会跳过安装。可用 `type -a folio` 查看当前 Shell 找到的命令。
+
+Folio 不修改 Shell 配置。如果命令已安装但 Shell 找不到，fish 用户可执行一次 `fish_add_path --append ~/.local/bin`。zsh 或 bash 用户可在相应的启动文件中加入 `export PATH="$PATH:$HOME/.local/bin"`，然后重新打开终端。
 
 ## 产品与技术文档
 
