@@ -61,6 +61,27 @@ enum NetworkVolumes {
         entries.withLock { $0[entry.volume.path] = entry }
     }
 
+    /// Start a fresh scan so a failed bulk read cannot leak a partial listing.
+    static func readNames(in directory: URL) throws -> [String] {
+        guard let stream = opendir(directory.path) else { throw LocalFiles.error() }
+        defer { closedir(stream) }
+        var names = [String]()
+        while true {
+            try Task.checkCancellation()
+            errno = 0
+            guard let entry = readdir(stream) else {
+                guard errno == 0 else { throw LocalFiles.error() }
+                return names
+            }
+            let length = Int(entry.pointee.d_namlen)
+            let name = withUnsafeBytes(of: entry.pointee.d_name) {
+                String(bytes: $0.prefix(length), encoding: .utf8)
+            }
+            guard let name, !name.isEmpty, !name.contains("/") else { throw DirectoryFailure(.io) }
+            if name != "." && name != ".." { names.append(name) }
+        }
+    }
+
     static func reserved(_ url: URL) -> Bool {
         let prefix = NetworkConnection.mountRoot.path + "/"
         guard url.path.hasPrefix(prefix) else { return false }

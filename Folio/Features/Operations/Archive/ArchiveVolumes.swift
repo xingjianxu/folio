@@ -37,7 +37,7 @@ extension LocalArchives {
     static func join(_ first: URL, id: String) throws -> Catalog {
         let base = first.deletingPathExtension()
         let parent = first.deletingLastPathComponent()
-        let names = try FileManager.default.contentsOfDirectory(atPath: parent.path)
+        let names = try LocalFiles.names(in: parent)
         let numbers = names.compactMap { name -> Int? in
             let stem = base.lastPathComponent + "."
             guard name.hasPrefix(stem), let part = Int(name.dropFirst(stem.count)),

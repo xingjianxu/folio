@@ -376,9 +376,18 @@ extension FileOperationsTests {
         try await withFiles { source, directory, root in
             let file = root.appending(path: "source.txt")
             let nested = root.appending(path: "out/source.txt")
-            try Data("other".utf8).write(to: nested)
             var request = FlatDirectoryQuery()
             request.location = try #require(directory.location.fileLocation)
+            request.mode = .emptyDirectories
+            var empty: [String] = []
+            try await source.listFlat(request) { batch in
+                #expect(batch.failures.isEmpty)
+                empty += batch.entries.map(\.fileName)
+                return true
+            }
+            #expect(empty == ["out"])
+            try Data("other".utf8).write(to: nested)
+            request.mode = .files
             request.fileExtensions = ["TXT"]
             var entries: [FolioResource] = []
             try await source.listFlat(request) { batch in
@@ -390,7 +399,9 @@ extension FileOperationsTests {
             #expect(Set(entries.map(\.id.objectID)).count == 2)
             #expect(entries.contains { $0.id == directory.items.first { $0.name == "source.txt" }?.resource?.id })
 
-            for index in 0..<80 {
+            // Exercise the stop callback with more than one 128-entry batch.
+            let additionalFiles = 160
+            for index in 0..<additionalFiles {
                 try Data().write(to: root.appending(path: "out/\(index).txt"))
             }
             var count = 0
@@ -398,7 +409,7 @@ extension FileOperationsTests {
                 count += batch.entries.count
                 return false
             }
-            #expect(count > 0 && count < 82)
+            #expect(count > 0 && count < additionalFiles + entries.count)
             request.maxDepth = 1
             var shallow: [FolioResource] = []
             try await source.listFlat(request) { batch in

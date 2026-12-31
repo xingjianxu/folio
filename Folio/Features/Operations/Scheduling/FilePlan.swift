@@ -15,10 +15,8 @@ struct DeleteStamp: Sendable, Equatable {
 
     init(_ info: stat, path: Data) {
         isDirectory = info.st_mode & S_IFMT == S_IFDIR
-        // A directory's birth time can change with its children on FTP. Files
-        // must still share an identity across hard links in the same review.
-        identity = isDirectory ? LocalFiles.identity(info, path: path) :
-            "\(info.st_dev):\(info.st_ino):\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec)"
+        // Track the inode across hard links in the same review.
+        identity = LocalFiles.objectIdentity(info, path: path)
         version = LocalFiles.version(info)
         links = info.st_nlink
     }

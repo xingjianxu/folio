@@ -407,6 +407,36 @@ struct NetworkMountTests {
         #expect(policy.pendingMenu == nil)
     }
 
+    @Test func networkEnumerationReturnsEveryNameAndRejectsInvalidDirectories() throws {
+        _ = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = (0..<160).map { "._sidecar-\($0)" } + ["中文 名称", "visible", ".hidden"]
+        for name in names { try Data().write(to: root.appending(component: name)) }
+        let entries = try NetworkVolumes.readNames(in: root)
+        #expect(entries.count == names.count)
+        #expect(Set(entries) == Set(names))
+        #expect(throws: DirectoryFailure.self) { try NetworkVolumes.readNames(in: root.appending(path: "visible")) }
+    }
+
+    @Test func writingAnFTPStagingFileChangesItsVersionButKeepsItsIdentity() {
+        let spec = NetworkConnection(profile: UUID(), kind: .ftp, host: "test", guest: true)
+        let volume = VolumeReceipt(path: spec.mountPath, identity: "session")
+        NetworkVolumes.register(.init(connection: spec, volume: volume))
+        let path = Data((spec.mountPath + "/.folio-test.tmp").utf8)
+        var info = stat()
+        info.st_mode = S_IFREG
+        info.st_ino = 4
+        let original = DeleteStamp(info, path: path)
+        info.st_size = 32
+        info.st_birthtimespec.tv_sec += 2
+        info.st_mtimespec.tv_sec += 2
+        #expect(LocalFiles.identity(info, path: path) == original.identity)
+        #expect(DeleteStamp(info, path: path).identity == original.identity)
+        #expect(DeleteStamp(info, path: path).version != original.version)
+        info.st_ino += 1
+        #expect(LocalFiles.identity(info, path: path) != original.identity)
+    }
+
     @Test func ftpDirectoryIdentityTracksMountAndInodeInsteadOfSyntheticBirthTime() throws {
         let spec = NetworkConnection(profile: UUID(), kind: .ftp, host: "test", guest: true)
         let volume = VolumeReceipt(path: spec.mountPath, identity: "one")

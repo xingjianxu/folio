@@ -35,7 +35,7 @@ extension FileScheduler {
         case .file:
             return signature + "/" + (try FileTransfer.digest(url).base64EncodedString())
         case .directory:
-            let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
+            let names = try LocalFiles.names(in: url)
             var hash = SHA256()
             for name in names.sorted() {
                 try Task.checkCancellation()

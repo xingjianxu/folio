@@ -263,8 +263,8 @@ extension FileScheduler {
         let files = FileManager.default
         switch lhs.st_mode & S_IFMT {
         case S_IFDIR:
-            let names = try files.contentsOfDirectory(atPath: from.path)
-            guard try Set(names) == Set(files.contentsOfDirectory(atPath: to.path)) else { throw FileTransfer.changed }
+            let names = try LocalFiles.names(in: from)
+            guard try Set(names) == Set(LocalFiles.names(in: to)) else { throw FileTransfer.changed }
             for name in names { try verifyTree(from.appending(path: name), to.appending(path: name)) }
         case S_IFREG:
             guard lhs.st_mode & 0o777 == rhs.st_mode & 0o777,
