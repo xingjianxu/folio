@@ -43,6 +43,7 @@ struct BrowserCommands: Commands {
         CommandGroup(after: .newItem) {
             button(.window(.newTab))
             button(.window(.closeTab))
+            button(.window(.reopenClosedTab))
             button(.window(.closeWindow))
             Divider()
             button(.open)

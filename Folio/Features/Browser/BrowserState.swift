@@ -53,6 +53,7 @@ final class BrowserState {
         var favorite: FavoriteNavigation?
         var expectedDirectory: SavedResource?
         var startsTab = false
+        var reopenedTab: TabSnapshot?
     }
     // Member selection belongs to this listing. Only the owner submits operations.
     @ObservationIgnored weak var archiveOwner: BrowserState?
@@ -191,7 +192,18 @@ final class BrowserState {
     private var histories: [BrowserLocation: SelectionHistory] = [:]
     private var originalSelection: SavedSelection?
     var scrollAnchor: BrowserItem.ID?
-    private(set) var filterQuery = ""
+    // Esc returns to the original list. Scrolling the results must not move it.
+    private var filteredScrollAnchor: BrowserItem.ID?
+    var visibleScrollAnchor: BrowserItem.ID? {
+        get { filterQuery.isEmpty ? scrollAnchor : filteredScrollAnchor }
+        set {
+            if filterQuery.isEmpty { scrollAnchor = newValue }
+            else { filteredScrollAnchor = newValue }
+        }
+    }
+    private(set) var filterQuery = "" {
+        didSet { if oldValue != filterQuery { filteredScrollAnchor = nil } }
+    }
     private(set) var filterError: String?
     private var tagFilterKeys: Set<String>?
     var filterOptions = BrowserFilterOptions() {
@@ -997,7 +1009,9 @@ final class BrowserState {
                       saved.reference.map({ reference in
                           loaded.resource.map(reference.matches) == true
                       }) ?? true else { throw DirectoryFailure(.stale) }
+                // Only apply source-specific view settings after identity validation.
                 install(saved)
+                request.reopenedTab?.installView(in: self)
                 restoring = nil
             }
             if let start = localFiles?.context.initialLocation {
@@ -1130,9 +1144,8 @@ final class BrowserState {
         // Atomic replacement can remove the old ID before the save receipt.
         // Pruning stale rows is not a new selection by the user.
         setSelection(selectedIDs, focus: focusedID, record: false)
-        if filterQuery.isEmpty, let scrollAnchor,
-           !visibleItems.contains(where: { $0.id == scrollAnchor }) {
-            self.scrollAnchor = nil
+        if let anchor = visibleScrollAnchor, !visibleItems.contains(where: { $0.id == anchor }) {
+            visibleScrollAnchor = nil
         }
     }
 
@@ -1343,14 +1356,7 @@ extension BrowserState {
         return applyViewConfiguration(configuration, for: source)
     }
 
-    /// Apply only to the source that supplied the configuration. Use the
-    /// normal directory query for live filters rather than filtering one page.
-    @discardableResult
-    func applyViewConfiguration(_ configuration: FileViewConfiguration, for source: FileViewSource) -> Bool {
-        guard viewSource == source, requestID == nil else { return false }
-        var configuration = configuration
-        if collectionID == nil { configuration.sort = configuration.sort.forDirectory }
-        listFocusRequest = UUID()
+    private func applyPresentation(_ configuration: FileViewConfiguration) {
         viewKind = configuration.kind
         iconSize = configuration.iconSize
         boardFieldID = configuration.boardFieldID
@@ -1360,6 +1366,17 @@ extension BrowserState {
         listNameWidth = configuration.listNameWidth
         viewColumns = configuration.columns
         groupSpec = configuration.group
+    }
+
+    /// Apply only to the source that supplied the configuration. Use the
+    /// normal directory query for live filters rather than filtering one page.
+    @discardableResult
+    func applyViewConfiguration(_ configuration: FileViewConfiguration, for source: FileViewSource) -> Bool {
+        guard viewSource == source, requestID == nil else { return false }
+        var configuration = configuration
+        if collectionID == nil { configuration.sort = configuration.sort.forDirectory }
+        listFocusRequest = UUID()
+        applyPresentation(configuration)
         let filter = configuration.filter
         // A saved filter starts a new editing session. Clearing it must not
         // revive a selection hidden in the previous view.
@@ -1383,6 +1400,58 @@ extension BrowserState {
             reconcileSelection()
         }
         return true
+    }
+
+    /// A closed tab keeps presentation and navigation values, never live
+    /// directory rows, subscriptions, pending actions or temporary previews.
+    final class TabSnapshot {
+        private let saved: SavedBrowser?
+        private let positions: [BrowserLocation: Position]
+        private let view: FileViewConfiguration
+        private let namedViewID: UUID?
+        private let ordinaryView: FileViewConfiguration?
+        private let adaptation: BrowserViewAdaptation?
+        private let collapsedGroups: Set<GroupPath>
+        private let filteredScrollAnchor: BrowserItem.ID?
+        private let zoom: Int
+
+        init(_ browser: BrowserState) {
+            saved = browser.savedBrowser
+            positions = browser.savedPositions
+            var configuration = browser.viewConfiguration
+            // A flat search may have reversed its own sort direction.
+            if let saved, !configuration.sort.keys.isEmpty {
+                configuration.sort.keys[0].direction = saved.ascending ? .asc : .desc
+            }
+            view = configuration
+            namedViewID = browser.namedViewID
+            ordinaryView = browser.ordinaryView
+            adaptation = browser.adaptation
+            collapsedGroups = browser.collapsedGroupPaths
+            filteredScrollAnchor = browser.filteredScrollAnchor
+            zoom = browser.rowZoom
+        }
+
+        func restore(into browser: BrowserState) {
+            if let saved { browser.restore(saved, reopeningTab: self) }
+        }
+
+        fileprivate func installView(in browser: BrowserState) {
+            browser.applyPresentation(view)
+            browser.sortSpec = view.sort
+            browser.collapsedGroupPaths = collapsedGroups
+            browser.rowZoom = zoom
+            browser.namedViewID = namedViewID
+            browser.ordinaryView = ordinaryView
+            browser.adaptation = adaptation
+            browser.savedPositions = positions
+            if !browser.filterQuery.isEmpty { browser.filteredScrollAnchor = filteredScrollAnchor }
+        }
+    }
+
+    var tabSnapshot: TabSnapshot {
+        // A second close before the read finishes still has the original view.
+        (pending ?? failedRequest)?.reopenedTab ?? TabSnapshot(self)
     }
 
     var savedBrowser: SavedBrowser? {
@@ -1419,7 +1488,7 @@ extension BrowserState {
         }
     }
 
-    func restore(_ saved: SavedBrowser) {
+    func restore(_ saved: SavedBrowser, reopeningTab: TabSnapshot? = nil) {
         guard isLive == (saved.location.fileLocation != nil) else { return }
         projectAttributeLocation = nil
         isAscending = saved.ascending
@@ -1430,10 +1499,14 @@ extension BrowserState {
         }
         if isLive {
             restoring = saved
-            enqueue(Request(location: saved.location, move: .visit))
+            // The user can move focus after a quick find. Don't locate the
+            // first match again when reinstating that tab's selection.
+            enqueue(Request(location: saved.location, move: .visit, switchingView: reopeningTab != nil,
+                            reopenedTab: reopeningTab))
         } else {
             directory = nil
             install(saved)
+            reopeningTab?.installView(in: self)
             navigate(to: saved.location)
         }
     }

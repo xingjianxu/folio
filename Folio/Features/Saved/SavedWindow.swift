@@ -178,7 +178,8 @@ private struct SavedWorkspace: Codable {
         }
     }
 
-    func restore(into workspace: WorkspaceState, defaultSelection: BrowserSelectionMode) {
+    func restore(into workspace: WorkspaceState, defaultSelection: BrowserSelectionMode,
+                 closedTabs: [UUID: [TabList.ClosedTab]]) {
         workspace.isInspectorPresented = inspector
         // Each workspace owns fresh group instances, shared by its members only.
         var links: [UUID: PaneLinkGroup] = [:]
@@ -198,6 +199,8 @@ private struct SavedWorkspace: Codable {
             // identity. A fallback tab must require an explicit new choice.
             let missingTarget = leaf.id == lockedTargetID && !leaf.hasDestination
             let pane = PaneState(id: missingTarget ? UUID() : leaf.id)
+            // The old ID still identifies this pane's history within the window.
+            pane.closedTabs = closedTabs[leaf.id] ?? []
             pane.spaceSelectionMode = defaultSelection
             pane.selectionOverride = leaf.selectionOverride
             leaf.tabs?.restore(into: pane) { tab, saved in
@@ -299,9 +302,10 @@ struct SavedWindow: Codable {
         scenes.removeValue(forKey: id)
     }
 
-    func restore(defaultSelection: BrowserSelectionMode = .standard) -> WorkspaceState {
+    func restore(defaultSelection: BrowserSelectionMode = .standard,
+                 closedTabs: [UUID: [TabList.ClosedTab]] = [:]) -> WorkspaceState {
         let workspace = WorkspaceState(spaceID: activeSpaceID, defaultSelection: defaultSelection)
-        scenes[activeSpaceID]?.restore(into: workspace, defaultSelection: defaultSelection)
+        scenes[activeSpaceID]?.restore(into: workspace, defaultSelection: defaultSelection, closedTabs: closedTabs)
         return workspace
     }
 }

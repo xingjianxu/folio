@@ -60,8 +60,8 @@ struct BrowserFileGrid: View {
                       browser.directory?.window?.version == window?.version else { return }
                 if window != nil {
                     browser.showRows(rows)
-                } else if snapshot == nil, browser.filterQuery.isEmpty, ordered.indices.contains(rows.lowerBound) {
-                    browser.scrollAnchor = ordered[rows.lowerBound].id
+                } else if snapshot == nil, ordered.indices.contains(rows.lowerBound) {
+                    browser.visibleScrollAnchor = ordered[rows.lowerBound].id
                 }
             }
             Group {
