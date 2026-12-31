@@ -51,13 +51,11 @@ extension Favorite.Target {
 
 @MainActor @Observable
 final class FavoritePresentation {
-    var showsQuick = false
     var message: String?
     @ObservationIgnored var pointerInside: Set<Favorite.Placement> = []
 
     func open(_ entry: Favorite, in browser: BrowserState, space: SpaceConfiguration,
               store: FavoriteStore, commands: CommandPresentation) {
-        showsQuick = false
         let navigation = FavoriteNavigation(entry: entry, space: space, store: store, presentation: self)
         guard let source = browser.localFiles?.context.source else {
             message = "资料库尚未就绪。"

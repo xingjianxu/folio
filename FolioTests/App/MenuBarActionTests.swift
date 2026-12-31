@@ -5,10 +5,13 @@ import Testing
 @MainActor
 struct MenuBarActionTests {
     @Test func customOrderRejectsDuplicatesRestoresNewItemsAndPreservesHiddenEntries() {
-        var layout = MenuBarLayout(order: ["recent", "recent", "other", "shelf"], hidden: ["search", "other"])
+        var layout = MenuBarLayout(order: ["recent", "recent", "favorites", "other", "shelf"],
+                                   hidden: ["search", "favorites", "other", "inbox"])
         #expect(layout.order.prefix(2) == [.recent, .shelf])
         #expect(layout.order.count == MenuBarSection.allCases.count)
         #expect(!layout.order.map(\.id).contains("search"))
+        #expect(!layout.order.map(\.id).contains("favorites"))
+        #expect(layout.hidden == [.inbox])
         layout.move(.recent, by: -1)
         layout.move(.shelf, by: -1)
         let restored = MenuBarLayout(order: layout.order.map(\.id), hidden: layout.hidden.map(\.id))
@@ -35,8 +38,8 @@ struct MenuBarActionTests {
         policy.setAllowsMultiple(true)
         policy.opened(window)
         policy.activeWindow = window
-        policy.route(.favorites)
-        #expect(policy.takeRequest(in: window) == .favorites)
+        policy.route(.jobs)
+        #expect(policy.takeRequest(in: window) == .jobs)
     }
 
     @Test func recentDirectoriesPreserveOriginalBytesAndRemoveDuplicates() {

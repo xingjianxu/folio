@@ -1,20 +1,19 @@
 import Foundation
 
 enum MenuBarAction: Codable, Equatable {
-    case main, favorites, shelf, recent, settings, inbox, jobs
+    case main, shelf, recent, settings, inbox, jobs
     case networkVolume(UUID)
     case message(instance: String, id: Int64, job: String)
 }
 
 enum MenuBarSection: String, CaseIterable, Identifiable {
-    case jobs, inbox, favorites, shelf, recent, settings
+    case jobs, inbox, shelf, recent, settings
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .jobs: "后台任务"
         case .inbox: "消息中心"
-        case .favorites: "快速收藏"
         case .shelf: "暂存区"
         case .recent: "最近位置"
         case .settings: "设置…"
@@ -25,7 +24,6 @@ enum MenuBarSection: String, CaseIterable, Identifiable {
         switch self {
         case .jobs: "list.bullet.rectangle"
         case .inbox: "bell"
-        case .favorites: "star"
         case .shelf: "tray"
         case .recent: "clock"
         case .settings: "gearshape"
@@ -36,7 +34,6 @@ enum MenuBarSection: String, CaseIterable, Identifiable {
         switch self {
         case .jobs: .jobs
         case .inbox: .inbox
-        case .favorites: .favorites
         case .shelf: .shelf
         case .recent: .recent
         case .settings: .settings

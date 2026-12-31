@@ -25,7 +25,7 @@ final class MenuBarActionUITests: XCTestCase {
         add(shot)
     }
 
-    func testExistingWindowSearchFavoritesShelfAndRecentLocation() throws {
+    func testExistingWindowShelfAndRecentLocation() throws {
         let app = try start()
         let window = app.windows.firstMatch
         let folder = window.outlineRows.staticTexts["Artwork"]
@@ -35,10 +35,7 @@ final class MenuBarActionUITests: XCTestCase {
         item.click()
         XCTAssertTrue(app.buttons["编辑菜单栏"].waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.buttons["menu.search"].exists)
-        app.buttons["menu.favorites"].click()
-        XCTAssertTrue(app.buttons["favorite.quick"].waitForExistence(timeout: 5), app.debugDescription)
-        app.typeKey(.escape, modifierFlags: [])
-        item.click()
+        XCTAssertFalse(app.buttons["menu.favorites"].exists)
         app.buttons["menu.shelf"].click()
         XCTAssertTrue(app.buttons["shelfCollect"].waitForExistence(timeout: 5), app.debugDescription)
         app.typeKey(.escape, modifierFlags: [])
@@ -58,12 +55,13 @@ final class MenuBarActionUITests: XCTestCase {
         item.click()
         XCTAssertTrue(app.buttons["编辑菜单栏"].waitForExistence(timeout: 8))
         app.buttons["编辑菜单栏"].click()
-        app.checkBoxes["暂存区"].click()
-        app.buttons["menu.move.favorites.-1"].click()
+        XCTAssertFalse(app.checkBoxes["快速收藏"].exists)
+        app.checkBoxes["最近位置"].click()
+        app.buttons["menu.move.shelf.-1"].click()
         app.buttons["完成"].click()
-        XCTAssertFalse(app.buttons["menu.shelf"].exists)
-        XCTAssertLessThan(app.buttons["menu.favorites"].frame.minY, app.buttons["menu.inbox"].frame.minY)
-        capture("收藏上移并隐藏暂存")
+        XCTAssertFalse(app.buttons["menu.recent"].exists)
+        XCTAssertLessThan(app.buttons["menu.shelf"].frame.minY, app.buttons["menu.inbox"].frame.minY)
+        capture("暂存区上移并隐藏最近位置")
         app.buttons["退出 Folio"].click()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 6))
     }

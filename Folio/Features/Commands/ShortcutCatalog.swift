@@ -6,7 +6,7 @@ enum WindowAction: Hashable {
     case newWindow, closeWindow, newTab, closeTab, previousTab, nextTab, pinTab, group, leaveGroup, createGroup
     case favoriteDirectory, favoriteSelection
     case previousSpace, nextSpace, pinSpace
-    case sidebar, inspector, path, preview, favorites, toolbar, saveLayout
+    case sidebar, inspector, path, preview, toolbar, saveLayout
     case splitRight, splitDown, closePane, maximize, swap, swapPositions, lock, unlock, leaveLink, link
     case previewPane, inspectorPane, jobPane, terminal, newTerminal, dock, space, newSpace, editSpace
     case collection, tag, favorite, search, namedView, layout, copyPreset
@@ -36,7 +36,6 @@ enum WindowAction: Hashable {
         case .inspector: "显示或隐藏检查器"
         case .path: "前往文件夹或编辑路径"
         case .preview: "快速查看"
-        case .favorites: "快速收藏"
         case .favoriteDirectory: "收藏当前目录"
         case .favoriteSelection: "收藏所选项目"
         case .toolbar: "自定义工具栏"
@@ -168,7 +167,7 @@ enum ShortcutCatalog {
                          .createGroup, .group, .leaveGroup])
         append("工作空间", [.space, .newSpace, .editSpace, .previousSpace, .nextSpace, .pinSpace,
                          .spaceGroup, .leaveSpaceGroup, .createSpaceGroup])
-        append("位置与导航", [.path, .tag, .collection, .favorites, .favorite, .search,
+        append("位置与导航", [.path, .tag, .collection, .favorite, .search,
                          .peek, .promoteTab, .promotePane, .closePeek])
         append("面板与布局", [.sidebar, .inspector, .toolbar, .splitRight, .splitDown, .closePane, .maximize, .swap,
                          .swapPositions, .lock, .unlock, .newLink, .link, .leaveLink, .jobPane, .previewPane, .inspectorPane,

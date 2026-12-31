@@ -29,7 +29,6 @@ struct MenuBarDestination: ViewModifier {
 
 struct MenuBarCommands: ViewModifier {
     let context: CommandContext
-    let favorites: FavoritePresentation
     let jobs: JobMonitor
     @Environment(\.tabWindow) private var window
     @Bindable var commands: CommandPresentation
@@ -39,7 +38,6 @@ struct MenuBarCommands: ViewModifier {
             .onChange(of: window?.policy.pendingMenu?.id, initial: true) {
                 guard let window, let request = window.policy.pendingMenu, request.window == window.id else { return }
                 switch request.action {
-                case .favorites: favorites.showsQuick = true
                 case .shelf:
                     if context.presentation?.shelf?.showsPopover == false {
                         BrowserCommand.shelfPopover.perform(in: context)
