@@ -14,26 +14,14 @@ struct CommandCenterHost: NSViewRepresentable {
 
     final class Anchor: NSView, NSWindowDelegate {
         private let commands: CommandContext
-        private let stillCurrent: () -> Bool
+        private let performCommand: (BrowserCommand) -> Void
         private var panel: CommandPanel?
         private var monitor: Any?
         private var height = CommandCenterLayout.maximumHeight
 
         init(commands: CommandContext) {
             self.commands = commands
-            let browser = commands.browser
-            let source = browser.currentLocation
-            let selection = browser.selectedIDs
-            let resultSelection = browser.resultSelection
-            let destination = commands.target?.currentLocation
-            let sourceID = browser.directory?.resource?.id
-            let destinationID = commands.target?.directory?.resource?.id
-            stillCurrent = {
-                commands.acceptsCommands && browser.currentLocation == source &&
-                    browser.selectedIDs == selection && browser.resultSelection == resultSelection &&
-                    browser.directory?.resource?.id == sourceID && commands.target?.currentLocation == destination &&
-                    commands.target?.directory?.resource?.id == destinationID
-            }
+            performCommand = commands.commandCenterHandler()
             super.init(frame: .zero)
         }
 
@@ -113,8 +101,9 @@ struct CommandCenterHost: NSViewRepresentable {
                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
             center.addObserver(self, selector: #selector(position),
                                name: NSWindow.didChangeScreenNotification, object: owner)
+            // ShortcutInput checks the key panel's owner during willResignActive.
             center.addObserver(self, selector: #selector(cancelPanel),
-                               name: NSApplication.willResignActiveNotification, object: nil)
+                               name: NSApplication.didResignActiveNotification, object: nil)
             for name in [NSWindow.willCloseNotification, NSWindow.willMiniaturizeNotification,
                          NSWindow.willBeginSheetNotification] {
                 center.addObserver(self, selector: #selector(cancelPanel), name: name, object: owner)
@@ -147,8 +136,8 @@ struct CommandCenterHost: NSViewRepresentable {
             // make the browser key before invoking actions that open a sheet.
             guard restoreFocus, NSApp.isActive, owner.isVisible, owner.attachedSheet == nil else { return }
             owner.makeKey()
-            guard let command, owner.isKeyWindow, stillCurrent() else { return }
-            command.perform(in: commands)
+            guard let command, owner.isKeyWindow else { return }
+            performCommand(command)
         }
 
         func tearDown() {

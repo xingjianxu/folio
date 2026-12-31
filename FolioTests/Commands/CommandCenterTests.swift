@@ -4,6 +4,27 @@ import Testing
 
 @MainActor
 struct CommandCenterTests {
+    @Test func refreshPreservesNavigationButCannotRetargetFileCommands() throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try WindowSessionStore(url: root.appending(path: "windows.json"))
+        let session = store.open(UUID(), multiple: false) { _ in }
+        let spaces = SpaceSwitcher(store: store, session: session)
+        let original = session.space
+        let studio = SpaceConfiguration(name: "Studio")
+        try store.addSpace(studio)
+        let context = CommandContext(layout: session.workspace.layout, presentation: CommandPresentation(), spaces: spaces)
+        let command = try #require(CommandResult.search("@Studio", in: context).first)
+        let submit = context.commandCenterHandler()
+        context.browser.select(["notes"])
+        submit(.clearSelection)
+        #expect(context.browser.selectedIDs == ["notes"])
+        submit(command.id)
+        #expect(session.space == studio)
+        submit(.activateSpace(original.id))
+        #expect(session.space == studio)
+    }
+
     @Test func markedTextKeepsNavigationAndConfirmationInTheInputMethod() {
         let editor = NSTextView()
         let field = CommandQueryField.Field()

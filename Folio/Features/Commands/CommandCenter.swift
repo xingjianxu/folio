@@ -1,5 +1,29 @@
 import SwiftUI
 
+extension CommandContext {
+    /// Keep the original panes and file selection for the lifetime of the panel.
+    /// Navigation results carry their own target IDs and survive a directory refresh.
+    func commandCenterHandler() -> (BrowserCommand) -> Void {
+        let source = browser.currentLocation
+        let selection = browser.selectedIDs
+        let resultSelection = browser.resultSelection
+        let destination = target?.currentLocation
+        let sourceID = browser.directory?.resource?.id
+        let destinationID = target?.directory?.resource?.id
+        return { command in
+            guard acceptsCommands else { return }
+            switch command {
+            case .activateSpace, .navigateTag, .navigateCollection: break
+            default:
+                guard browser.currentLocation == source, browser.selectedIDs == selection,
+                      browser.resultSelection == resultSelection, browser.directory?.resource?.id == sourceID,
+                      target?.currentLocation == destination, target?.directory?.resource?.id == destinationID else { return }
+            }
+            command.perform(in: self)
+        }
+    }
+}
+
 extension CommandResult {
     enum Section: String, CaseIterable {
         case files = "当前列表", commands = "命令", search = "完整搜索"
