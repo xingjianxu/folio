@@ -36,11 +36,17 @@ struct ShortcutInput: NSViewRepresentable {
                   let window = host.window, window.isKeyWindow, event.window === window else {
                 return event
             }
-            guard event.type == .keyDown, let key = event.shortcut else {
+            guard event.type == .keyDown else {
                 host.cancel()
                 return event
             }
-            if host.receive(key, repeated: event.isARepeat) { return nil }
+            let key = event.shortcut
+            let terminalDefaultKey = event.terminalDefaultShortcut
+            guard key != nil || terminalDefaultKey != nil else {
+                host.cancel()
+                return event
+            }
+            if host.receive(key, terminalDefaultKey: terminalDefaultKey, repeated: event.isARepeat) { return nil }
             // Even when the tab command is disabled or unbound, never let
             // AppKit reinterpret the browser's ⌘W as performClose:.
             if key == KeyboardShortcut("w") || key == KeyboardShortcut("w", modifiers: [.command, .shift]) {
@@ -99,25 +105,28 @@ struct ShortcutInput: NSViewRepresentable {
             return MenuShortcuts(context: source.commands, profile: source.profile)
         }
 
-        func receive(_ key: KeyboardShortcut, repeated: Bool = false) -> Bool {
+        func receive(_ key: KeyboardShortcut?, terminalDefaultKey: KeyboardShortcut? = nil, repeated: Bool = false) -> Bool {
             if let window, let source, window.attachedSheet == nil, !window.isSheet,
                let terminal = window.firstResponder as? TerminalScreen {
                 var context = source.commands
                 context.focus = .terminal
-                return resolver?.handle(key, in: context, composing: terminal.hasMarkedText(), repeated: repeated) == true
+                return resolver?.handle(key, terminalDefaultKey: terminalDefaultKey, in: context,
+                                        composing: terminal.hasMarkedText(), repeated: repeated) == true
             }
             guard acceptsKeys, let source else {
                 cancel()
                 return false
             }
-            if source.commands.browser.reservesSpace(key) {
+            if let key, source.commands.browser.reservesSpace(key) {
                 cancel()
                 return false
             }
-            if repeated && resolver?.bindings.contains(where: { $0.keys == [key] && $0.matches(source.commands) }) == true {
+            if repeated && resolver?.bindings.contains(where: {
+                $0.matchesSingle(key, terminalDefaultKey: terminalDefaultKey) && $0.matches(source.commands)
+            }) == true {
                 return true
             }
-            return resolver?.handle(key, in: source.commands, repeated: repeated) == true
+            return resolver?.handle(key, terminalDefaultKey: terminalDefaultKey, in: source.commands, repeated: repeated) == true
         }
 
         // Only the last key browser window can own the opt-in system shortcut.
@@ -180,6 +189,12 @@ extension NSEvent {
         return result
     }()
 
+    var terminalDefaultShortcut: KeyboardShortcut? {
+        guard keyCode == kVK_ANSI_Grave, !modifierFlags.contains(.function) else { return nil }
+        let key = KeyboardShortcut("`", modifiers: shortcutModifiers)
+        return ShortcutPreset.terminal.contains { $0.keys.first == key } ? key : nil
+    }
+
     var shortcut: KeyboardShortcut? {
         let key: Character
         if let special = Self.specialKeys[Int(keyCode)] {
@@ -190,12 +205,16 @@ extension NSEvent {
                     charactersIgnoringModifiers?.lowercased().first {
             key = c
         } else { return nil }
+        return KeyboardShortcut(KeyEquivalent(key), modifiers: shortcutModifiers)
+    }
+
+    private var shortcutModifiers: SwiftUI.EventModifiers {
         var modifiers: SwiftUI.EventModifiers = []
         if modifierFlags.contains(.command) { modifiers.insert(.command) }
         if modifierFlags.contains(.control) { modifiers.insert(.control) }
         if modifierFlags.contains(.option) { modifiers.insert(.option) }
         if modifierFlags.contains(.shift) { modifiers.insert(.shift) }
-        return KeyboardShortcut(KeyEquivalent(key), modifiers: modifiers)
+        return modifiers
     }
 }
 #endif
