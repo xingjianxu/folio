@@ -178,6 +178,58 @@ struct ViewAdaptationTests {
         #expect(browser.viewColumns == DirectoryContent.documents.columns)
     }
 
+    @Test func explicitBindingsRefreshDescendantsWithoutGlobalDetectionAndRespectOptOut() throws {
+        let parent = SampleDirectorySource.album
+        let child = SampleDirectorySource.cover
+        let browser = BrowserState(source: SampleDirectorySource(), initialLocation: child)
+        let original = browser.viewConfiguration
+        let first = try templates.save(FileViewTemplate(name: "照片", fields: .init(kind: .grid)))
+        let second = try templates.save(FileViewTemplate(name: "文字", fields: .init(kind: .compact)))
+        #expect(browser.adaptationRequest(settings, templates: templates) == nil)
+        try templates.saveRule(.init(templateID: first.id), for: parent)
+        let inherited = try #require(browser.adaptationRequest(settings, templates: templates))
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.viewKind == .grid)
+        #expect(browser.viewColumns == original.columns)
+        try settings.save(.init(enabled: true))
+        #expect(browser.adaptationRequest(settings, templates: templates) != inherited)
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.viewKind == .grid)
+        #expect(browser.viewColumns == DirectoryContent.documents.columns)
+        try settings.save(.init())
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.viewColumns == original.columns)
+        try templates.saveRule(.init(templateID: second.id), for: child)
+        #expect(browser.adaptationRequest(settings, templates: templates) != inherited)
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.viewKind == .compact)
+        try templates.saveRule(.init(), for: child)
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.viewKind == .grid)
+        try settings.save(.init(directories: [child: false]))
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.viewConfiguration == original)
+        try settings.save(.init())
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.viewKind == .grid)
+        browser.viewColumns = [.size]
+        let overrides = FileViewOverrides(sort: SortSpec(keys: [.desc(.size)]))
+        try templates.saveRule(.init(overrides: overrides), for: child)
+        try templates.remove(first.id)
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.viewKind == original.kind)
+        #expect(browser.viewColumns == [.size])
+        #expect(templates.rule(for: parent) == DirectoryViewRule())
+        #expect(browser.sortSpec == original.sort)
+        try settings.save(.init(enabled: true))
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.sortSpec == overrides.sort)
+        try templates.saveRule(.init(), for: child)
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.sortSpec == original.sort)
+        #expect(browser.viewColumns == [.size])
+    }
+
     private final class FilteredDirectory: DirectoryClient {
         let location: BrowserLocation
         let files: [BrowserItem]
@@ -194,6 +246,35 @@ struct ViewAdaptationTests {
                 query.text.isEmpty || $0.name.contains(query.text)
             })
         }
+    }
+
+    @Test func bindingDuringLiveFilterAppliesImmediatelyAndClassifiesAfterClear() async throws {
+        let source = FilteredDirectory(location: folder(instance: "photos"), files: items(["a.png", "b.jpg", "notes.txt"]))
+        let browser = BrowserState(client: source)
+        await browser.loadPending()
+        browser.updateFilter("notes")
+        await browser.loadPending()
+        let template = try templates.save(FileViewTemplate(
+            name: "选片", fields: FileViewOverrides(kind: .grid, filter: FileViewFilter(text: "png"))
+        ))
+        try templates.saveRule(.init(templateID: template.id), for: source.location)
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.viewKind == .grid)
+        #expect(browser.filterQuery == "notes")
+        #expect(browser.requestID == nil)
+        try settings.save(.init(enabled: true))
+        let filtered = browser.adaptationRequest(settings, templates: templates)
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.viewColumns == FileViewConfiguration().columns)
+        browser.updateFilter("")
+        await browser.loadPending()
+        #expect(browser.adaptationRequest(settings, templates: templates) != filtered)
+        browser.adaptView(settings: settings, templates: templates)
+        #expect(browser.viewKind == .grid)
+        #expect(browser.viewColumns == DirectoryContent.images.columns)
+        #expect(browser.filterQuery.isEmpty)
+        #expect(browser.requestID == nil)
+        #expect(source.queries == ["", "notes", ""])
     }
 
     @Test func liveFilterDoesNotReclassifyTheFolderOrResubmitAQuery() async throws {

@@ -5,7 +5,8 @@ import Foundation
 /// the default value (for example, clearing a template's filter).
 struct BrowserViewAdaptation {
     let location: BrowserLocation
-    let content: DirectoryContent?
+    var content: DirectoryContent?
+    var needsClassification = true
     var applied = FileViewConfiguration()
     var manual = FileViewOverrides()
 
@@ -35,44 +36,58 @@ extension BrowserState {
         let browser: ObjectIdentifier
         let location: BrowserLocation
         let enabled: Bool
-        let choices: [DirectoryContent: ViewAdaptationSettings.Choice]
+        let unfiltered: Bool
+        let templateRevision: Int
+        let choices: [DirectoryContent: ViewAdaptationSettings.Choice]?
     }
 
     /// Defer changes during navigation, failed reads and named-view editing.
     /// The browser observes this request even in a second window or a restored tab.
     @MainActor
-    func adaptationRequest(_ settings: ViewAdaptationSettings) -> AdaptationRequest? {
+    func adaptationRequest(_ settings: ViewAdaptationSettings, templates: ViewTemplateStore = .shared) -> AdaptationRequest? {
         guard let location = adaptableDirectory?.location, namedViewID == nil, requestID == nil,
               failedLocation == nil, canSaveView else { return nil }
-        // Wait for unfiltered rows before the first classification. Applying
-        // a template filter later must not change the original classification.
-        if isLive, !filterQuery.isEmpty, adaptation?.location != location { return nil }
-        let enabled = settings.preferences.isEnabled(for: location)
+        // A local opt-out also suppresses explicit and inherited templates.
+        let bound = settings.preferences.directories[location] != false && templates.boundTemplate(for: location) != nil
+        let unfiltered = !isLive || filterQuery.isEmpty
+        // An explicit rule can apply immediately, even before the first
+        // unfiltered snapshot needed for automatic content detection.
+        if !unfiltered, !bound, adaptation?.location != location { return nil }
+        let automatic = settings.preferences.isEnabled(for: location)
+        let enabled = automatic || bound
         guard enabled || adaptation != nil else { return nil }
         return AdaptationRequest(browser: ObjectIdentifier(self), location: location, enabled: enabled,
-                                 choices: settings.preferences.choices)
+                                 unfiltered: unfiltered, templateRevision: templates.revision,
+                                 choices: automatic ? settings.preferences.choices : nil)
     }
 
     @MainActor
     func adaptView(settings: ViewAdaptationSettings, templates: ViewTemplateStore) {
-        guard let request = adaptationRequest(settings), let directory = adaptableDirectory else { return }
+        guard let request = adaptationRequest(settings, templates: templates), let directory = adaptableDirectory else { return }
         let current = viewConfiguration
         var session: BrowserViewAdaptation
         if var existing = adaptation, existing.location == request.location {
             existing.captureEdits(current)
             session = existing
         } else {
-            let content = request.enabled ? DirectoryContent.identify(in: directory.items) : nil
-            session = BrowserViewAdaptation(location: request.location, content: content)
+            session = BrowserViewAdaptation(location: request.location)
             if let previous = adaptation {
                 session.manual = previous.manual
+                if !request.unfiltered { session.manual.filter = current.filter }
             } else {
                 session.captureEdits(current)
             }
         }
-        let resolved = settings.resolve(directory: request.location, content: session.content,
-                                        templates: templates, global: FileViewConfiguration())
+        if request.enabled, request.unfiltered, session.needsClassification {
+            session.content = DirectoryContent.identify(in: directory.items)
+            session.needsClassification = false
+        }
+        let resolved = request.enabled
+            ? settings.resolve(directory: request.location, content: session.content,
+                               templates: templates, global: FileViewConfiguration())
+            : FileViewConfiguration()
         var next = session.preservingEdits(in: resolved)
+        next.sort = next.sort.forDirectory
         next.iconSize = current.iconSize
         next.calendarField = current.calendarField
         next.timeline = current.timeline

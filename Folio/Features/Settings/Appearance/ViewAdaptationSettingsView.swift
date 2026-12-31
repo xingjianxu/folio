@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ViewAdaptationSettingsView: View {
+    let browser: BrowserState
     let directory: BrowserLocation
     let name: String
 
@@ -8,6 +9,7 @@ struct ViewAdaptationSettingsView: View {
     private let settings = ViewAdaptationSettings.shared
     private let templates = ViewTemplateStore.shared
     @State private var failure: String?
+    @State private var managing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -41,6 +43,8 @@ struct ViewAdaptationSettingsView: View {
             .disabled(!settings.isReadable)
             Divider()
             HStack {
+                Button("管理视图模板…") { managing = true }
+                    .accessibilityIdentifier("manageViewTemplates")
                 if !settings.isReadable {
                     Text("适配设置无法读取，原有数据已保留。")
                 } else if let failure {
@@ -53,7 +57,10 @@ struct ViewAdaptationSettingsView: View {
             }
             .padding(12)
         }
-        .frame(width: 430, height: 402)
+        .frame(width: 450, height: 418)
+        .sheet(isPresented: $managing) {
+            ViewTemplateEditor(browser: browser, directory: directory, name: name)
+        }
     }
 
     private func templatePicker(for content: DirectoryContent) -> some View {
