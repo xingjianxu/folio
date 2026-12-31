@@ -61,10 +61,14 @@ final class BrowserFileListUITests: XCTestCase {
         XCTAssertEqual(window.fileHeader("类型").frame.minX + 5, window.staticTexts["JPEG"].frame.minX, accuracy: 2)
         captureWindow(window, named: "T019 文件属性与占位")
 
-        window.buttons["toggleInspector"].click()
-        XCTAssertTrue(window.staticTexts["windowInspectorTitle"].waitForExistence(timeout: 4), "检查器未打开。\(window.debugDescription)")
+        // Entering compact width automatically hides an open inspector.
+        // Reopen it only after resizing, just as a user would.
         resizeWindow(window, toWidth: 720)
-        XCTAssertTrue(window.fileHeader("修改时间").wait(for: \.isHittable, toEqual: false, timeout: 3), "修改时间仍可见。\(window.debugDescription)")
+        window.toolbars.buttons["toggleInspector"].click()
+        XCTAssertTrue(window.staticTexts["windowInspectorTitle"].waitForExistence(timeout: 4),
+                      "检查器未打开。\(window.debugDescription)")
+        XCTAssertTrue(window.fileHeader("修改时间").wait(for: \.isHittable, toEqual: false, timeout: 3),
+                      "修改时间仍可见。\(window.debugDescription)")
         XCTAssertTrue(longName.isHittable, "长文件名不可点击。\(window.debugDescription)")
         XCTAssertTrue(window.fileHeader("名称").exists, "缺少名称表头。\(window.debugDescription)")
         captureWindow(window, named: "T019 检查器展开后长文件名")
