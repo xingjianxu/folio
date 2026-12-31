@@ -119,6 +119,9 @@ struct TabStrip<Icon: View>: View {
         return layout == nil || layout?.activePane === list
     }
 
+    private let stripHeight: CGFloat = 28
+    private var tabHeight: CGFloat { fileStyle == .integrated ? stripHeight : 24 }
+
     private var spacing: CGFloat {
         switch fileStyle {
         case .integrated: 0
@@ -140,7 +143,7 @@ struct TabStrip<Icon: View>: View {
         GeometryReader { geometry in
             strip(tabWidth: tabWidth(geometry.size.width))
         }
-        .frame(height: fileStyle == .integrated ? 32 : 28)
+        .frame(height: stripHeight)
         #if os(macOS)
         .coordinateSpace(name: stripID)
         .onPreferenceChange(TabBounds.self) { bounds = $0 }
@@ -192,7 +195,7 @@ struct TabStrip<Icon: View>: View {
                     }
                 }
                 .padding(.horizontal, 3)
-                .frame(height: fileStyle == .integrated ? 32 : 28)
+                .frame(height: stripHeight)
                 .animation(!theme.reduceMotion ? .easeInOut(duration: 0.16) : nil,
                            value: list.tabs.map(\.id))
             }
@@ -277,7 +280,7 @@ struct TabStrip<Icon: View>: View {
                 }
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(maxWidth: .infinity, minHeight: fileStyle == .integrated ? 32 : 24)
+                .frame(maxWidth: .infinity, minHeight: tabHeight)
                 .contentShape(Rectangle())
                 .draggable(TabDrag(id: item.id, strip: stripID))
             }
@@ -315,7 +318,7 @@ struct TabStrip<Icon: View>: View {
         .foregroundStyle(selected ? .primary : .secondary)
         .padding(.leading, width < 96 ? 3 : FolioVisualStyle.Spacing.medium)
         .padding(.trailing, FolioVisualStyle.Spacing.small)
-        .frame(height: fileStyle == .integrated ? 32 : 24)
+        .frame(height: tabHeight)
         .background {
             tabBackground(selected: selected, hovered: hovered, last: item.id == list.tabs.last?.id)
         }
