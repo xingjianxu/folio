@@ -56,6 +56,7 @@ final class BrowserViewport: NSObject {
             if rowCount != table.numberOfRows { update() }
             return
         }
+        let newTable = self.table !== table
         icons.reset()
         NotificationCenter.default.removeObserver(self)
         selectingAll = false
@@ -74,6 +75,12 @@ final class BrowserViewport: NSObject {
         #if DEBUG
         ScrollFrameProbe.startIfRequested(table)
         #endif
+        // The restoration task can run before AppKit attaches a freshly
+        // loaded tab. Position it before the first viewport report replaces
+        // the saved anchor with the first row of the new table.
+        if newTable, browser.filterQuery.isEmpty, let anchor = browser.scrollAnchor {
+            scroll(to: .resource(anchor), anchor: .top)
+        }
         update()
     }
 

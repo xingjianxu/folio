@@ -2,6 +2,94 @@ import XCTest
 
 final class LocationTabUITests: XCTestCase {
     @MainActor
+    func testReopenBackgroundTabRestoresScrolledList() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.directory.appending(path: "Library")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        for index in 1...60 {
+            try Data().write(to: folder.appending(path: "File\(index).txt"))
+        }
+        try fixture.start()
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let library = window.outlineRows.staticTexts["Library"]
+        let first = window.outlineRows.staticTexts["File1.txt"]
+        let last = window.outlineRows.staticTexts["File60.txt"]
+        let tabs = window.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
+        ))
+        XCTAssertTrue(library.waitForExistence(timeout: 7))
+        app.menuBars.menuBarItems["测试窗口宽度"].click()
+        app.menuItems["重置窗口大小"].click()
+        library.doubleClick()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.scroll(byDeltaX: 0, deltaY: -2400)
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 5), "滚动后未显示末行，\(window.debugDescription)")
+        let position = last.frame.midY
+        let original = tabs.firstMatch.identifier
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertTrue(library.waitForExistence(timeout: 5), "新标签页没有回到起始目录")
+        window.buttons[original].rightClick()
+        window.menuItems["关闭标签页"].click()
+        XCTAssertTrue(window.buttons[original].waitForNonExistence(timeout: 4), "后台标签页未关闭")
+        XCTAssertTrue(library.exists, "关闭后台页后当前目录变化")
+        app.typeKey("t", modifierFlags: [.shift, .command])
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 5), "恢复后末行不可见，\(window.debugDescription)")
+        XCTAssertEqual(last.frame.midY, position, accuracy: 2)
+        XCTAssertEqual(tabs.firstMatch.value as? String, "已选中")
+        XCTAssertEqual(tabs.count, 2)
+    }
+
+    @MainActor
+    func testReopenClosedTabRestoresFilterSelectionAndNavigation() {
+        continueAfterFailure = false
+        let app = launchFolio()
+        let window = app.windows.firstMatch
+        let notes = window.outlineRows.staticTexts["Notes.md"]
+        let cover = window.outlineRows.staticTexts["封面草稿.pdf"]
+        let query = window.staticTexts["filterQuery"]
+        let fileMenu = app.menuBars.menuBarItems["File"]
+        let reopen = app.menuBars.menuItems["恢复关闭的标签页"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 6))
+        app.typeKey("t", modifierFlags: .command)
+        window.buttons["sidebar.cover"].click()
+        XCTAssertTrue(cover.waitForExistence(timeout: 4))
+        cover.click()
+        app.typeText("pdf")
+        XCTAssertTrue(query.waitForExistence(timeout: 3))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(notes.waitForExistence(timeout: 3))
+
+        window.buttons["editPath"].click()
+        let editor = window.textFields["pathEditor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 3))
+        app.typeKey("t", modifierFlags: [.shift, .command])
+        XCTAssertTrue(editor.exists && notes.exists)
+        window.buttons["cancelPath"].click()
+        notes.click()
+        app.typeKey("t", modifierFlags: [.shift, .command])
+        XCTAssertTrue(cover.waitForExistence(timeout: 4))
+        XCTAssertEqual(query.value as? String, "pdf")
+        XCTAssertTrue(window.outlineRows.firstMatch.isSelected)
+        fileMenu.click()
+        XCTAssertFalse(reopen.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        window.buttons["goBack"].click()
+        XCTAssertTrue(notes.waitForExistence(timeout: 3))
+        window.buttons["goForward"].click()
+        XCTAssertTrue(cover.waitForExistence(timeout: 3))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(notes.waitForExistence(timeout: 3))
+        fileMenu.click()
+        XCTAssertTrue(reopen.isEnabled)
+        reopen.click()
+        XCTAssertTrue(cover.waitForExistence(timeout: 3))
+    }
+
+    @MainActor
     func testSameNameTabsSwitchIndependentlyAndClosingPreservesActiveLocation() {
         let app = launchFolio()
         let window = app.windows.firstMatch

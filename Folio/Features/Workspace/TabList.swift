@@ -69,8 +69,17 @@ extension Array where Element: GroupedItem {
 
 @Observable
 class TabList {
+    struct ClosedTab {
+        let index: Int
+        let pinned: Bool
+        let group: TabGroup?
+        let browser: BrowserState.TabSnapshot
+    }
+
     private(set) var tabs: [LocationTab]
     private(set) var selectedTab: LocationTab
+    var closedTabs: [ClosedTab] = []
+    var canReopenClosedTab: Bool { !closedTabs.isEmpty }
 
     init(initial: LocationTab) {
         tabs = [initial]
@@ -99,14 +108,50 @@ class TabList {
 
     func closeTab(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }), !tabs[index].isPinned, tabs.count > 1 else { return }
-        remove(at: index)
+        close(at: index)
     }
 
     /// A confirmation belongs to one specific tab, not to the current index.
     func confirmPinnedClose(_ id: UUID) {
         guard tabs.count > 1, selectedTab.id == id, selectedTab.isPinned,
               let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        close(at: index)
+    }
+
+    // Detaching and docking also remove a tab, but leave it open elsewhere.
+    private func close(at index: Int) {
+        let tab = tabs[index]
+        closedTabs.append(ClosedTab(index: index, pinned: tab.isPinned, group: tab.group,
+                                    browser: tab.permanentBrowser.tabSnapshot))
+        if closedTabs.count > 20 { closedTabs.removeFirst() }
         remove(at: index)
+    }
+
+    func reopenClosedTab() {
+        guard let saved = closedTabs.popLast() else { return }
+        let tab = makeTab()
+        tab.isPinned = saved.pinned
+        tab.group = saved.group?.imported(into: groups)
+        saved.browser.restore(into: tab.permanentBrowser)
+        tabs.insert(tab, at: insertionIndex(for: tab, near: saved.index))
+        selectedTab = tab
+    }
+
+    // Tab order may have changed. The original slot must still respect
+    // the pin boundary and cannot split a different group.
+    private func insertionIndex(for tab: LocationTab, near index: Int) -> Int {
+        let boundary = tabs.firstIndex { !$0.isPinned } ?? tabs.endIndex
+        let section = tab.isPinned ? tabs[..<boundary] : tabs[boundary...]
+        if let group = tab.group, let first = section.firstIndex(where: { $0.group == group }),
+           let last = section.lastIndex(where: { $0.group == group }) {
+            return min(max(first, index), last + 1)
+        }
+        let slot = min(max(section.startIndex, index), section.endIndex)
+        if slot > section.startIndex, slot < section.endIndex,
+           let group = section[slot].group, section[slot - 1].group == group {
+            return section.firstIndex { $0.group == group } ?? slot
+        }
+        return slot
     }
 
     private func remove(at index: Int) {

@@ -3,6 +3,39 @@ import XCTest
 
 @MainActor
 final class ShortcutPresetUITests: XCTestCase {
+    func testRebindReopenClosedTabInExistingWindow() {
+        continueAfterFailure = false
+        let app = launchFolio()
+        let window = app.windows.firstMatch
+        let notes = window.outlineRows.staticTexts["Notes.md"]
+        let cover = window.outlineRows.staticTexts["封面草稿.pdf"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 6))
+        app.typeKey("t", modifierFlags: .command)
+        window.buttons["sidebar.cover"].click()
+        XCTAssertTrue(cover.waitForExistence(timeout: 3))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(notes.waitForExistence(timeout: 3))
+
+        let settings = openEditor(in: app)
+        let search = settings.textFields["shortcut-search"]
+        search.click()
+        search.typeText("window.reopenClosedTab")
+        settings.buttons["edit-⇧⌘T-browser"].click()
+        let input = app.textFields["shortcut-keys"]
+        input.click()
+        input.typeKey("a", modifierFlags: .command)
+        input.typeText("ctrl+cmd+j")
+        app.buttons["apply-shortcut"].click()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 4))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 4))
+        notes.click()
+        app.typeKey("t", modifierFlags: [.shift, .command])
+        XCTAssertTrue(notes.exists)
+        app.typeKey("j", modifierFlags: [.control, .command])
+        XCTAssertTrue(cover.waitForExistence(timeout: 3))
+    }
+
     func testNewBindingAndUnbindingCloseAcrossWindows() {
         continueAfterFailure = false
         let app = launchFolio(location: "album")

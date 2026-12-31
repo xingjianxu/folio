@@ -220,6 +220,28 @@ struct BrowserViewportTests {
         try check(second, count: 58, top: "22", selected: "23")
     }
 
+    @Test func newlyAttachedTableRestoresAnchorBeforeFirstViewportReport() async throws {
+        let items = (0..<60).map { BrowserItem(id: "\($0)", name: "Row \($0).txt", kind: .file) }
+        let browser = BrowserState(items: items)
+        let frame = NSRect(x: 0, y: 0, width: 720, height: 420)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: BrowserFileList(browser: browser, items: browser.visibleItems))
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let table = try #require(descendant(BrowserOutline.self, in: host))
+        let viewport = try #require(table.source?.viewport)
+        // Reproduce a completed directory read before the table has attached.
+        viewport.detach(owner: table)
+        browser.scrollAnchor = "25"
+        viewport.scroll(to: .resource("25"), anchor: .top)
+        #expect(table.rows(in: table.visibleRect).location == 0)
+        viewport.attach(table, browser: browser, owner: table)
+        #expect(table.rows(in: table.visibleRect).location == 25)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(browser.scrollAnchor == "25")
+    }
+
     @Test func eachListOwnsOneTableAndReattachesAfterReplacement() async throws {
         let first = BrowserState()
         let second = BrowserState()

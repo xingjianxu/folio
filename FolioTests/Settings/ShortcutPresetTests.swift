@@ -4,6 +4,26 @@ import Testing
 
 @MainActor
 struct ShortcutPresetTests {
+    @Test func reopenTabPreservesOccupiedKeysAndExplicitUnbinding() throws {
+        let binding = ShortcutPreset.reopenClosedTab
+        #expect(binding.keyTitle == "⇧⌘T")
+        #expect(ShortcutCatalog.byID["window.reopenClosedTab"] == binding.command)
+        #expect(SettingsProfile().shortcut(for: binding.command) == binding.keys.first)
+        for keys in [binding.keys, binding.keys + [.init("r", modifiers: [])]] {
+            let custom = ShortcutBinding(.reverseSort, keys)
+            let decoded = try #require(ShortcutOverrides(fields: ["added": [custom.fields], "removed": []]))
+            #expect(decoded.rows.contains(custom) && !decoded.rows.contains(binding))
+            #expect(ShortcutOverrides(fields: decoded.fields) == decoded)
+        }
+        let unbound = try #require(ShortcutOverrides(fields: ["added": [], "removed": [binding.fields]]))
+        #expect(!unbound.rows.contains(binding))
+        let remapped = ShortcutBinding(binding.command, [.init("j", modifiers: [.control, .command])])
+        var profile = SettingsProfile()
+        try profile.set(.shortcuts(.init(rows: [remapped])), for: .shortcuts)
+        #expect(profile.shortcut(for: binding.command) == remapped.keys.first)
+        #expect(try ShortcutArchive(json: ShortcutArchive.export(profile)).rows == [remapped])
+    }
+
     @Test func defaultsHaveDistinctBindingsAndRetainMenuEquivalents() throws {
         let store = SettingsStore(url: nil)
         let rows = store.active.shortcuts
@@ -216,7 +236,7 @@ extension ShortcutPresetTests {
             #expect(decoded.rows.contains(existing) && !decoded.rows.contains(binding))
             #expect(ShortcutOverrides(fields: decoded.fields) == decoded)
         }
-        let count = 257 - (ShortcutPreset.defaults.count - ShortcutPreset.favorites.count)
+        let count = try 256 - #require(ShortcutPreset.defaults.firstIndex(of: binding))
         let additions = try (0..<count).map { index in
             let keys = try #require(ShortcutNotation.parse("⌃⌥J \(index / 100) \((index / 10) % 10) \(index % 10)"))
             return ShortcutBinding(.reverseSort, keys).fields
