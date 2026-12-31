@@ -4,12 +4,12 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum BackupFilePanel {
-    static func choose() async -> URL? {
+    static func choose(prompt: String = "选择备份") async -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.resolvesAliases = false
-        panel.prompt = "选择备份"
+        panel.prompt = prompt
         return await chooseURL(panel)
     }
 

@@ -122,6 +122,24 @@ struct ViewTemplateTests {
         #expect(resolved.filter.text.isEmpty)
     }
 
+    @Test func selectedFieldsCaptureVisibleStandardColumnsAndRemovalKeepsLocalOverrides() throws {
+        let store = ViewTemplateStore(defaults: nil)
+        let view = FileViewConfiguration(kind: .grid, filter: .init(text: "private"),
+                                         listLayout: [.init(.attribute("private")), .init(.standard(.modified))])
+        let fields = FileViewOverrides.capture([.kind, .columns, .group], from: view)
+        #expect(fields == FileViewOverrides(kind: .grid, columns: [.modified], group: GroupSpec.none))
+        let template = try store.save(.init(name: "图片", fields: fields))
+        let data = try store.exportTemplate(template.id)
+        #expect(!String(decoding: data, as: UTF8.self).contains("private"))
+        let overrides = FileViewOverrides(columns: [])
+        try store.saveRule(.init(overrides: overrides, templateID: template.id), for: parent)
+        #expect(store.boundTemplate(for: child) == template)
+        try store.remove(template.id)
+        #expect(store.rule(for: parent) == DirectoryViewRule(overrides: overrides))
+        #expect(try store.importTemplate(data) == template)
+        #expect(store.boundTemplate(for: child) == nil)
+    }
+
     @Test func invalidImportsAndConflictsLeaveExistingTemplatesIntact() throws {
         let store = ViewTemplateStore(defaults: nil)
         let template = FileViewTemplate(name: "文件", fields: FileViewOverrides(kind: .list))
@@ -132,6 +150,11 @@ struct ViewTemplateTests {
         #expect(throws: ViewTemplateStore.Problem.duplicate) { try store.importTemplate(data) }
         #expect(throws: ViewTemplateStore.Problem.invalid) { try store.importTemplate(Data("invalid".utf8)) }
         var document = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let sameName = FileViewTemplate(name: " 文件 ", fields: FileViewOverrides(kind: .grid))
+        document["template"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sameName))
+        let conflict = try JSONSerialization.data(withJSONObject: document)
+        #expect(throws: ViewTemplateStore.Problem.duplicate) { try store.importTemplate(conflict) }
+        #expect(store.templates == [template])
         document["version"] = 99
         let future = try JSONSerialization.data(withJSONObject: document)
         #expect(throws: ViewTemplateStore.Problem.invalid) { try store.importTemplate(future) }
@@ -141,6 +164,27 @@ struct ViewTemplateTests {
         document["template"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(invalid))
         let bad = try JSONSerialization.data(withJSONObject: document)
         #expect(throws: ViewTemplateStore.Problem.invalid) { try store.importTemplate(bad) }
+        let filter = FileViewFilter(text: "(", syntax: FolioNameQuery.Syntax.regex.rawValue)
+        let malformed = FileViewTemplate(name: "异常", fields: FileViewOverrides(filter: filter))
+        document["template"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(malformed))
+        let badFilter = try JSONSerialization.data(withJSONObject: document)
+        #expect(throws: ViewTemplateStore.Problem.invalid) { try store.importTemplate(badFilter) }
+        let board = FileViewTemplate(name: "集合", fields: FileViewOverrides(kind: .board))
+        document["template"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(board))
+        let unsuitable = try JSONSerialization.data(withJSONObject: document)
+        #expect(throws: ViewTemplateStore.Problem.invalid) { try store.importTemplate(unsuitable) }
+        #expect(store.templates == [template])
+    }
+
+    @Test func sizeLimitIncludesExportEnvelopeAndProtectsExistingTemplates() throws {
+        let store = ViewTemplateStore(defaults: nil)
+        let template = try store.save(.init(name: "文字", fields: .init(kind: .grid)))
+        let original = try store.exportTemplate(template.id)
+        var oversized = template
+        oversized.fields.filter = .init(text: String(repeating: "x", count: ViewTemplateStore.maximumFileSize))
+        #expect(throws: ViewTemplateStore.Problem.tooLarge) { try store.save(oversized) }
+        let padded = original + Data(repeating: 32, count: ViewTemplateStore.maximumFileSize - original.count + 1)
+        #expect(throws: ViewTemplateStore.Problem.tooLarge) { try store.importTemplate(padded) }
         #expect(store.templates == [template])
     }
 
@@ -158,5 +202,10 @@ struct ViewTemplateTests {
         let template = FileViewTemplate(name: "文档", fields: FileViewOverrides(kind: .compact))
         #expect(throws: ViewTemplateStore.Problem.unreadable) { try damaged.save(template) }
         #expect(defaults.data(forKey: "FolioViewTemplates.v1") == original)
+        defaults.set("not data", forKey: "FolioViewTemplates.v1")
+        let wrongType = ViewTemplateStore(defaults: defaults)
+        #expect(!wrongType.isReadable)
+        #expect(throws: ViewTemplateStore.Problem.unreadable) { try wrongType.save(template) }
+        #expect(defaults.string(forKey: "FolioViewTemplates.v1") == "not data")
     }
 }

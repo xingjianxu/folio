@@ -72,7 +72,7 @@ struct BrowserViewMenu: View {
             }
             .sheet(isPresented: $adapting) {
                 if let browser = browser as? BrowserState, let directory = browser.adaptableDirectory {
-                    ViewAdaptationSettingsView(directory: directory.location, name: directory.name)
+                    ViewAdaptationSettingsView(browser: browser, directory: directory.location, name: directory.name)
                 }
             }
             .alert("另存视图", isPresented: $saving) {
