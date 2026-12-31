@@ -9,8 +9,31 @@ struct FileTableColumnTests {
     private func layout(_ browser: BrowserState, width: CGFloat, split: Bool = false) -> FileTableLayout {
         let enabled = browser.isArchiveListing ? browser.archiveListColumns : browser.viewConfiguration.listColumns
         let plan = BrowserListLayout(width: width, columns: enabled, split: split, automatic: browser.listLayout == nil,
-                                     flat: browser.flatOptions != nil, separatesFocus: false, horizontalOffset: 0)
+                                     flat: browser.flatOptions != nil, separatesFocus: browser.selectionMode.separatesFocus,
+                                     horizontalOffset: 0)
         return FileTableLayout(browser: browser, plan: plan, enabled: enabled)
+    }
+
+    @Test func automaticColumnsAdaptToThePaneAndManualWidthsCanOverflow() {
+        let browser = BrowserState(items: [])
+        let enabled = browser.viewConfiguration.listColumns
+        let split = layout(browser, width: 420, split: true).columns
+        #expect(split.map(\.field) == [.name, .file(.standard(.size)), .file(.standard(.kind)), .file(.standard(.modified))])
+        #expect(split.prefix(2).reduce(0) { $0 + $1.width } == 420)
+
+        let single = layout(browser, width: 420).columns
+        #expect(single.compactMap(\.fileColumn) == enabled)
+        #expect(single.prefix(3).reduce(0) { $0 + $1.width } == 420)
+        let wide = layout(browser, width: 750).columns
+        #expect(wide.compactMap(\.fileColumn) == enabled)
+        #expect(wide.reduce(0) { $0 + $1.width } == 750)
+
+        browser.listLayout = enabled
+        browser.listNameWidth = 240
+        let narrow = layout(browser, width: 300, split: true).columns
+        #expect(narrow.first == FileTableColumn(.name, 240))
+        #expect(narrow.compactMap(\.fileColumn) == enabled)
+        #expect(narrow.reduce(0) { $0 + $1.width } > 300)
     }
 
     @Test func automaticSplitDefersWithoutHidingThenKeepsManualWidths() throws {
@@ -19,8 +42,10 @@ struct FileTableColumnTests {
         let small = layout(browser, width: 420, split: true)
         #expect(small.columns.prefix(2).map(\.field) == [.name, .file(.standard(.size))])
         #expect(small.columns.prefix(2).reduce(0) { $0 + $1.width } == 420)
-        #expect(small.columns.count == 7)
+        #expect(small.columns.suffix(3).compactMap(\.fileColumn) == ArchiveColumn.columns)
         let wide = layout(browser, width: 960)
+        #expect(small.columns.count == wide.columns.count)
+        #expect(wide.columns.compactMap(\.fileColumn) == browser.archiveListColumns)
         #expect(wide.columns.reduce(0) { $0 + $1.width } == 960)
         var resized = small.columns
         resized[0].width += 40
@@ -96,20 +121,27 @@ struct FileTableColumnTests {
 
     @Test func nativeTableHasIndependentColumnsAndKeepsNameFirstWhenEmpty() throws {
         let browser = BrowserState(items: [])
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 220))
-        let table = BrowserOutline()
-        scroll.documentView = table
-        table.configure(multiple: true)
         let plan = layout(browser, width: 420, split: true)
         let display = NativeFileTable(browser: browser, viewport: BrowserViewport(), listing: browser.listing,
                                       items: [], groups: nil, outline: nil, label: "文件列表",
                                       metrics: .init(rowHeight: 20, spacing: 0), columns: plan) { _ in AnyView(EmptyView()) }
-        table.update(display)
-        scroll.layoutSubtreeIfNeeded()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 220),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: display.environment(SidebarGitBadges()))
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let table = try #require(display.viewport.table as? BrowserOutline)
         #expect(table.headerView is FileTableHeader)
         #expect(table.numberOfRows == 0)
         #expect(table.numberOfColumns == 4)
         #expect(table.hasColumnOverflow)
+        let scroll = try #require(table.enclosingScrollView)
+        let header = try #require(table.headerView?.superview as? NSClipView)
+        scroll.contentView.scroll(to: NSPoint(x: 80, y: 0))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        #expect(scroll.contentView.bounds.minX == 80)
+        #expect(header.bounds.minX == scroll.contentView.bounds.minX)
         #expect(table.outlineTableColumn === table.tableColumns.first)
         #expect(table.outlineView(table, shouldReorderColumn: 1, toColumn: -1))
         #expect(table.outlineView(table, shouldReorderColumn: 1, toColumn: 2))
@@ -122,8 +154,6 @@ struct FileTableColumnTests {
         #expect(table.displayedColumns[0].width == original[0].width + 40)
         #expect(table.displayedColumns.dropFirst() == original.dropFirst())
         #expect(table.outlineView(table, sizeToFitWidthOfColumn: 0) >= CGFloat(FileListColumn.nameWidths.lowerBound))
-        table.delegate = nil
-        table.dataSource = nil
     }
 
     @Test func flatAndRecentAdjustmentsEndWithTheirOwnSession() async throws {
@@ -135,8 +165,14 @@ struct FileTableColumnTests {
             browser.listNameWidth = 350
             browser.showFlat(FlatOptions())
             await browser.loadPending()
+            // The origin stays visible. Size and modification date move into
+            // the viewport as it widens, without dropping the deferred columns.
+            for (width, visible) in [(519, 2), (520, 3), (839, 3), (840, 4)] {
+                let columns = layout(browser, width: CGFloat(width)).columns
+                #expect(columns.map(\.field) == [.name, .origin, .file(.standard(.size)), .file(.standard(.modified))])
+                #expect(columns.prefix(visible).reduce(0) { $0 + $1.width } == width)
+            }
             let flat = layout(browser, width: 720)
-            #expect(flat.columns.map(\.field) == [.name, .origin, .file(.standard(.size)), .file(.standard(.modified))])
             var edited = flat.columns
             edited[0].width = 240
             edited.swapAt(1, 2)

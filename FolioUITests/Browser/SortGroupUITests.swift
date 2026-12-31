@@ -15,7 +15,6 @@ final class SortGroupUITests: XCTestCase {
         XCTAssertTrue(notes.exists)
         XCTAssertTrue(photoTen.exists)
 
-        // Open Sort & Group panel from the column header button.
         let panelButton = window.buttons["sortGroupButton"]
         XCTAssertTrue(panelButton.waitForExistence(timeout: 3))
         panelButton.click()
@@ -32,14 +31,17 @@ final class SortGroupUITests: XCTestCase {
         let moveUp = window.buttons["sortKeyUp.1"]
         XCTAssertTrue(moveUp.waitForExistence(timeout: 3))
         moveUp.click()
+        let primary = panel.buttons["sortKeyDirection.0"]
+        XCTAssertEqual(primary.label, "切换 大小 方向")
+        XCTAssertEqual(primary.value as? String, "降序")
+        XCTAssertEqual(panel.buttons["sortKeyDirection.1"].label, "切换 名称 方向")
         captureWindow(window, named: "T184 - 排序优先级面板调整")
 
         // Place null/empty-value group at top so it is visible immediately, then add extension grouping.
         let nullPicker = window.popUpButtons["groupNullPlacementPicker"]
-        if nullPicker.waitForExistence(timeout: 3) {
-            nullPicker.click()
-            app.menuItems["空值置顶"].click()
-        }
+        XCTAssertTrue(nullPicker.waitForExistence(timeout: 3), panel.debugDescription)
+        nullPicker.click()
+        app.menuItems["空值置顶"].click()
         let addGroup = window.menuButtons["addGroupKeyMenu"]
         XCTAssertTrue(addGroup.waitForExistence(timeout: 3))
         addGroup.click()
@@ -70,6 +72,13 @@ final class SortGroupUITests: XCTestCase {
         XCTAssertTrue(movSummaryText.contains("01:35"), "Expected duration rollup 01:35, got: \(movSummaryText)")
         XCTAssertTrue(nullToggle.waitForExistence(timeout: 5))
         XCTAssertTrue(nullSummary.exists)
+        let jpg = window.buttons["groupToggle.text:jpg"]
+        XCTAssertTrue(jpg.exists)
+        XCTAssertLessThan(nullToggle.frame.midY, jpg.frame.midY)
+        // Both photos are in the same group. Name order would put Photo 2 first.
+        let photoTwo = window.outlineRows.staticTexts["Photo 2.jpg"]
+        XCTAssertTrue(photoTwo.exists && photoTen.exists)
+        XCTAssertLessThan(photoTen.frame.midY, photoTwo.frame.midY)
         let nullSummaryBefore = (nullSummary.value as? String) ?? nullSummary.label
         captureWindow(window, named: "T184 - 扩展名分组与空值组")
 
@@ -99,6 +108,9 @@ final class SortGroupUITests: XCTestCase {
         XCTAssertTrue(nullToggle.waitForNonExistence(timeout: 3))
         XCTAssertFalse(window.staticTexts["groupedTotalSummary"].exists)
         XCTAssertTrue(readme.exists)
+        let report = window.outlineRows.staticTexts["Report.pdf"]
+        XCTAssertTrue(report.exists && notes.exists)
+        XCTAssertLessThan(report.frame.midY, notes.frame.midY)
     }
 
     @MainActor
