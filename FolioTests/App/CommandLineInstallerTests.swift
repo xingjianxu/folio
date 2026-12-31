@@ -48,9 +48,9 @@ final class CommandLineInstallerTests {
     }
 
     @Test func upgradesOriginalUnmarkedCopy() throws {
-        let bundled = try #require(Bundle.main.url(forResource: "folio", withExtension: "sh"))
+        let original = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "CommandLineFixtures/folio-107.sh")
         try files.createDirectory(at: command.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(contentsOf: bundled).write(to: command)
+        try Data(contentsOf: original).write(to: command)
         try launch()
         #expect(try Data(contentsOf: command) == script)
         #expect(files.isExecutableFile(atPath: command.path))
