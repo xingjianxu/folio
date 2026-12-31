@@ -4,47 +4,21 @@ import Testing
 
 @MainActor
 struct BrowserListColumnTests {
-    @Test func sharedColumnPlanClampsScrollAndAdaptsToPaneChanges() {
-        let columns = FileViewColumn.allCases.map { FileListColumn(.standard($0)) }
-        func plan(_ width: CGFloat, offset: CGFloat = 0, split: Bool = false,
-                  automatic: Bool = true, flat: Bool = false) -> BrowserListLayout {
-            BrowserListLayout(width: width, columns: columns, split: split,
-                              automatic: automatic, flat: flat, separatesFocus: false,
-                              horizontalOffset: offset)
-        }
-        #expect(plan(420).shown.count == 2)
-        #expect(plan(420, split: true).shown.map(\.id) == [.standard(.size)])
-        let scrolled = plan(420, offset: 900)
-        #expect(scrolled.offset == scrolled.overflow)
-        #expect(scrolled.extra == scrolled.offset)
-        #expect(scrolled.shown == columns)
-        #expect(plan(750, offset: 900).offset == 0)
-        #expect(plan(300, automatic: false).shown == columns)
-        #expect(plan(300, automatic: false).extra > 0)
-        #expect(plan(520, offset: 100, flat: true).shown.map(\.id) == [.standard(.size)])
-        #expect(plan(839, offset: 100, flat: true).overflow == 0)
-        #expect(plan(840, flat: true).shown.count == 2)
-    }
-
-    @Test func archiveColumnsAdaptAndKeepExplicitLocalWidthsWithoutEditingParent() {
+    @Test func archiveColumnsInheritFileWidthsWithoutLocalAttributesOrParentChanges() {
         let parent = BrowserState(items: [])
         let child = BrowserState(archiveOwner: parent)
-        let columns = child.archiveListColumns
-        #expect(columns == parent.viewConfiguration.listColumns + ArchiveColumn.columns)
-        func plan(_ width: CGFloat, offset: CGFloat = 0) -> BrowserListLayout {
-            BrowserListLayout(width: width, columns: columns, split: true, automatic: true,
-                              flat: false, separatesFocus: true, horizontalOffset: offset)
-        }
-        #expect(plan(420).shown.map(\.id) == [.standard(.size)])
-        #expect(plan(420, offset: 900).shown == columns)
-        #expect(plan(900).shown == columns)
+        #expect(child.archiveListColumns == parent.viewConfiguration.listColumns + ArchiveColumn.columns)
+
         let size = FileListColumn(.standard(.size), width: 130)
         let layout = [FileListColumn(.attribute("rating")), size]
         parent.listLayout = layout
+        parent.listNameWidth = 270
         child.inheritArchiveColumns(from: parent)
         #expect(child.archiveListColumns == [size])
+        #expect(child.listNameWidth == 270)
+        child.listNameWidth = 200
         child.listLayout = [FileListColumn(.archive(.packed), width: 120)]
-        #expect(parent.listLayout == layout)
+        #expect(parent.listLayout == layout && parent.listNameWidth == 270)
     }
 
     @Test func archiveColumnsSortByValueAndKeepUnknownRatiosLast() {

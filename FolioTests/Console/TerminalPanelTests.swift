@@ -34,8 +34,9 @@ struct TerminalPanelTests {
             #expect(a.id != b.id)
             a.screen.resize(cols: 60, rows: 12)
             b.screen.resize(cols: 90, rows: 21)
-            #expect(a.input(Data("echo Alpha; stty size\n".utf8)))
-            #expect(b.input(Data("echo Beta; stty size\n".utf8)))
+            // Only the executed commands produce the contiguous output markers.
+            #expect(a.input(Data("echo Al''pha; stty size\n".utf8)))
+            #expect(b.input(Data("echo Be''ta; stty size\n".utf8)))
             try await wait(a) { text(a).contains("12 60") && text(b).contains("21 90") }
             #expect(!text(a).contains("Beta") && !text(b).contains("Alpha"))
             panel.hide(in: layout)
@@ -73,15 +74,15 @@ struct TerminalPanelTests {
             #expect(screen.selectedRange().location == 2)
             screen.unmarkText()
             #expect(!screen.hasMarkedText())
-            screen.insertText("echo ", replacementRange: empty)
+            screen.insertText("echo ime:''", replacementRange: empty)
             screen.setMarkedText("zhong", selectedRange: NSRange(location: 5, length: 0), replacementRange: empty)
             screen.insertText(NSAttributedString(string: "中文"), replacementRange: empty)
             #expect(!screen.hasMarkedText())
             #expect(shell.input(Data("\n".utf8)))
-            try await wait(shell) { text(shell).contains("中文") }
+            try await wait(shell) { text(shell).split(separator: "\n").contains("ime:中文") }
             #expect(!text(shell).contains("zhong"))
-            #expect(shell.input(Data("stty -echo; printf 'split=\\344'; read x; printf '\\270\\255'; exit 7\n".utf8)))
-            try await wait(shell) { text(shell).components(separatedBy: "split=").count == 3 }
+            #expect(shell.input(Data("stty -echo; printf 'spl''it=\\344'; read x; printf '\\270\\255'; exit 7\n".utf8)))
+            try await wait(shell) { text(shell).contains("split=") }
             #expect(shell.id == id)
             #expect(shell.input(Data([10])))
             try await wait(shell) { shell.state == .ended("已退出（7）") }
@@ -232,7 +233,7 @@ extension TerminalPanelTests {
             let item = try #require(browser.visibleItems.first { $0.name == name }?.resource)
             let files = TransferSources(sources: [.reference(try SavedResource(item))])
             let child = try #require(browser.visibleItems.first { $0.kind == .directory }?.destination)
-            #expect(shell.input(Data("head -n 1\n".utf8)))
+            #expect(shell.input(Data("head -n 1 | tr a-z A-Z\n".utf8)))
             try await wait(shell) { shell.prompt?.directory.isEmpty == true }
             browser.navigate(to: child)
             await browser.loadPending()
@@ -241,7 +242,7 @@ extension TerminalPanelTests {
             let ignored = try await shell.insert(files, at: first.prompt)
             #expect(!ignored && shell.prompt?.directory.isEmpty == true)
             #expect(shell.input(Data("only-me\n".utf8)))
-            try await wait(shell) { shell.prompt?.directory == first.directory && text(shell).contains("only-me") }
+            try await wait(shell) { shell.prompt?.directory == first.directory && text(shell).contains("ONLY-ME") }
             await sync()
             try await wait(shell) { shell.prompt?.fromEdit == true }
             let prompt = try #require(shell.prompt)

@@ -158,12 +158,24 @@ final class FileOutlineUITests: XCTestCase {
         XCTAssertTrue(rows.containing(.staticText, identifier: "leaf.txt").firstMatch.isSelected)
         XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("已选 7 项，共 7 项") == true,
                       window.debugDescription)
-        XCUIElement.perform(withKeyModifiers: .command) { design.click() }
+        // Command-click opens a directory in a new tab. Invert a single
+        // selection to exclude just the parent while keeping its descendants.
+        let tabs = window.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
+        ))
+        let original = tabs.firstMatch.identifier
+        design.click()
+        XCTAssertEqual(rows.matching(NSPredicate(format: "selected == YES")).count, 1)
+        app.menuBars.menuBarItems["浏览"].click()
+        app.menuBars.menuItems["反选"].click()
+        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("已选 6 项，共 7 项") == true)
         XCTAssertTrue(rows.containing(.staticText, identifier: "leaf.txt").firstMatch.isSelected)
         XCTAssertFalse(rows.containing(.staticText, identifier: "Design").firstMatch.isSelected)
         XCUIElement.perform(withKeyModifiers: .option) { disclosure.click() }
         XCTAssertTrue(photos.waitForNonExistence(timeout: 4))
         XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("已选 3 项，共 4 项") == true)
+        XCTAssertEqual(tabs.count, 1)
+        XCTAssertEqual(tabs.firstMatch.identifier, original)
     }
 
     func testDragTwoNestedFilesToExpandedFolder() throws {

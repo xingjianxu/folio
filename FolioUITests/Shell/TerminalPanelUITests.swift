@@ -3,12 +3,27 @@ import XCTest
 
 @MainActor
 final class TerminalPanelUITests: XCTestCase {
+    private func terminal(containing text: String, in window: XCUIElement) -> XCUIElement {
+        let matches = NSPredicate(format: "identifier == 'terminalScreen' AND value CONTAINS %@", text)
+        return window.textViews.matching(matches).firstMatch
+    }
+
+    // Accessibility exposes each display row separately, including wrapped paths.
+    private func checkWrappedPath(_ text: String, on screen: XCUIElement, line: UInt = #line) {
+        let match = NSPredicate { _, _ in
+            (screen.value as? String ?? "").replacingOccurrences(of: "\n", with: "").contains(text)
+        }
+        let expected = XCTNSPredicateExpectation(predicate: match, object: screen)
+        XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed,
+                       "期望 \(text)，终端输出 \(String(describing: screen.value))", line: line)
+    }
+
     func testInputPasteSwitchCollapseAndEndASeparateShell() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
         try Data().write(to: fixture.directory.appending(path: "Keep.txt"))
-        let app = fixture.launch(arguments: ["-FolioTestTerminal"])
+        let app = fixture.launch()
         defer {
             if app.state == .runningForeground { app.typeKey("q", modifierFlags: .command) }
             if !app.wait(for: .notRunning, timeout: 5) { app.terminate() }
@@ -20,7 +35,7 @@ final class TerminalPanelUITests: XCTestCase {
 
         let screen = window.descendants(matching: .any)["terminalScreen"]
         func check(_ text: String) {
-            let result = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", text)).firstMatch
+            let result = terminal(containing: text, in: window)
             XCTAssertTrue(result.waitForExistence(timeout: 5), "终端输出 \(String(describing: screen.value))")
             XCTAssertFalse(window.staticTexts["filterQuery"].exists, "终端输入触发文件过滤")
             XCTAssertTrue(row.exists, "列表丢失文件行，终端输出 \(text)")
@@ -29,12 +44,13 @@ final class TerminalPanelUITests: XCTestCase {
         window.buttons["toggleTerminal"].click()
         XCTAssertTrue(screen.waitForExistence(timeout: 5), window.debugDescription)
         screen.click()
-        app.typeText("echo first")
+        // Split the marker so the echoed input cannot satisfy the output check.
+        app.typeText("echo fir''st")
         app.typeKey(.return, modifierFlags: [])
         check("first")
         let board = NSPasteboard.general
         board.clearContents()
-        XCTAssertTrue(board.setString("echo 中文", forType: .string))
+        XCTAssertTrue(board.setString("echo 中''文", forType: .string))
         app.typeKey("v", modifierFlags: .command)
         app.typeKey(.return, modifierFlags: [])
         check("中文")
@@ -44,7 +60,7 @@ final class TerminalPanelUITests: XCTestCase {
 
         window.buttons["newTerminal"].click()
         screen.click()
-        app.typeText("echo second")
+        app.typeText("echo sec''ond")
         app.typeKey(.return, modifierFlags: [])
         check("second")
         XCTAssertFalse((screen.value as? String)?.contains("first") == true, "新会话保留了原标签输入")
@@ -61,16 +77,7 @@ final class TerminalPanelUITests: XCTestCase {
         screen.click()
         app.typeText("echo BEGIN-$PWD-END")
         app.typeKey(.return, modifierFlags: [])
-        // Accessibility wraps long paths at the terminal width.
-        let expected = "BEGIN-\(fixture.directory.path)-END"
-        func output() -> String {
-            (screen.value as? String ?? "").replacingOccurrences(of: "\n", with: "")
-        }
-        let deadline = Date().addingTimeInterval(5)
-        while !output().contains(expected), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        }
-        XCTAssertTrue(output().contains(expected), "终端输出 \(output())")
+        checkWrappedPath("BEGIN-\(fixture.directory.path)-END", on: screen)
         captureWindow(window, named: "T131 展开第二个会话，原输出与工作目录仍在")
         row.click()
         app.typeText("Keep")
@@ -88,7 +95,7 @@ extension TerminalPanelUITests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         try Data().write(to: folder.appending(path: "Inside.txt"))
         try Data("file-value\n".utf8).write(to: fixture.directory.appending(path: name))
-        let app = fixture.launch(arguments: ["-FolioTestTerminal"])
+        let app = fixture.launch()
         defer {
             if app.state == .runningForeground { app.typeKey("q", modifierFlags: .command) }
             if !app.wait(for: .notRunning, timeout: 5) { app.terminate() }
@@ -97,7 +104,7 @@ extension TerminalPanelUITests {
         let rows = window.outlineRows.staticTexts
         let screen = window.descendants(matching: .any)["terminalScreen"]
         func check(_ text: String) {
-            let result = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", text)).firstMatch
+            let result = terminal(containing: text, in: window)
             XCTAssertTrue(result.waitForExistence(timeout: 6), "终端输出 \(String(describing: screen.value))")
         }
         func run(_ text: String) {
@@ -113,9 +120,9 @@ extension TerminalPanelUITests {
         check("READY")
         rows["Nested"].doubleClick()
         XCTAssertTrue(rows["Inside.txt"].waitForExistence(timeout: 5))
-        run("pwd")
-        check("/Nested")
-        captureWindow(window, named: "T132 浏览栏进入子目录后终端 pwd")
+        run("echo BEGIN-$PWD-END")
+        checkWrappedPath("BEGIN-\(folder.path)-END", on: screen)
+        captureWindow(window, named: "T132 浏览栏进入子目录后终端工作目录")
         run("cd ..")
         XCTAssertTrue(rows[name].waitForExistence(timeout: 5), window.debugDescription)
         screen.click()
@@ -125,7 +132,7 @@ extension TerminalPanelUITests {
             forDuration: 0.2, thenDragTo: screen.coordinate(withNormalizedOffset: center),
             withVelocity: .slow, thenHoldForDuration: 0.5
         )
-        check("notes.txt'")
+        checkWrappedPath("cat '\(fixture.directory.path)/Sam'\\''s notes.txt'", on: screen)
         XCTAssertFalse((screen.value as? String)?.contains("file-value") == true)
         captureWindow(window, named: "T132 终端 cd 返回父目录，拖入文件名只插入转义文本")
         app.typeKey(.return, modifierFlags: [])
@@ -155,7 +162,7 @@ extension TerminalPanelUITests {
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
         try fixture.start()
-        let app = fixture.launch(arguments: ["-FolioTestTerminal", "--test-quit-confirmation"])
+        let app = fixture.launch(arguments: ["--test-quit-confirmation"])
         defer { if app.state != .notRunning { app.terminate() } }
         let window = app.windows.firstMatch
         let newTerminal = window.buttons["toggleTerminal"]
@@ -175,7 +182,7 @@ extension TerminalPanelUITests {
         screen.click()
         app.typeText("echo value=$folio_test")
         app.typeKey(.return, modifierFlags: [])
-        let result = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "value=preserved")).firstMatch
+        let result = terminal(containing: "value=preserved", in: window)
         XCTAssertTrue(result.waitForExistence(timeout: 5), "取消退出后输出 \(String(describing: screen.value))")
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "未显示确认退出窗口")
@@ -199,14 +206,15 @@ extension TerminalPanelUITests {
         let first = window.buttons["terminalTab-1"]
         let second = window.buttons["terminalTab-2"]
         XCTAssertTrue(window.outlineRows.staticTexts["Keep.txt"].waitForExistence(timeout: 8))
+        app.menuBars.menuBarItems["测试窗口宽度"].click()
+        app.menuItems["重置窗口大小"].click()
         XCTAssertEqual(window.buttons.matching(identifier: "toggleTerminal").count, 1)
         app.typeKey("`", modifierFlags: .control)
         XCTAssertTrue(first.waitForExistence(timeout: 5), window.debugDescription)
         XCTAssertTrue(screen.waitForExistence(timeout: 5))
-        app.typeText("echo ready")
+        app.typeText("echo rea''dy")
         app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(window.textViews.matching(NSPredicate(format: "value CONTAINS 'ready'"))
-            .firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(terminal(containing: "ready", in: window).waitForExistence(timeout: 5))
         app.typeKey("`", modifierFlags: [.control, .shift])
         XCTAssertTrue(second.waitForExistence(timeout: 5))
         XCTAssertFalse((screen.value as? String)?.contains("ready") == true)
@@ -235,9 +243,12 @@ extension TerminalPanelUITests {
         XCTAssertEqual(panelHeight, total / 3, accuracy: 12, "初次展开约占文件区三分之一")
         let horizontal = try XCTUnwrap(window.splitters.allElementsBoundByIndex.first { $0.frame.width > $0.frame.height })
         let handle = horizontal.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5))
-        handle.click(forDuration: 0.2, thenDragTo: handle.withOffset(CGVector(dx: 0, dy: -60)))
-        XCTAssertGreaterThan(screen.frame.height, height + 20, window.debugDescription)
+        // AppKit can consume part of the first drag while tracking the thin divider.
+        for _ in 0..<2 where screen.frame.height <= height + 20 {
+            handle.click(forDuration: 0.2, thenDragTo: handle.withOffset(CGVector(dx: 0, dy: -60)))
+        }
         let resized = screen.frame.height
+        XCTAssertGreaterThan(resized, height + 20, "拖动分隔线后终端应增高")
         toggle.click()
         XCTAssertTrue(screen.waitForNonExistence(timeout: 4), "面板仍然可见")
         toggle.click()
@@ -284,9 +295,9 @@ extension TerminalPanelUITests {
         toggle.click()
         XCTAssertTrue(screen.waitForExistence(timeout: 5))
         screen.click()
-        app.typeText("echo first-window")
+        app.typeText("echo first-''window")
         app.typeKey(.return, modifierFlags: [])
-        let original = front.textViews.matching(NSPredicate(format: "value CONTAINS 'first-window'")).firstMatch
+        let original = terminal(containing: "first-window", in: front)
         XCTAssertTrue(original.waitForExistence(timeout: 5), String(describing: screen.value))
         file.click() // Browser menu commands are disabled while the terminal has focus.
         createSpace("Studio", in: app)
