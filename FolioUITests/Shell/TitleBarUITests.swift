@@ -56,6 +56,13 @@ final class TitleBarUITests: XCTestCase {
         let bar = window.toolbars.firstMatch
         let first = bar.buttons["设计"]
         XCTAssertTrue(first.waitForExistence(timeout: 8))
+        // The first two legacy groups each had a different single placement.
+        for name in ["设计", "项目"] {
+            let bookmark = bar.buttons[name]
+            XCTAssertTrue(bookmark.waitForExistence(timeout: 3))
+            let rowID = bookmark.identifier.replacingOccurrences(of: "favorite.toolbar.", with: "favorite.row.")
+            XCTAssertTrue(window.buttons[rowID].waitForExistence(timeout: 3))
+        }
         resizeWindow(window, toWidth: 900)
         defer { resizeWindow(window, toWidth: 720) }
         let files = window.outlines.firstMatch
@@ -104,9 +111,9 @@ final class TitleBarUITests: XCTestCase {
     }
 
     private func seedBookmarks(_ names: [String], in fixture: LiveBrowserFixture) throws {
-        let entries: [[String: Any]] = names.map { name in
+        let entries: [[String: Any]] = names.enumerated().map { index, name in
             ["id": UUID().uuidString, "target": ["group": [String: String]()], "name": name,
-             "placements": ["toolbar"], "isUnavailable": false]
+             "placements": [index.isMultiple(of: 2) ? "sidebar" : "toolbar"], "isUnavailable": false]
         }
         try JSONSerialization.data(withJSONObject: ["version": 1, "entries": entries])
             .write(to: fixture.data.appending(path: "favorites.json"))

@@ -24,7 +24,6 @@ struct FavoriteStoreTests {
         let store = try FavoriteStore(url: url)
         var group = Favorite(.group, name: "项目")
         group.workspaceID = UUID()
-        group.placements = [.sidebar, .toolbar]
         let folder = Favorite(.group, name: "项目", in: group.id)
         let file = resource(Data([47, 255]), directory: false)
         var favorite = Favorite(.file(try SavedResource(file)), name: "封面", in: folder.id)
@@ -51,32 +50,38 @@ struct FavoriteStoreTests {
         #expect(try FavoriteStore(url: url).entries == [app])
     }
 
-    @Test func legacyPanelOnlyFavoritesMoveToSidebarWithoutChangingOtherPlacements() throws {
+    @Test func legacyPlacementsShareOneListWithoutRewritingOnOpenOrDuplicatingDirectories() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         var group = Favorite(.group, name: "项目")
         group.workspaceID = UUID()
         let child = Favorite(.command("reverseSort"), name: "排序", in: group.id)
-        var bookmark = Favorite(.group, name: "书签")
-        bookmark.placements = [.toolbar]
-        var shared = Favorite(.group, name: "共享")
-        shared.placements = [.sidebar, .toolbar]
-        let expected = [group, child, bookmark, shared]
+        let reference = try SavedResource(resource(Data("/Album".utf8)))
+        let bookmark = Favorite(.location(reference), name: "相册")
+        let sidebar = Favorite(.location(try SavedResource(resource(Data("/Draft".utf8)))), name: "草稿")
+        let shared = Favorite(.group, name: "共享")
+        let expected = [group, child, bookmark, sidebar, shared]
         let encoded = try JSONEncoder().encode(expected)
         var entries = try #require(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
         entries[0]["placements"] = ["floating"]
-        entries[2]["placements"] = ["floating", "toolbar"]
-        entries[3]["placements"] = ["sidebar", "floating", "toolbar"]
+        entries[2]["placements"] = ["toolbar"]
+        entries[3]["placements"] = ["sidebar"]
+        entries[4]["placements"] = ["sidebar", "floating", "toolbar"]
         let data = try JSONSerialization.data(withJSONObject: ["version": 1, "entries": entries])
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try data.write(to: url)
 
         let store = try FavoriteStore(url: url)
         #expect(store.entries == expected)
-        #expect(store.rows(at: .sidebar).map(\.entry) == [group, child, shared])
-        #expect(store.rows(at: .toolbar).map(\.entry) == [bookmark, shared])
+        #expect(store.rows().map(\.entry) == expected)
+        let space = SpaceConfiguration()
+        #expect(store.rows(space: space).map(\.entry) == [bookmark, sidebar, shared])
+        try store.add([FavoriteResource(saved: reference, name: "相册")], in: space)
+        try store.drop(.directory(reference, name: "相册"), into: nil, before: sidebar.id, space: space)
         #expect(try Data(contentsOf: url) == data)
         try store.update(group)
-        #expect(try !String(contentsOf: url, encoding: .utf8).contains("floating"))
+        let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let rewritten = try #require(saved["entries"] as? [[String: Any]])
+        #expect(rewritten.allSatisfy { $0["placements"] as? [String] == ["sidebar", "toolbar"] })
         #expect(try FavoriteStore(url: url).entries == expected)
 
         entries[0]["placements"] = ["floating", "unknown"]
@@ -92,8 +97,7 @@ struct FavoriteStoreTests {
             let version = 1
             let entries: [Favorite]
         }
-        var group = Favorite(.group, name: "项目")
-        group.placements = [.sidebar, .toolbar]
+        let group = Favorite(.group, name: "项目")
         let first = Favorite(.location(try SavedResource(resource(Data("/Album".utf8)))), name: "相册", in: group.id)
         let last = Favorite(.file(try SavedResource(resource(Data("/Draft".utf8), directory: false))),
                             name: "草稿", in: group.id)
@@ -104,9 +108,7 @@ struct FavoriteStoreTests {
         try data.write(to: url)
 
         let store = try FavoriteStore(url: url)
-        for placement in Favorite.Placement.allCases {
-            #expect(store.rows(at: placement).map(\.entry) == [group, first, last])
-        }
+        #expect(store.rows().map(\.entry) == [group, first, last])
         #expect(throws: FavoriteStore.Failure.invalidTarget) { try store.add(separator) }
         #expect(try Data(contentsOf: url) == data)
         try store.move(last.id, into: group.id, before: first.id)
@@ -199,12 +201,10 @@ extension FavoriteStoreTests {
     @Test func sidebarDropsKeepParentOrderAndReferenceIdentityOnReload() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try FavoriteStore(url: url)
-        var hidden = Favorite(.group, name: "工具栏")
-        hidden.placements = [.toolbar]
         let parent = Favorite(.group, name: "作品")
         let child = Favorite(.group, name: "封面", in: parent.id)
         let item = Favorite(.command("reverseSort"), name: "排序", in: child.id)
-        for entry in [hidden, parent, child, item] { try store.add(entry) }
+        for entry in [parent, child, item] { try store.add(entry) }
         let source = try SavedResource(resource(Data("/Album".utf8)))
         let drag = FavoriteDrag.directory(source, name: "Album")
         try store.drop(drag, into: child.id, before: item.id)
@@ -212,14 +212,14 @@ extension FavoriteStoreTests {
         let favorite = try #require(store.children(of: child.id).first)
         #expect(favorite.target == .location(source))
         #expect(store.children(of: child.id) == [favorite, item])
-        #expect(store.sidebarRows(collapsed: [child.id]).map(\.id) == [parent.id, child.id])
-        #expect(store.sidebarRows(collapsed: []).map(\.depth) == [0, 1, 2, 2])
+        #expect(store.rows(collapsed: [child.id]).map(\.id) == [parent.id, child.id])
+        #expect(store.rows().map(\.depth) == [0, 1, 2, 2])
         #expect(throws: FavoriteStore.Failure.invalidTree) {
             try store.drop(.favorite(parent.id), into: child.id)
         }
         try store.drop(.favorite(favorite.id), into: nil, before: parent.id)
         let restored = try FavoriteStore(url: url)
-        #expect(restored.sidebarRows(collapsed: []).map(\.id) == [favorite.id, parent.id, child.id, item.id])
+        #expect(restored.rows().map(\.id) == [favorite.id, parent.id, child.id, item.id])
         #expect(restored.children(of: child.id) == [item])
     }
 
@@ -267,7 +267,7 @@ extension FavoriteStoreTests {
         try store.drop(drag, into: nil, space: two)
         let restored = try FavoriteStore(url: url)
         func rows(_ space: SpaceConfiguration) -> [String] {
-            restored.sidebarRows(collapsed: [], space: space).map(\.entry.name)
+            restored.rows(space: space).map(\.entry.name)
         }
         #expect(rows(one) == ["组", "排序", "Draft"])
         #expect(rows(two) == ["Draft"])

@@ -36,11 +36,15 @@ final class FavoriteViewsUITests: XCTestCase {
         app.menuItems["收藏当前目录"].click()
         artwork.rightClick()
         app.menuItems["收藏"].click()
-        for name in ["Fixture", "Artwork"] {
-            let favorite = row(name, in: window)
+        for surface in ["row", "toolbar"] {
+            let favorite = row("Artwork", at: surface, in: window)
             XCTAssertTrue(favorite.waitForExistence(timeout: 3))
             favorite.rightClick()
-            app.menuItems["显示在标题栏"].click()
+            XCTAssertTrue(app.menuItems["从收藏夹移除"].waitForExistence(timeout: 3))
+            XCTAssertTrue(app.menuItems["仅在当前工作空间显示"].exists)
+            XCTAssertFalse(app.menuItems["显示在侧边栏"].exists)
+            XCTAssertFalse(app.menuItems["显示在标题栏"].exists)
+            app.typeKey(.escape, modifierFlags: [])
         }
 
         // Sample the background above the label, away from icons and rounded corners.
@@ -108,10 +112,14 @@ final class FavoriteViewsUITests: XCTestCase {
         let group = row("Design", in: window)
         XCTAssertTrue(group.waitForExistence(timeout: 4))
         group.rightClick()
+        XCTAssertTrue(app.menuItems["收藏当前目录"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.menuItems["显示在侧边栏"].exists)
+        XCTAssertFalse(app.menuItems["显示在标题栏"].exists)
+        XCTAssertFalse(app.menuItems["显示在快速收藏"].exists)
         app.menuItems["收藏当前目录"].click()
         let toolbar = row("Fixture", at: "toolbar", in: window)
         XCTAssertTrue(row("Fixture", in: window).waitForExistence(timeout: 3))
-        XCTAssertFalse(toolbar.exists)
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 3))
         window.buttons["newCollection"].click()
         let name = app.textFields["collectionName"]
         XCTAssertTrue(name.waitForExistence(timeout: 4))
@@ -123,13 +131,8 @@ final class FavoriteViewsUITests: XCTestCase {
         app.menuItems["收藏当前集合"].click()
         let album = row("Album", in: window)
         XCTAssertTrue(album.waitForExistence(timeout: 4))
-        captureWindow(window, named: "T254 默认仅侧栏显示分组")
-        group.rightClick()
-        XCTAssertTrue(app.menuItems["显示在侧边栏"].exists)
-        XCTAssertFalse(app.menuItems["显示在快速收藏"].exists)
-        app.menuItems["显示在标题栏"].click()
-        XCTAssertTrue(toolbar.waitForExistence(timeout: 4), window.debugDescription)
         let toolbarAlbum = row("Album", at: "toolbar", in: window)
+        XCTAssertTrue(toolbarAlbum.waitForExistence(timeout: 4), window.debugDescription)
         let bar = window.toolbars.firstMatch
         let first = row("Design", at: "toolbar", in: bar)
         captureWindow(window, named: "书签宽窗")
