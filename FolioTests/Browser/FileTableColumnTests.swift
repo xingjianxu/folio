@@ -10,8 +10,7 @@ struct FileTableColumnTests {
                         store: SavedViewStore = .shared) -> FileTableLayout {
         let enabled = browser.isArchiveListing ? browser.archiveListColumns : browser.viewConfiguration.listColumns
         let plan = BrowserListLayout(width: width, columns: enabled, split: split, automatic: browser.listLayout == nil,
-                                     flat: browser.flatOptions != nil, separatesFocus: browser.selectionMode.separatesFocus,
-                                     horizontalOffset: 0)
+                                     flat: browser.flatOptions != nil)
         return FileTableLayout(browser: browser, plan: plan, enabled: enabled, store: store)
     }
 

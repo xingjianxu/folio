@@ -2,8 +2,22 @@ import Foundation
 import Observation
 
 extension Favorite.Target {
+    // Preserve old records on round trips without launching anything from saved data.
+    var unsupported: Bool {
+        switch self {
+        case .application, .url, .command: true
+        default: false
+        }
+    }
+
+    func matchesFile(_ file: FolioResource?) -> Bool {
+        guard case let .file(saved) = self, let file else { return false }
+        return saved.matches(file) && file.address.local.kind == .file && file.capabilities.read
+    }
+
     var symbol: String {
         switch self {
+        case .application, .url, .command: "nosign"
         case .group: "folder.fill"
         case .file: "doc"
         case .search(_, nil): "magnifyingglass"
@@ -56,12 +70,16 @@ final class FavoritePresentation {
 
     func open(_ entry: Favorite, in browser: BrowserState, space: SpaceConfiguration,
               store: FavoriteStore, commands: CommandPresentation) {
+        guard store.contains(entry, in: space) else { return }
+        guard !entry.target.unsupported else {
+            message = "当前版本不支持打开此类旧版收藏。可以保留或移除此收藏。"
+            return
+        }
         let navigation = FavoriteNavigation(entry: entry, space: space, store: store, presentation: self)
         guard let source = browser.localFiles?.context.source else {
             message = "资料库尚未就绪。"
             return
         }
-        guard store.contains(entry, in: space) else { return }
         do {
             if case .file = entry.target {
                 Task { await navigation.revealFile(in: browser) }
@@ -104,7 +122,7 @@ struct FavoriteNavigation {
         let file = try? await files.context.information.resource(saved.reference)
         guard !Task.isCancelled, store.contains(entry, in: space), browser.currentLocation == location,
               browser.requestID == request, browser.archive === archive else { return }
-        guard let file, saved.matches(file), file.address.local.kind == .file, file.capabilities.read,
+        guard let file, entry.target.matchesFile(file),
               browser.locateReferencedResource(file) else { return failed() }
         browser.archive = nil
         try? store.setUnavailable(false, for: entry.id)

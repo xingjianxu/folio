@@ -3,7 +3,6 @@ import SwiftUI
 struct BreadcrumbBar: View {
     let browser: BrowserState
     @Binding var edit: PathEdit?
-    @Environment(PaneLayout.self) private var layout: PaneLayout?
     @Environment(SpaceSwitcher.self) private var spaces: SpaceSwitcher?
     @Environment(TagSession.self) private var tags: TagSession?
     @State private var siblingTarget: BrowserLocation?
@@ -92,7 +91,6 @@ struct BreadcrumbBar: View {
             // After a split or resize the trailing path and edit target must stay visible.
             .id(geometry.size.width)
             .clipShape(Capsule())
-            #if os(macOS)
             .overlayPreferenceValue(BreadcrumbBounds.self) { anchors in
                 GeometryReader { bar in
                     BreadcrumbMenu(frames: anchors.mapValues { bar[$0] }) { location in
@@ -102,7 +100,6 @@ struct BreadcrumbBar: View {
                     .accessibilityHidden(true)
                 }
             }
-            #endif
         }
     }
 
@@ -182,7 +179,6 @@ struct BreadcrumbBar: View {
         }
         .accessibilityLabel(title)
         .help(path.text(through: place))
-        #if os(macOS)
         .background {
             if browser.isLive, index == nil {
                 NavigationDrop(browser: browser, target: .path(place.location))
@@ -190,11 +186,9 @@ struct BreadcrumbBar: View {
             }
         }
         .anchorPreference(key: BreadcrumbBounds.self, value: .bounds) { [place.location: $0] }
-        #endif
         .accessibilityIdentifier(index.map { "archiveBreadcrumb.\($0)" } ?? "breadcrumb.\(place.location.id)")
     }
 
-    #if os(macOS)
     func menu(for place: BreadcrumbPath.Place, path: BreadcrumbPath,
               shortcuts: MenuShortcuts? = .current) -> ContextMenuButtons {
         let active = shortcuts?.context.browser === browser ? shortcuts : nil
@@ -226,7 +220,6 @@ struct BreadcrumbBar: View {
             }
         }
     }
-    #endif
 }
 
 private struct SiblingPicker: View {
@@ -267,12 +260,8 @@ private struct SiblingPicker: View {
                                     }
                                 } label: {
                                     Label { Text(verbatim: sibling.place.name) } icon: {
-                                        #if os(macOS)
                                         let icon = SystemFileIcons.shared.icon(forDirectory: sibling.resource, cachedOnly: true)
                                         Image(nsImage: icon).renderingMode(.original).fileIconSize()
-                                        #else
-                                        Image(systemName: "folder").fileIconSize()
-                                        #endif
                                     }
                                     .lineLimit(1)
                                     .truncationMode(.middle)

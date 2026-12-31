@@ -97,7 +97,6 @@ struct FileActionPlan: ModelValue {
         set { _name = newValue }
     }
     var hasName: Bool { _name != nil }
-    mutating func clearName() { _name = nil }
     var relativePaths: [String] = .init()
     private var _initialContent: Data?
     var initialContent: Data {
@@ -126,30 +125,6 @@ struct FolioQueueChange: ModelValue {
     var version: UInt64 = 0
     var jobID: String = ""
     var edit: FolioQueueChange.Edit? = nil
-    var parallelism: UInt32 {
-        get { if case .parallelism(let value) = edit { return value }; return 0 }
-        set { edit = .parallelism(newValue) }
-    }
-    var manual: Bool {
-        get { if case .manual(let value) = edit { return value }; return false }
-        set { edit = .manual(newValue) }
-    }
-    var globalLimit: UInt64 {
-        get { if case .globalLimit(let value) = edit { return value }; return 0 }
-        set { edit = .globalLimit(newValue) }
-    }
-    var priority: FolioQueuePriority {
-        get { if case .priority(let value) = edit { return value }; return .normal }
-        set { edit = .priority(newValue) }
-    }
-    var swap: String {
-        get { if case .swap(let value) = edit { return value }; return String() }
-        set { edit = .swap(newValue) }
-    }
-    var jobLimit: UInt64 {
-        get { if case .jobLimit(let value) = edit { return value }; return 0 }
-        set { edit = .jobLimit(newValue) }
-    }
     enum Edit: Hashable, Codable, Sendable {
         case parallelism(UInt32)
         case manual(Bool)

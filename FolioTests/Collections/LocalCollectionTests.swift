@@ -108,6 +108,47 @@ struct LocalCollectionTests {
         #expect(browser.inspectorProjectScope == nil)
     }
 
+    @Test func groupingKeepsManualAndPinyinOrderAfterTagEnrichment() async throws {
+        let names = (0..<64).flatMap { index in ["张", "啊", "木", "白"].map { "\($0)\(index).txt" } }
+        try await LocalBrowserFixture.withBrowser(files: names) { browser, _ in
+            let service = try #require(browser.localFiles?.collections)
+            let id = try await service.create(name: "Grouping")
+            #expect(!browser.canSortAndGroupLocally)
+            browser.showRows(0..<browser.matchCount)
+            await browser.prefetch()
+            let files = browser.visibleItems.filter { $0.kind == .file }.reversed()
+            let references = try files.map { try SavedResource(#require($0.resource)) }
+            try await service.add(references, to: id)
+            #expect(browser.openCollection(id: id))
+            await browser.loadPending()
+            try #require(browser.visibleItems.count == names.count)
+            #expect(browser.canSortAndGroupLocally)
+            browser.setSingleGroup(.kind)
+
+            // Default collection membership order is independent of the default name sort.
+            browser.resetSortSpec()
+            let members = browser.visibleItems
+            let natural = SortSpec.default.apply(to: members)
+            #expect(browser.groupedSnapshot(forVisibleItems: members).orderedItems.map(\.id) == natural.map(\.id))
+            browser.setPrimarySort(.manual)
+            let manual = browser.visibleItems
+            #expect(manual.map(\.id) == files.map(\.id))
+            #expect(browser.groupedSnapshot(forVisibleItems: manual).orderedItems.map(\.id) == manual.map(\.id))
+
+            browser.setPrimarySort(.name(mode: .pinyin))
+            browser.setSingleGroup(.tag())
+            let raw = browser.groupedSnapshot(for: members)
+            var enriched = browser.visibleItems
+            for index in enriched.indices { enriched[index].tagIDs = ["review"] }
+            let snapshot = browser.groupedSnapshot(forVisibleItems: enriched)
+            #expect(snapshot.orderedItems.map(\.id) == raw.orderedItems.map(\.id))
+            #expect(snapshot.orderedItems.first?.name.hasPrefix("啊") == true)
+            #expect(snapshot.orderedItems.last?.name.hasPrefix("张") == true)
+            let path = GroupPath(segments: [.tag("review")])
+            #expect(snapshot.memberIDs(for: path) == enriched.map(\.id))
+        }
+    }
+
     @Test func pinningManualMembersIsAtomicAndKeepsCollectionOrder() async throws {
         try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.txt", "C.txt"]) { browser, _ in
             let files = try #require(browser.localFiles)

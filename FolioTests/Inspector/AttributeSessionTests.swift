@@ -86,11 +86,14 @@ struct AttributeSessionTests {
         // Multi-select tristate option toggle only adds `摄影` to missing item without clearing `文档`.
         let photoOpt = "c0000000000000000000000000000002"
         let docsOpt = "c0000000000000000000000000000003"
-        #expect(session.multiSelectOptionState(fieldKey: "categories", optionID: photoOpt, itemKeys: pair) == .mixed)
-        #expect(session.multiSelectOptionState(fieldKey: "categories", optionID: docsOpt, itemKeys: pair) == .mixed)
+        let initialSelection = session.multiSelection(fieldKey: "categories", itemKeys: pair)
+        #expect(initialSelection.state(of: photoOpt) == .mixed)
+        #expect(initialSelection.state(of: docsOpt) == .mixed)
         #expect(await session.toggleMultiSelectOption(fieldKey: "categories", optionID: photoOpt, for: pair))
-        #expect(session.multiSelectOptionState(fieldKey: "categories", optionID: photoOpt, itemKeys: pair) == .all)
-        #expect(session.multiSelectOptionState(fieldKey: "categories", optionID: docsOpt, itemKeys: pair) == .mixed)
+        #expect(initialSelection.state(of: photoOpt) == .mixed)
+        let refreshedSelection = session.multiSelection(fieldKey: "categories", itemKeys: pair)
+        #expect(refreshedSelection.state(of: photoOpt) == .all)
+        #expect(refreshedSelection.state(of: docsOpt) == .mixed)
 
         // Switching to a fresh session reading the same repository returns persisted values.
         let reloaded = AttributeSession(repository: repo)

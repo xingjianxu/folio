@@ -49,15 +49,10 @@ extension GroupedSnapshot {
     }
 }
 
-struct RecentFileColumns: View {
-    let item: BrowserItem?
-    let width: CGFloat
-    let rule: FolioColumnRule
-    @Environment(\.folioRowMetrics) private var metrics
-
-    static func folder(_ item: BrowserItem?, metrics: FolioRowMetrics) -> some View {
+enum RecentFileColumns {
+    static func folder(_ item: BrowserItem, metrics: FolioRowMetrics) -> some View {
         HStack(spacing: FolioVisualStyle.Spacing.small) {
-            if let parent = item?.recentFile?.url.deletingLastPathComponent() {
+            if let parent = item.recentFile?.url.deletingLastPathComponent() {
                 Image(systemName: "folder").fileIconSize(metrics.iconSize).foregroundStyle(.tint)
                 Text(verbatim: parent.lastPathComponent.isEmpty ? "/" : parent.lastPathComponent)
                     .truncationMode(.middle)
@@ -68,9 +63,9 @@ struct RecentFileColumns: View {
         }
     }
 
-    static func opened(_ item: BrowserItem?) -> some View {
+    static func opened(_ item: BrowserItem) -> some View {
         HStack(spacing: FolioVisualStyle.Spacing.small) {
-            if let date = item?.recentFile?.opened {
+            if let date = item.recentFile?.opened {
                 if Calendar.current.isDateInToday(date) || Calendar.current.isDateInYesterday(date) {
                     Text(date, style: .time)
                 } else {
@@ -80,24 +75,6 @@ struct RecentFileColumns: View {
                 Text("上次打开")
                 Image(systemName: "chevron.down").font(.caption2)
             }
-        }
-    }
-
-    var body: some View {
-        if width >= 480 {
-            Self.folder(item, metrics: metrics)
-            .frame(width: min(250, width * 0.24), alignment: .leading)
-            .modifier(rule)
-        }
-        if width >= 300 {
-            Self.opened(item)
-            .frame(width: 115, alignment: .leading)
-            .modifier(rule)
-        }
-        if width >= 570 {
-            Text(item?.sizeLabel ?? "大小")
-                .frame(width: 80, alignment: .trailing)
-                .modifier(rule)
         }
     }
 }

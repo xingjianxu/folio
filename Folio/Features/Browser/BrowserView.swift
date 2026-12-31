@@ -189,7 +189,6 @@ struct BrowserView: View {
                     }
                     .id(browser.currentLocation)
                 } else if items.isEmpty && browser.filterQuery.isEmpty && browser.directory?.warning == nil {
-                    #if os(macOS)
                     if browser.presentedKind == .list && browser.requestID == nil && browser.errorMessage == nil {
                         BrowserFileList(browser: browser, items: [])
                             .overlay {
@@ -203,9 +202,6 @@ struct BrowserView: View {
                             .background { BrowserPointerInput(browser: browser) }
                             .overlay { FileContextMenu(browser: browser) }
                     }
-                    #else
-                    emptyState
-                    #endif
                 } else if browser.presentedKind == .treemap {
                     BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取空间占用…") { rows in
                         BrowserTreemapView(browser: browser, items: rows)
@@ -232,13 +228,9 @@ struct BrowserView: View {
                     } else {
                         // A spring-loaded preview replaces the displayed browser
                         // while the pane's native drag source is still in use.
-                        #if os(macOS)
                         // Keep the layout change observer alive when switching between
                         // a native list and a grid. The grid owns its tab-specific state.
                         list.id(pane.map(ObjectIdentifier.init) ?? ObjectIdentifier(browser))
-                        #else
-                        list.id(ObjectIdentifier(pane?.browser ?? browser))
-                        #endif
                     }
                 }
             }

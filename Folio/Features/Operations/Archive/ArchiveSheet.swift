@@ -291,12 +291,8 @@ private struct ArchivePreview: View {
                     Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                #if os(macOS)
                 if let file { PaneQuickLook(url: file.url) }
                 else { ProtectedImagePreview(data: data) }
-                #else
-                Text("请提取后查看此文件。")
-                #endif
             }
         }
     }

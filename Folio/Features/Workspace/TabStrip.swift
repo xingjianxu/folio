@@ -22,11 +22,9 @@ struct TabDrop: ViewModifier {
     var target: UUID?
     @State private var targeted = false
     @Environment(\.folioTheme) private var theme
-    #if os(macOS)
     @Environment(\.tabWindow) private var window
     @Environment(\.openWindow) private var openWindow
     @Environment(PaneLayout.self) private var layout: PaneLayout?
-    #endif
 
     func body(content: Content) -> some View {
         content
@@ -43,7 +41,6 @@ struct TabDrop: ViewModifier {
                 if let target, list.tabs.contains(where: { $0.id == dragged.id }) {
                     return list.moveTab(dragged.id, onto: target)
                 }
-                #if os(macOS)
                 guard let window, window.policy.drop(
                     dragged.id, from: dragged.strip, in: window.id, into: list, before: target
                 ) else { return false }
@@ -51,23 +48,17 @@ struct TabDrop: ViewModifier {
                 // The policy checked this exact scene ID is still open.
                 openWindow(id: MainWindowScene.id, value: window.id)
                 return true
-                #else
-                return false
-                #endif
             } isTargeted: { inside in
-                #if os(macOS)
                 if let window {
                     targeted = inside && window.policy.acceptsLocationDrag(in: window.id, into: list, before: target)
                     return
                 }
-                #endif
                 targeted = inside
             }
             .animation(!theme.reduceMotion ? .easeOut(duration: 0.1) : nil, value: targeted)
     }
 }
 
-#if os(macOS)
 private struct TabBounds: PreferenceKey {
     static let defaultValue: [UUID: CGRect] = [:]
 
@@ -75,7 +66,6 @@ private struct TabBounds: PreferenceKey {
         value.merge(nextValue()) { _, next in next }
     }
 }
-#endif
 
 struct TabStrip<Icon: View>: View {
     let list: PaneState
@@ -94,7 +84,6 @@ struct TabStrip<Icon: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.folioTheme) private var theme
     @Environment(PaneLayout.self) private var layout: PaneLayout?
-    #if os(macOS)
     @State private var bounds: [UUID: CGRect] = [:]
     @Environment(\.tabWindow) private var window
     @Environment(\.controlActiveState) private var activation
@@ -110,12 +99,9 @@ struct TabStrip<Icon: View>: View {
         let id = x.flatMap(tabAt)?.id
         if hoveredTabID != id { hoveredTabID = id }
     }
-    #endif
 
     private var active: Bool {
-        #if os(macOS)
         if activation == .inactive { return false }
-        #endif
         return layout == nil || layout?.activePane === list
     }
 
@@ -144,7 +130,6 @@ struct TabStrip<Icon: View>: View {
             strip(tabWidth: tabWidth(geometry.size.width))
         }
         .frame(height: stripHeight)
-        #if os(macOS)
         .coordinateSpace(name: stripID)
         .onPreferenceChange(TabBounds.self) { bounds = $0 }
         .background {
@@ -171,7 +156,6 @@ struct TabStrip<Icon: View>: View {
             if let window { window.policy.register(stripID, list: list, in: window.id) }
         }
         .onDisappear { window?.policy.unregister(stripID) }
-        #endif
         .alert("新建标签页组", isPresented: Binding(
             get: { groupingID != nil },
             set: { if !$0 { groupingID = nil } }
@@ -325,7 +309,6 @@ struct TabStrip<Icon: View>: View {
         .contentShape(Rectangle())
         .contextMenu { actions(for: item, destination: favoriteDestination) }
         .modifier(TabDrop(list: list, target: item.id))
-        #if os(macOS)
         .overlay {
             if item.browser.isLive {
                 NavigationDrop(browser: item.browser, target: .tab(item))
@@ -337,15 +320,6 @@ struct TabStrip<Icon: View>: View {
                 Color.clear.preference(key: TabBounds.self, value: [item.id: geometry.frame(in: .named(stripID))])
             }
         }
-        #else
-        .onHover { isInside in
-            if isInside {
-                hoveredTabID = item.id
-            } else if hoveredTabID == item.id {
-                hoveredTabID = nil
-            }
-        }
-        #endif
         .id(item.id)
     }
 

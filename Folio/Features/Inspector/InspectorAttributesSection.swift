@@ -513,13 +513,10 @@ struct AttributeFieldRow: View {
     }
 
     private func multiSelectEditor() -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let selection = session.multiSelection(fieldKey: definition.fieldKey, itemKeys: itemKeys, scope: definition.scope)
+        return VStack(alignment: .leading, spacing: 4) {
             ForEach(definition.options) { option in
-                let state = session.multiSelectOptionState(
-                    fieldKey: definition.fieldKey,
-                    optionID: option.id,
-                    itemKeys: itemKeys, scope: definition.scope
-                )
+                let state = selection.state(of: option.id)
                 Button {
                     Task {
                         guard canSubmit() else { return }

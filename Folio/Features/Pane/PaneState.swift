@@ -34,15 +34,6 @@ final class LocationTab: Identifiable {
             permanentBrowser.revealID = permanentBrowser.focusedID
         }
     }
-
-    var selectedIDs: Set<BrowserItem.ID> {
-        get { browser.selectedIDs }
-        set { browser.select(newValue) }
-    }
-    var scrollAnchor: BrowserItem.ID? {
-        get { browser.scrollAnchor }
-        set { browser.scrollAnchor = newValue }
-    }
 }
 
 @Observable

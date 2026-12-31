@@ -429,20 +429,22 @@ final class BrowserState {
         currentLocation != nil && listing.version == nil && flatOptions == nil && !showsRecentFiles
     }
 
+    // Versioned pages, flat listings and recent files keep their source order.
+    // A live collection's default order can also differ from the name sort.
+    var sortsItemsLocally: Bool {
+        guard isLive else { return true }
+        guard directory?.window == nil, flatOptions == nil, !showsRecentFiles else { return false }
+        return isArchiveListing || !sortSpec.isDefault
+    }
+
     var sortedItems: [BrowserItem] {
         if isLive {
             guard let directory else { return [] }
-            // Virtual row indices belong to a versioned directory result. Never
-            // reorder only the pages that happen to be resident.
-            guard directory.window == nil, flatOptions == nil, !showsRecentFiles else { return directory.items }
+            guard sortsItemsLocally else { return directory.items }
             if isArchiveListing {
                 return sortSpec.apply(to: showsHiddenItems ? directory.items : directory.items.filter { !$0.isHidden })
             }
-            if directory.collection != nil {
-                guard !sortSpec.isDefault else { return directory.items }
-                return sortSpec.apply(to: directory.items, manualOrder: manualOrder)
-            }
-            return sortSpec.isDefault ? directory.items : sortSpec.apply(to: directory.items)
+            return sortSpec.apply(to: directory.items, manualOrder: manualOrder)
         }
         let items = directory?.items ?? []
         let filtered = showsHiddenItems && tagFilterKeys == nil ? items : items.filter {
@@ -888,7 +890,7 @@ final class BrowserState {
         if let file = item.recentFile {
             collapsedGroupPaths.remove(file.groupPath())
         } else if !collapsedGroupPaths.isEmpty {
-            let snapshot = groupedSnapshot(for: visibleItems)
+            let snapshot = groupedSnapshot(forVisibleItems: visibleItems)
             collapsedGroupPaths = collapsedGroupPaths.filter { !snapshot.memberIDs(for: $0).contains(item.id) }
         }
         select([item.id], focus: item.id)

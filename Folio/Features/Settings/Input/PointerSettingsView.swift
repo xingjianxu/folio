@@ -2,13 +2,13 @@ import SwiftUI
 
 struct PointerSettingsButton: View {
     let mappings: PointerMappings
-    @State private var presented = false
+    @State private var editing: SettingsProfile?
 
     var body: some View {
-        Button("编辑侧键与轨迹…") { presented = true }
+        Button("编辑侧键与轨迹…") { editing = SettingsStore.shared.active }
             .accessibilityIdentifier(SettingKey.pointerMappings.rawValue)
-            .sheet(isPresented: $presented) {
-                PointerSettingsView(profile: SettingsStore.shared.active, mappings: mappings)
+            .sheet(item: $editing) { profile in
+                PointerSettingsView(profile: profile, mappings: mappings)
             }
     }
 }
@@ -70,24 +70,12 @@ private struct PointerSettingsView: View {
                 }
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存") { save() }.keyboardShortcut(.defaultAction)
+                SaveSettingsButton(profile: profile, failure: $failure) {
+                    [.pointerMappings: .pointerMappings(mappings)]
+                }
             }
         }
         .padding(20)
         .frame(width: 600, height: 500)
-    }
-
-    private func save() {
-        let store = SettingsStore.shared
-        guard profile == store.active else {
-            failure = "配置方案已更改，请取消后重新打开编辑器。"
-            return
-        }
-        do {
-            try store.update([.pointerMappings: .pointerMappings(mappings)])
-            dismiss()
-        } catch {
-            failure = error.localizedDescription
-        }
     }
 }

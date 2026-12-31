@@ -2,13 +2,13 @@ import SwiftUI
 
 struct VisibilitySettingsButton: View {
     let layers: [VisibilityLayer]
-    @State private var presented = false
+    @State private var editing: SettingsProfile?
 
     var body: some View {
-        Button("编辑隐藏规则…") { presented = true }
+        Button("编辑隐藏规则…") { editing = SettingsStore.shared.active }
             .accessibilityIdentifier("rules.visibility")
-            .sheet(isPresented: $presented) {
-                VisibilitySettingsEditor(profile: SettingsStore.shared.active,
+            .sheet(item: $editing) { profile in
+                VisibilitySettingsEditor(profile: profile,
                                          layers: layers.isEmpty ? [VisibilityLayer()] : layers)
             }
     }
@@ -55,8 +55,9 @@ private struct VisibilitySettingsEditor: View {
                 .fixedSize()
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存") { save() }
-                    .keyboardShortcut(.defaultAction)
+                SaveSettingsButton(profile: profile, failure: $failure) {
+                    [.visibility: .visibility(layers.filter { $0.replace || !$0.rules.isEmpty })]
+                }
                     .disabled(VisibilityLayer.problem(in: layers) != nil)
             }
         }
@@ -106,20 +107,6 @@ private struct VisibilitySettingsEditor: View {
             Button("移除规则", systemImage: "minus.circle", action: remove)
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
-        }
-    }
-
-    private func save() {
-        let store = SettingsStore.shared
-        guard profile == store.active else {
-            failure = "配置方案已更改，请取消后重新打开编辑器。"
-            return
-        }
-        do {
-            try store.update([.visibility: .visibility(layers.filter { $0.replace || !$0.rules.isEmpty })])
-            dismiss()
-        } catch {
-            failure = error.localizedDescription
         }
     }
 }

@@ -45,30 +45,14 @@ final class PathEdit {
 struct PathEditor: View {
     @Bindable var edit: PathEdit
     let dismiss: () -> Void
-    @FocusState private var editing: Bool
 
     var body: some View {
         let request = edit.request
         let error = request == edit.response?.request ? edit.response?.error : nil
         let valid = edit.destination != nil || edit.spaceMatches?.first != nil || edit.tagMatches?.first != nil
         HStack(spacing: 6) {
-            #if os(macOS)
             AddressTextField(edit: edit, submit: submit, cancel: cancel, dismiss: dismiss, complete: complete)
                 .frame(maxWidth: .infinity)
-            #else
-            TextField(edit.placeholder, text: $edit.draft)
-                .textFieldStyle(.plain)
-                .accessibilityIdentifier("pathEditor")
-                .focused($editing)
-                .focusedValue(\.browserCommandFocus, .text)
-                .task { editing = true }
-                .onSubmit { submit() }
-                .onKeyPress(.escape) {
-                    cancel()
-                    return .handled
-                }
-                .onKeyPress(.tab) { complete() ? .handled : .ignored }
-            #endif
             if !valid || error != nil {
                 let message = error ?? validationMessage
                 Image(systemName: "exclamationmark.triangle")

@@ -44,11 +44,7 @@ struct DirectoryFailure: LocalizedError {
     init(_ code: FolioBrowseError) {
         self.code = code
         switch code {
-        #if os(macOS)
         case .accessDenied: message = LocalAccessMessage.localFiles
-        #else
-        case .accessDenied: message = "Folio 无权访问此位置。"
-        #endif
         case .stale: message = "此位置已不存在或已更改。"
         case .unsupported: message = "此位置不支持目录浏览。"
         case .io: message = "读取目录时发生 I/O 错误。"

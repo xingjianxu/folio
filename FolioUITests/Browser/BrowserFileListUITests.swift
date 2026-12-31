@@ -45,9 +45,9 @@ final class BrowserFileListUITests: XCTestCase {
         let window = app.windows.firstMatch
         let longName = window.staticTexts["Illustration Print Production Artwork for Spring Catalog Final Version.jpeg"]
         XCTAssertTrue(longName.waitForExistence(timeout: 5))
-        // A prior test may have left the window wide enough to fit every
-        // column even after opening the inspector.
-        resizeWindow(window, toWidth: 720)
+        // The sidebar can take 240 pt. Start above the modified column's
+        // 510 pt pane threshold even at the widest sidebar setting.
+        resizeWindow(window, toWidth: 900)
         let notes = window.outlineRows.staticTexts["Notes.md"]
         let photo = window.outlineRows.staticTexts["Photo 2.jpg"]
         XCTAssertEqual(photo.frame.midY - notes.frame.midY, 20, accuracy: 1, "默认文件列表应保持 20 点行距")
@@ -62,10 +62,11 @@ final class BrowserFileListUITests: XCTestCase {
         captureWindow(window, named: "T019 文件属性与占位")
 
         window.buttons["toggleInspector"].click()
-        XCTAssertTrue(window.fileHeader("修改时间").wait(for: \.isHittable, toEqual: false, timeout: 3))
-        XCTAssertTrue(window.staticTexts["windowInspectorTitle"].waitForExistence(timeout: 3))
-        XCTAssertTrue(longName.isHittable)
-        XCTAssertTrue(window.fileHeader("名称").exists)
+        XCTAssertTrue(window.staticTexts["windowInspectorTitle"].waitForExistence(timeout: 4), "检查器未打开。\(window.debugDescription)")
+        resizeWindow(window, toWidth: 720)
+        XCTAssertTrue(window.fileHeader("修改时间").wait(for: \.isHittable, toEqual: false, timeout: 3), "修改时间仍可见。\(window.debugDescription)")
+        XCTAssertTrue(longName.isHittable, "长文件名不可点击。\(window.debugDescription)")
+        XCTAssertTrue(window.fileHeader("名称").exists, "缺少名称表头。\(window.debugDescription)")
         captureWindow(window, named: "T019 检查器展开后长文件名")
     }
 }

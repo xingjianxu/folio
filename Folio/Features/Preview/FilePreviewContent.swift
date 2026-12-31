@@ -26,11 +26,7 @@ struct FilePreviewContent: View {
         if let item, item.resource == nil, SamplePreview.content(for: item) != .unavailable {
             SamplePreviewContent(item: item)
         } else if let reference, let localFiles {
-            #if os(macOS)
             LocalFilePreview(reference: reference, item: item, localFiles: localFiles, isPane: isPane)
-            #else
-            unavailable
-            #endif
         } else {
             unavailable
         }
@@ -43,7 +39,6 @@ struct FilePreviewContent: View {
     }
 }
 
-#if os(macOS)
 private struct LocalFilePreview: View {
     let reference: SavedResource
     let item: BrowserItem?
@@ -185,4 +180,3 @@ private struct PreviewOpenButton: View {
         }
     }
 }
-#endif

@@ -311,10 +311,6 @@ enum AttributeDateCodec {
         return formatter
     }()
 
-    static func format(_ date: Date) -> String {
-        formatter.string(from: date)
-    }
-
     static func parse(_ string: String) -> Date? {
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.utf8.count == 10 else { return nil }

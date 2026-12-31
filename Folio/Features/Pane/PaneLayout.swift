@@ -214,33 +214,4 @@ final class PaneLayout {
             if divider.sizeLock == nil { divider.ratio = 0.5 }
         }
     }
-
-    // Root split conveniences for existing two-pane callers.
-    var left: PaneState { panes.first ?? activePane }
-    var right: PaneState? {
-        guard case let .split(_, _, second) = dockedRoot else { return nil }
-        return second.leaves.compactMap(\.browserPane).first
-    }
-
-    var splitRatio: CGFloat {
-        guard case let .split(divider, _, _) = dockedRoot else { return 0.5 }
-        return divider.ratio
-    }
-
-    func restoreSplitRatio(_ ratio: CGFloat) {
-        guard case let .split(divider, _, _) = dockedRoot, ratio > 0, ratio < 1 else { return }
-        root.updateDivider(divider.id) { divider, _, _ in divider.ratio = ratio }
-    }
-
-    func resize(to ratio: CGFloat, available width: CGFloat) {
-        guard case let .split(divider, _, _) = dockedRoot else { return }
-        resize(divider.id, to: ratio, available: width)
-    }
-
-    func leftWidth(available width: CGFloat, ratio: CGFloat) -> CGFloat {
-        guard case let .split(divider, first, second) = dockedRoot else { return width }
-        var requested = divider
-        requested.ratio = ratio
-        return requested.length(available: width, first: first.minimumSize, second: second.minimumSize)
-    }
 }

@@ -3,8 +3,7 @@ import SwiftUI
 import Carbon.HIToolbox
 import UniformTypeIdentifiers
 
-/// AppKit owns row selection, hit testing and drag tracking. The same SwiftUI
-/// row content is used for the other platforms and for native reusable cells.
+/// AppKit owns row selection, hit testing and drag tracking. Reusable cells host SwiftUI content.
 struct NativeFileTable: NSViewRepresentable {
     static let horizontalInset = FolioVisualStyle.Spacing.large + FolioVisualStyle.Spacing.medium
 

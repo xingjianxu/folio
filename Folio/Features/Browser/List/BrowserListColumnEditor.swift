@@ -13,11 +13,7 @@ struct BrowserListColumnEditor: View {
         self.browser = browser
         self.views = views
         viewID = browser.namedViewID
-        #if os(macOS)
         _nameWidth = State(initialValue: browser.listNameWidth ?? browser.displayedNameWidth)
-        #else
-        _nameWidth = State(initialValue: browser.listNameWidth)
-        #endif
         _columns = State(initialValue: browser.isArchiveListing ? browser.archiveListColumns : browser.viewConfiguration.listColumns)
     }
 
@@ -59,7 +55,6 @@ struct BrowserListColumnEditor: View {
         let hidden = choices.filter { !selected.contains($0.id) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                #if os(macOS)
                 Stepper(value: Binding(get: { nameWidth ?? 240 }, set: { nameWidth = $0 }),
                         in: FileListColumn.nameWidths, step: 8) {
                     HStack {
@@ -69,7 +64,6 @@ struct BrowserListColumnEditor: View {
                     }
                 }
                 .controlSize(.small)
-                #endif
                 ForEach(columns) { column in
                     if let index = columns.firstIndex(where: { $0.id == column.id }) {
                         row(column, index: index, fields: fields)

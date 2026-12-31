@@ -24,7 +24,6 @@ struct BrowserFileList: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var hasFocus: Bool
 
-
     private var isSource: Bool { layout == nil || layout?.activePane.browser === (browser.archiveOwner ?? browser) }
 
     private var inColumns: Bool { browser.viewKind == .columns && browser.viewSource != nil }
@@ -35,36 +34,26 @@ struct BrowserFileList: View {
         return layout?.targetPane?.browser === browser ? "目标面板文件列表" : "文件列表"
     }
 
-    #if os(macOS)
     @State private var input: BrowserFilterInput?
     @State private var quickLook: LocalPreview?
-    #endif
     @State private var groupDate = Date.now
     @State private var composition = ""
     @State private var preview: SamplePreview?
-    #if os(macOS)
     @State private var viewport = BrowserViewport()
     @State private var hover = HoverPreviewSession()
     @State private var columnError: String?
-    #else
-    @State private var presentedRows: Set<Int> = []
-    #endif
 
     var body: some View {
         let boundaries = FolioVisualStyle.Boundaries(contrast: contrast, reduceTransparency: theme.bar == .opaque)
-        #if os(macOS)
         // Match the native cell padding, including the leading selection mark.
         let customHeader = inColumns || browser.presentedKind != .list
         let headerInset = NativeFileTable.horizontalInset
-        #else
-        let customHeader = true
-        let headerInset = FolioVisualStyle.Spacing.large
-        #endif
         GeometryReader { geometry in
             let groupedSnapshot = snapshot
             let plan = listLayout(width: geometry.size.width)
             let grid = BrowserGridLayout(kind: browser.presentedKind,
                                          size: browser.iconSize, width: geometry.size.width)
+            let groups = grid == nil ? groupedSnapshot?.visibleRows(collapsedPaths: browser.collapsedGroupPaths) : nil
             VStack(spacing: 0) {
                 if customHeader {
                     Group {
@@ -93,10 +82,6 @@ struct BrowserFileList: View {
                                 BrowserColumnTitle(name: browser.listing.name ?? "", active: true)
                                 sortGroupPopoverButton
                             }
-                        } else {
-                            #if !os(macOS)
-                            columns(plan, item: nil)
-                            #endif
                         }
                     }
                     .padding(.leading, grid == nil && browser.selectionMode.separatesFocus
@@ -113,7 +98,6 @@ struct BrowserFileList: View {
                 }
                 ScrollViewReader { proxy in
                     let scroll: (Row, UnitPoint?) -> Void = { row, anchor in
-                        #if os(macOS)
                         if grid == nil {
                             // Returning from a grid creates a new scroll view. Wait
                             // for AppKit to install and size its document view.
@@ -127,7 +111,6 @@ struct BrowserFileList: View {
                             }
                             return
                         }
-                        #endif
                         proxy.scrollTo(row, anchor: anchor)
                     }
                     Group {
@@ -136,21 +119,11 @@ struct BrowserFileList: View {
                                             grid: grid, title: highlightedName, hasFocus: $hasFocus)
                                 .id(ObjectIdentifier(browser))
                         } else {
-                            #if os(macOS)
-                            nativeTable(plan: plan, groupedSnapshot: groupedSnapshot, boundaries: boundaries)
-                            #else
-                            if let groupedSnapshot {
-                                groupedFileRows(snapshot: groupedSnapshot, width: geometry.size.width, boundaries: boundaries)
-                            } else {
-                                fileRows(plan: plan, boundaries: boundaries)
-                            }
-                            #endif
+                            nativeTable(plan: plan, groupedSnapshot: groupedSnapshot, grouped: groups, boundaries: boundaries)
                         }
                     }
-                    #if os(macOS)
                     .overlay {
                         if !browser.isArchiveListing, grid == nil, SettingsStore.shared.active[.hoverPreview] == .flag(true) {
-                            let groups = groupedSnapshot?.visibleRows(collapsedPaths: browser.collapsedGroupPaths)
                             let listing = browser.listing
                             HoverPreviewOverlay(session: hover, localFiles: browser.localFiles) { row in
                                 if let groups {
@@ -165,17 +138,6 @@ struct BrowserFileList: View {
                         }
                     }
                     .alternatingRowBackgrounds(theme.alternatingRows && grid == nil ? .enabled : .automatic)
-                    #else
-                    .listStyle(.plain)
-                    #endif
-                    #if !os(macOS)
-                    .onKeyPress(.return) {
-                        guard hasFocus, composition.isEmpty, browser.selectedIDs.count == 1,
-                              let location = browser.selectedItems.first?.destination else { return .ignored }
-                        browser.navigate(to: location)
-                        return .handled
-                    }
-                    #endif
                     .accessibilityLabel(listLabel)
                     .focused($hasFocus)
                     .task(id: isSource ? browser.listFocusRequest : nil) {
@@ -193,13 +155,11 @@ struct BrowserFileList: View {
                         guard let id else { return }
                         browser.quickLookRequest = nil
                         guard isSource, browser.quickLookTarget == id else { return }
-                        #if os(macOS)
                         if browser.isLive {
                             guard quickLook == nil else { return }
                             quickLook = LocalPreview(browser: browser, focus: id == browser.focusedID ? nil : id)
                             return
                         }
-                        #endif
                         preview = SamplePreview(browser: browser, focus: id)
                     }
                     .onKeyPress(.space, phases: .down) { press in
@@ -213,14 +173,11 @@ struct BrowserFileList: View {
                                 browser.toggleFocusedSelection()
                                 return .handled
                             }
-                            #if os(macOS)
                             // The configurable preview command is handled by ShortcutInput.
                             return .ignored
-                            #endif
                         } else if press.modifiers != .shift || browser.selectionMode != .professional {
                             return .ignored
                         }
-                        #if os(macOS)
                         if browser.isArchiveListing {
                             if let owner = browser.archiveOwner, let target = owner.archive?.openTarget {
                                 owner.activateMember(target, preview: true)
@@ -231,12 +188,10 @@ struct BrowserFileList: View {
                             quickLook = LocalPreview(browser: browser)
                             return .handled
                         }
-                        #endif
                         guard let session = SamplePreview(browser: browser) else { return .ignored }
                         preview = session
                         return .handled
                     }
-                    #if os(macOS)
                     .background {
                         // Let the enclosing horizontal scroll view handle column navigation.
                         if !inColumns {
@@ -269,16 +224,9 @@ struct BrowserFileList: View {
                             input = nil
                         }
                     }
-                    #endif
                     .modifier(BrowserScrollRestoration(browser: browser) { row in
                         scroll(row, .top)
                     })
-                    #if !os(macOS)
-                    .onChange(of: presentedRows) {
-                        guard let first = presentedRows.min(), let last = presentedRows.max() else { return }
-                        browser.showRows(first..<(last + 1))
-                    }
-                    #endif
                     .onChange(of: grid) {
                         if isSource { browser.listFocusRequest = UUID() }
                         guard grid?.masonry != true else { return }
@@ -287,12 +235,6 @@ struct BrowserFileList: View {
                         if let row = browser.directory?.window?.index(of: anchor)
                             ?? browser.selectedRows.first(where: { $0.value.id == anchor })?.key {
                             scroll(Row.position(row), .center)
-                        } else if grid == nil, groupedSnapshot != nil {
-                            #if os(macOS)
-                            scroll(.resource(anchor), .center)
-                            #else
-                            proxy.scrollTo(GroupedBrowserRow.RowID.item(anchor), anchor: .center)
-                            #endif
                         } else {
                             scroll(Row.resource(anchor), .center)
                         }
@@ -347,7 +289,6 @@ struct BrowserFileList: View {
             }
         }
         .modifier(BrowserFormattingScope(browser: browser))
-        #if os(macOS)
         .onChange(of: ObjectIdentifier(browser)) {
             hover.cancel()
             composition = ""
@@ -358,7 +299,6 @@ struct BrowserFileList: View {
         )) {
             Button("好") { columnError = nil }
         } message: { Text(columnError ?? "") }
-        #endif
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             groupDate = .now
         }
@@ -369,92 +309,12 @@ struct BrowserFileList: View {
         case position(Int)
     }
 
-    // Keep a single native list (and its input focus) when a filter switches
-    // between a complete directory and a windowed result.
-    private struct Rows: RandomAccessCollection {
-        let items: [BrowserItem]
-        let listing: DirectoryListing
-        var outline: BrowserOutlineState.Rows?
-        var startIndex: Int { 0 }
-        var endIndex: Int { outline?.count ?? listing.total ?? items.count }
-        subscript(index: Int) -> Row {
-            outline == nil && listing.version == nil ? .resource(items[index].id) : .position(index)
-        }
-        func entry(_ row: Row) -> (position: Int, item: BrowserItem)? {
-            switch row {
-            case .resource(let id):
-                guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
-                return (index, items[index])
-            case .position(let index):
-                if let outline { return outline.byPosition[index].map { (index, $0.item) } }
-                if listing.version == nil { return items.indices.contains(index) ? (index, items[index]) : nil }
-                return listing[index].map { (index, $0) }
-            }
-        }
-    }
-
-    #if !os(macOS)
-    private func groupedFileRows(
-        snapshot: GroupedSnapshot,
-        width: CGFloat,
-        boundaries: FolioVisualStyle.Boundaries
-    ) -> some View {
-        let groupedRows = Array(snapshot.visibleRows(collapsedPaths: browser.collapsedGroupPaths).enumerated())
-        let selection = Binding<Set<GroupedBrowserRow.RowID>>(
-            get: {
-                Set(browser.selectedIDs.map(GroupedBrowserRow.RowID.item))
-            },
-            set: { next in
-                guard browser.selectionMode == .standard else { return }
-                let ids = next.compactMap { rowID -> BrowserItem.ID? in
-                    if case let .item(id) = rowID { return id }
-                    return nil
-                }
-                browser.select(Set(ids))
-            }
-        )
-        return Group {
-            if browser.selectionMode.separatesFocus {
-                let focus = Binding<GroupedBrowserRow.RowID?>(
-                    get: { browser.focusedID.map(GroupedBrowserRow.RowID.item) },
-                    set: { rowID in
-                        guard browser.selectionMode.separatesFocus else { return }
-                        if case let .item(id)? = rowID {
-                            browser.focusRow(id)
-                        } else {
-                            browser.focusRow(nil)
-                        }
-                    }
-                )
-                List(selection: focus) {
-                    ForEach(groupedRows, id: \.element.id) { index, entry in
-                        groupedRowView(entry, position: index, snapshot: snapshot, width: width, boundaries: boundaries)
-                    }
-                }
-            } else {
-                List(selection: selection) {
-                    ForEach(groupedRows, id: \.element.id) { index, entry in
-                        groupedRowView(entry, position: index, snapshot: snapshot, width: width, boundaries: boundaries)
-                    }
-                }
-            }
-        }
-        .contextMenu(forSelectionType: GroupedBrowserRow.RowID.self) { _ in } primaryAction: { selection in
-            guard selection.count == 1, case let .item(id)? = selection.first,
-                  let location = items.first(where: { $0.id == id })?.destination else { return }
-            browser.navigate(to: location)
-        }
-    }
-
-    #endif
-
     @ViewBuilder
     private func groupedRowView(
         _ entry: GroupedBrowserRow,
         position: Int,
         snapshot: GroupedSnapshot,
-        width: CGFloat,
-        boundaries: FolioVisualStyle.Boundaries
+        plan: BrowserListLayout
     ) -> some View {
         switch entry {
         case let .header(node, isCollapsed, depth):
@@ -466,138 +326,49 @@ struct BrowserFileList: View {
                 selectionState: browser.groupSelectionState(for: node.path, in: snapshot),
                 snapshot: snapshot
             )
-            .selectionDisabled(true)
-            .listRowInsets(EdgeInsets(
-                top: 2, leading: FolioVisualStyle.Spacing.medium,
-                bottom: 2, trailing: FolioVisualStyle.Spacing.medium
-            ))
         case let .item(item, _, depth):
             HStack(spacing: 0) {
                 if depth > 0 {
                     Spacer().frame(width: CGFloat(depth) * 14)
                 }
-                row(item, position: position, plan: listLayout(width: max(200, width - CGFloat(depth) * 14)),
-                    boundaries: boundaries)
-                    #if !os(macOS)
-                    .modifier(FavoriteDragSource(item: item))
-                    .modifier(TagDragSource(item: item, browser: browser, instanceID: tags?.instanceID ?? "local"))
-                    #endif
+                row(item, position: position, plan: plan)
             }
-            .tag(GroupedBrowserRow.RowID.item(item.id))
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(
-                top: 0, leading: FolioVisualStyle.Spacing.medium,
-                bottom: 0, trailing: FolioVisualStyle.Spacing.medium
-            ))
         }
     }
 
-    #if !os(macOS)
-    private func fileRows(plan: BrowserListLayout, boundaries: FolioVisualStyle.Boundaries) -> some View {
-        let rows = Rows(items: items, listing: browser.listing)
-        let selection = Binding<Set<Row>>(
-            get: {
-                if rows.listing.version != nil { return Set(browser.selectedPositions.map(Row.position)) }
-                return Set(browser.selectedIDs.map(Row.resource))
-            },
-            set: { selection in
-                guard browser.selectionMode == .standard,
-                      browser.listing === rows.listing else { return }
-                let ids = selection.compactMap { key -> BrowserItem.ID? in
-                    switch key {
-                    case .resource(let id): id
-                    case .position(let index): (rows.listing[index] ?? browser.selectedRows[index])?.id
-                    }
-                }
-                if ids.count == selection.count { browser.select(Set(ids)) }
-            }
-        )
-        return Group {
-            if browser.selectionMode.separatesFocus {
-                let focus = Binding<Row?>(
-                    get: {
-                        if rows.listing.version != nil { return browser.focusedRow.map(Row.position) }
-                        return browser.focusedID.map(Row.resource)
-                    },
-                    set: { key in
-                        guard browser.selectionMode.separatesFocus,
-                              browser.listing === rows.listing else { return }
-                        browser.focusRow(key.flatMap(rows.entry)?.item.id)
-                    }
-                )
-                List(selection: focus) {
-                    ForEach(rows, id: \.self) { key in
-                        FileRow {
-                            fileRow(key, in: rows, plan: plan, boundaries: boundaries)
-                        }
-                    }
-                }
-            } else {
-                List(selection: selection) {
-                    ForEach(rows, id: \.self) { key in
-                        FileRow {
-                            fileRow(key, in: rows, plan: plan, boundaries: boundaries)
-                        }
-                    }
-                }
-            }
-        }
-        .contextMenu(forSelectionType: Row.self) { _ in } primaryAction: { selection in
-            guard browser.listing === rows.listing else { return }
-            guard selection.count == 1, let key = selection.first,
-                  let location = rows.entry(key)?.item.destination else { return }
-            browser.navigate(to: location)
-        }
-    }
-
-    #endif
-
-    // Keep item lookup in the row's observation scope. ForEach can then
-    // enumerate the IDs without consulting a block or building row contents.
+    // Observe paged row lookups inside the reusable cell, not at the table level.
     private struct FileRow<Content: View>: View {
         @ViewBuilder let content: () -> Content
         var body: some View { content() }
     }
 
-    private func fileRow(_ key: Row, in rows: Rows, plan: BrowserListLayout,
-                         boundaries: FolioVisualStyle.Boundaries) -> some View {
-        #if os(macOS) && DEBUG
+    private func fileRow(_ index: Int, listing: DirectoryListing, outline: BrowserOutlineState.Rows?,
+                         plan: BrowserListLayout) -> some View {
+        #if DEBUG
         ScrollFrameProbe.active?.work.rows += 1
         #endif
-        let entry = rows.entry(key)
+        let item: BrowserItem?
+        if let outline {
+            item = outline.byPosition[index]?.item
+        } else if listing.version != nil {
+            item = listing[index]
+        } else {
+            item = items.indices.contains(index) ? items[index] : nil
+        }
         return HStack {
-            if let (position, item) = entry {
-                row(item, position: position, plan: plan, boundaries: boundaries)
-                    #if !os(macOS)
-                    .modifier(FavoriteDragSource(item: item))
-                    .modifier(TagDragSource(item: item, browser: browser, instanceID: tags?.instanceID ?? "local"))
-                    #endif
+            if let item {
+                row(item, position: index, plan: plan)
             } else {
                 Text("正在读取…").font(.callout).foregroundStyle(.secondary)
             }
         }
         .overlay(alignment: .top) {
-            if entry?.item.flatOrigin?.beginsGroup == true { Divider() }
+            if item?.flatOrigin?.beginsGroup == true { Divider() }
         }
-        .selectionDisabled(entry == nil)
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(
-            top: 0, leading: FolioVisualStyle.Spacing.medium,
-            bottom: 0, trailing: FolioVisualStyle.Spacing.medium
-        ))
-        #if !os(macOS)
-        .onAppear { if case let .position(index) = key { presentedRows.insert(index) } }
-        .onDisappear { if case let .position(index) = key { presentedRows.remove(index) } }
-        #endif
     }
 
-    private func row(_ item: BrowserItem, position: Int, plan: BrowserListLayout,
-                     boundaries: FolioVisualStyle.Boundaries) -> some View {
-        #if os(macOS)
+    private func row(_ item: BrowserItem, position: Int, plan: BrowserListLayout) -> some View {
         let showsDisclosure = browser.outlineEnabled
-        #else
-        let showsDisclosure = false
-        #endif
         return HStack(spacing: FolioVisualStyle.Spacing.medium) {
             if browser.selectionMode == .professional {
                 let selected = browser.isSelected(item.id)
@@ -616,33 +387,22 @@ struct BrowserFileList: View {
                     }
                 ))
                 .labelsHidden()
-                #if os(macOS)
                 .toggleStyle(.checkbox)
                 .frame(width: showsDisclosure ? BrowserListLayout.selectionControlWidth : nil)
-                #endif
                 .accessibilityIdentifier("checkItem." + item.name)
             }
             FormattedBrowserRow(item: item, browser: browser) { style in
                 if inColumns {
                     BrowserColumnLabel(item: item, title: highlightedName(item), style: style, browser: browser)
                 } else {
-                    #if os(macOS)
                     nameCell(item, plan: plan, position: position, style: style)
                         .font(theme.metadataFont)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .padding(.leading, Self.nameInset)
-                    #else
-                    columns(plan, item: item, position: position, style: style)
-                    #endif
                 }
             }
         }
-        #if !os(macOS)
-        .overlay(alignment: .bottom) {
-            if theme.gridLines { Divider().allowsHitTesting(false) }
-        }
-        #endif
         .overlay(alignment: showsDisclosure ? .trailing : .leading) {
             if browser.selectionMode == .standard, theme.marksSelection, browser.isSelected(item.id) {
                 Image(systemName: FolioVisualStyle.selectionSymbol)
@@ -655,17 +415,6 @@ struct BrowserFileList: View {
                     .allowsHitTesting(false)
             }
         }
-        #if !os(macOS)
-        .overlay {
-            if browser.selectionMode.separatesFocus && hasFocus && browser.focusedID == item.id {
-                RoundedRectangle(cornerRadius: 4)
-                    .strokeBorder(.primary, lineWidth: boundaries.focusWidth)
-                    .accessibilityHidden(true)
-                    .padding(.horizontal, -FolioVisualStyle.Spacing.small)
-                    .allowsHitTesting(false)
-            }
-        }
-        #endif
     }
 
     private func outlineProgress(_ count: Int) -> some View {
@@ -753,7 +502,7 @@ struct BrowserFileList: View {
     private var snapshot: GroupedSnapshot? {
         if browser.showsRecentFiles { return .recentFiles(items, now: groupDate) }
         guard browser.groupSpec.isGrouped && browser.canSortAndGroupLocally else { return nil }
-        return browser.groupedSnapshot(for: items)
+        return browser.groupedSnapshot(forVisibleItems: items)
     }
 
     // Keep enabled fields separate from this pane's initial visible subset.
@@ -765,32 +514,24 @@ struct BrowserFileList: View {
     }
 
     private func listLayout(width: CGFloat) -> BrowserListLayout {
-        #if os(macOS) && DEBUG
+        #if DEBUG
         ScrollFrameProbe.active?.work.layouts += 1
         #endif
         return BrowserListLayout(
             width: width, columns: listColumns, split: showsMultipleBrowserPanes,
-            automatic: browser.listLayout == nil, flat: browser.flatOptions != nil,
-            separatesFocus: browser.selectionMode.separatesFocus,
-            horizontalOffset: 0
+            automatic: browser.listLayout == nil, flat: browser.flatOptions != nil
         )
     }
 
     private func nameCell(_ item: BrowserItem, plan: BrowserListLayout, position: Int, style: RowStyle) -> some View {
         HStack(spacing: FolioVisualStyle.Spacing.small) {
             HStack(spacing: 0) {
-                #if os(macOS)
                 if browser.outlineEnabled {
                     outlineMarker(item, plan: plan)
                 }
-                #endif
                 FolioDensityLabel(title: style.title(highlightedName(item)).renamable(item, in: browser)) {
-                    #if os(macOS)
                     ListFileIcon(item: item, style: style, points: metrics.fileIconSize, position: position,
                                  schedule: viewport.icons, browser: browser)
-                    #else
-                    Image(item: item, style: style).fileIconSize(metrics.fileIconSize)
-                    #endif
                 }
                 .foregroundStyle(.primary)
                 .help(item.recentFile?.url.path ?? item.name)
@@ -811,9 +552,9 @@ struct BrowserFileList: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func originCell(_ item: BrowserItem?, options: FlatOptions) -> some View {
+    private func originCell(_ item: BrowserItem, options: FlatOptions) -> some View {
         HStack(spacing: FolioVisualStyle.Spacing.small) {
-            if let origin = item?.flatOrigin {
+            if let origin = item.flatOrigin {
                 if options.mode == .grouped {
                     if origin.beginsGroup {
                         Image(directoryAt: browser.currentLocation?.replacingPath(origin.path))
@@ -832,52 +573,6 @@ struct BrowserFileList: View {
         }
     }
 
-    #if !os(macOS)
-    private func columns(_ plan: BrowserListLayout, item: BrowserItem?, position: Int = 0,
-                         style: RowStyle = RowStyle()) -> some View {
-        columnContent(plan, item: item, position: position, style: style)
-            .padding(.leading, -plan.offset)
-            .padding(.trailing, plan.offset - plan.extra)
-            .clipped()
-    }
-
-    private func columnContent(_ plan: BrowserListLayout, item: BrowserItem?, position: Int, style: RowStyle) -> some View {
-        let rule = FolioColumnRule(enabled: theme.gridLines, height: item == nil ? nil : metrics.rowHeight)
-        return HStack(spacing: FolioVisualStyle.Spacing.medium) {
-            if let item {
-                nameCell(item, plan: plan, position: position, style: style)
-            } else if browser.showsRecentFiles {
-                Text("名称").frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                HStack(spacing: FolioVisualStyle.Spacing.small) {
-                    sortableColumnHeader(title: "名称", columnID: "name", key: .name(), alignment: .leading)
-                        .padding(.leading, FolioVisualStyle.Spacing.small)
-                    sortGroupPopoverButton
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let options = browser.flatOptions {
-                originCell(item, options: options)
-                .frame(width: plan.width * 0.43, alignment: .leading)
-                .modifier(rule)
-            }
-            if browser.showsRecentFiles {
-                RecentFileColumns(item: item, width: plan.width, rule: rule)
-            }
-            ForEach(plan.shown) { column in
-                metadata(column, item: item, style: style)
-                    .minimumScaleFactor(item == nil ? 1 : theme.metadataScale)
-                    .frame(width: CGFloat(column.width), alignment: column.alignsTrailing ? .trailing : .leading)
-                    .modifier(rule)
-            }
-        }
-        .font(item == nil ? Self.columnHeaderFont : theme.metadataFont)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-    }
-
-    #else
     private struct HeaderAccessory: View {
         let position: BrowserViewport.HeaderPosition
         let inset: CGFloat
@@ -893,14 +588,14 @@ struct BrowserFileList: View {
     }
 
     private func nativeTable(plan: BrowserListLayout, groupedSnapshot: GroupedSnapshot?,
-                             boundaries: FolioVisualStyle.Boundaries) -> some View {
-        let grouped = groupedSnapshot?.visibleRows(collapsedPaths: browser.collapsedGroupPaths)
-        let rows = Rows(items: items, listing: browser.listing, outline: browser.outlineActive ? browser.outline.rows : nil)
+                             grouped: [GroupedBrowserRow]?, boundaries: FolioVisualStyle.Boundaries) -> some View {
+        let listing = browser.listing
+        let outline = browser.outlineActive ? browser.outline.rows : nil
         let fields = attributes?.listFields(project: attributeSelection?.projectScope) ?? []
         let layout = inColumns ? nil : FileTableLayout(browser: browser, plan: plan, enabled: listColumns, fields: fields)
         return NativeFileTable(
-            browser: browser, viewport: viewport, listing: rows.listing, items: items,
-            groups: grouped, outline: rows.outline, label: listLabel, metrics: metrics,
+            browser: browser, viewport: viewport, listing: listing, items: items,
+            groups: grouped, outline: outline, label: listLabel, metrics: metrics,
             columns: layout, columnError: { columnError = $0 },
             detail: { item, field in
                 AnyView(FormattedBrowserRow(item: item, browser: browser, registersGit: false) { style in
@@ -917,11 +612,10 @@ struct BrowserFileList: View {
             focusWidth: browser.selectionMode.separatesFocus && hasFocus ? boundaries.focusWidth : 0
         ) { index in
             if let grouped, let groupedSnapshot {
-                return AnyView(groupedRowView(grouped[index], position: index, snapshot: groupedSnapshot,
-                                              width: plan.width, boundaries: boundaries))
+                return AnyView(groupedRowView(grouped[index], position: index, snapshot: groupedSnapshot, plan: plan))
             }
             return AnyView(FileRow {
-                fileRow(.position(index), in: rows, plan: plan, boundaries: boundaries)
+                fileRow(index, listing: listing, outline: outline, plan: plan)
             })
         }
         .overlay(alignment: .topLeading) {
@@ -934,7 +628,7 @@ struct BrowserFileList: View {
     @ViewBuilder
     private func detailCell(_ item: BrowserItem, field: FileTableColumn.Field, style: RowStyle) -> some View {
         switch field {
-        case let .file(id): metadata(FileListColumn(id), item: item, style: style)
+        case let .file(id): metadata(id, item: item, style: style)
         case .origin:
             if let options = browser.flatOptions { originCell(item, options: options) }
         case .folder: RecentFileColumns.folder(item, metrics: metrics)
@@ -971,107 +665,29 @@ struct BrowserFileList: View {
         .padding(.leading, indent + FolioVisualStyle.Spacing.small / 2)
         .padding(.trailing, FolioVisualStyle.Spacing.small / 2)
     }
-    #endif
 
-    @ViewBuilder private func metadata(_ column: FileListColumn, item: BrowserItem?, style: RowStyle) -> some View {
-        switch column.id {
+    @ViewBuilder private func metadata(_ id: FileListColumn.ID, item: BrowserItem, style: RowStyle) -> some View {
+        switch id {
         case .standard(.kind):
-            if let item {
-                let label = item.typeLabel
-                Text(label).formatTint(style.kind).help(label)
-            } else {
-                sortableColumnHeader(title: "类型", columnID: "kind", key: .kind, alignment: .leading)
-            }
+            let label = item.typeLabel
+            Text(label).formatTint(style.kind).help(label)
         case .standard(.size):
-            if let item {
-                Text(item.kind == .file ? item.sizeLabel : "").formatTint(style.size)
-            } else {
-                sortableColumnHeader(title: "大小", columnID: "size", key: .size,
-                                     defaultDirection: .desc, alignment: .trailing)
-            }
+            Text(item.kind == .file ? item.sizeLabel : "").formatTint(style.size)
         case .standard(.modified):
-            if let item {
-                let label = item.modifiedLabel
-                Text(label).formatTint(style.modified).help(label)
-            } else {
-                sortableColumnHeader(title: "修改时间", columnID: "modified", key: .modified,
-                                     defaultDirection: .desc, alignment: .trailing)
-            }
+            let label = item.modifiedLabel
+            Text(label).formatTint(style.modified).help(label)
         case let .archive(field):
-            if let item {
-                let label = field.label(for: item.resource)
-                Text(label).formatTint(style.size).help(label)
-            } else {
-                sortableColumnHeader(title: field.title, columnID: field.columnID, key: .archive(field),
-                                     defaultDirection: .desc, alignment: .trailing)
-            }
+            let label = field.label(for: item.resource)
+            Text(label).formatTint(style.size).help(label)
         case let .attribute(id):
             if let attributes, let attributeSelection,
                let field = attributes.listFields(project: attributeSelection.projectScope).first(where: { $0.id == id }) {
-                if let item {
-                    ListAttributeCell(browser: browser, item: item, field: field, session: attributes,
-                                      selection: attributeSelection, tint: style.attributes)
-                } else {
-                    let title = BrowserCalendar.label(field)
-                    HStack(spacing: 3) {
-                        Text(verbatim: title).help(title)
-                        if field.readOnly || field.valueType == .formula {
-                            columnHeaderIcon("lock").accessibilityLabel("只读")
-                        }
-                    }
-                }
+                ListAttributeCell(browser: browser, item: item, field: field, session: attributes,
+                                  selection: attributeSelection, tint: style.attributes)
             } else {
-                Text(item == nil ? "属性不可用" : "—")
+                Text("—")
             }
         }
-    }
-
-    private func sortableColumnHeader(
-        title: String,
-        columnID: String,
-        key: SortKey,
-        defaultDirection: SortDirection = .asc,
-        alignment: Alignment
-    ) -> some View {
-        let direction = columnSortDirection(columnID)
-        let help = browser.canSortAndGroupLocally ? "点击按\(title)切换升序/降序" : title
-        return columnHeader(title, direction: direction, alignment: alignment)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                guard browser.canSortAndGroupLocally else { return }
-                browser.sortByColumn(key, defaultDirection: defaultDirection)
-            }
-            .accessibilityValue(direction?.title ?? "")
-            .help(direction.map { "\(title)\($0.title)。\(help)" } ?? help)
-    }
-
-    private static let columnHeaderFont: Font = .caption.weight(.medium)
-
-    private func columnHeaderIcon(_ name: String) -> some View {
-        Image(systemName: name)
-            .font(Self.columnHeaderFont)
-    }
-
-    private func columnSortDirection(_ columnID: String) -> SortDirection? {
-        guard browser.canSortAndGroupLocally else { return nil }
-        let primary = browser.sortSpec.primaryKey
-        return primary?.key.matchesColumnID == columnID ? primary?.direction : nil
-    }
-
-    private func columnHeader(_ title: String, direction: SortDirection?, alignment: Alignment) -> some View {
-        HStack(spacing: 3) {
-            if alignment == .trailing, let direction {
-                columnHeaderIcon(direction.symbol)
-                    .accessibilityHidden(true)
-            }
-            Text(title)
-                .font(Self.columnHeaderFont)
-            if alignment == .leading, let direction {
-                columnHeaderIcon(direction.symbol)
-                    .accessibilityHidden(true)
-            }
-        }
-        .foregroundStyle(direction == nil ? .secondary : theme.accent ?? .primary)
     }
 
     private var sortGroupPopoverButton: some View {
@@ -1080,7 +696,8 @@ struct BrowserFileList: View {
         return Button {
             browser.showsSortGroupPanel.toggle()
         } label: {
-            columnHeaderIcon(browser.groupSpec.isGrouped ? "rectangle.3.group.fill" : "arrow.up.arrow.down.circle")
+            Image(systemName: browser.groupSpec.isGrouped ? "rectangle.3.group.fill" : "arrow.up.arrow.down.circle")
+                .font(.caption.weight(.medium))
                 .foregroundStyle(hasActiveConfig ? Color.accentColor : Color.secondary)
         }
         .buttonStyle(.borderless)

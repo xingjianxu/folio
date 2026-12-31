@@ -6,6 +6,7 @@ enum SettingsError: LocalizedError, Equatable {
     case emptySelection
     case readFailed
     case changedOnDisk
+    case changedProfile
     case writeFailed
 
     var errorDescription: String? {
@@ -14,6 +15,7 @@ enum SettingsError: LocalizedError, Equatable {
         case .unsupportedVersion: "不支持此设置文件的 version。"
         case .emptySelection: "请选择至少一项设置。"
         case .readFailed: "无法读取设置文件。"
+        case .changedProfile: "配置方案已更改，请取消后重新打开编辑器。"
         case .changedOnDisk: "设置文件已更改，请重新载入后再编辑。"
         case .writeFailed: "无法保存设置，请检查文件权限和剩余空间。"
         }

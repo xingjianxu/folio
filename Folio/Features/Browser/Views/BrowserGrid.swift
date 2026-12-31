@@ -125,15 +125,11 @@ struct BrowserGridLabel: View {
         if let tile {
             VStack(spacing: 3) {
                 Group {
-                    #if os(macOS)
                     if let archive = browser.archiveOwner?.archive, archive.list === browser {
                         ArchiveMemberPreview(item: item, session: archive, tile: tile)
                     } else {
                         MasonryThumbnail(item: item, browser: browser, tile: tile)
                     }
-                    #else
-                    MasonryThumbnail(item: item, browser: browser, tile: tile)
-                    #endif
                 }
                     .frame(width: grid.edge, height: tile.imageHeight)
                 title.renamable(item, in: browser).font(.callout).truncationMode(.middle)
@@ -154,16 +150,12 @@ struct BrowserGridLabel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             VStack(spacing: 4) {
-                #if os(macOS)
                 if let archive = browser.archiveOwner?.archive, archive.list === browser {
                     ArchiveMemberPreview(item: item, session: archive)
                         .frame(width: grid.edge, height: grid.edge)
                 } else {
                     LocalThumbnailView(item: item, context: browser.localFiles?.context, points: grid.edge)
                 }
-                #else
-                Image(item: item).fileIconSize(grid.edge)
-                #endif
                 title.renamable(item, in: browser).font(.callout)
                     .lineLimit(grid.gallery ? 1 : 2, reservesSpace: true)
                     .multilineTextAlignment(.center)

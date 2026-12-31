@@ -127,7 +127,7 @@ struct BrowserNameSheet: View {
         .frame(width: 360)
         .padding(20)
         #if os(macOS)
-        .background(CreationEditorKeys())
+        .background(SheetKeyInput.naming)
         #endif
         .interactiveDismissDisabled(edit.isSubmitting)
         .onAppear { editing = true }

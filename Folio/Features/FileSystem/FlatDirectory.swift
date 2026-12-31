@@ -69,6 +69,8 @@ private actor DirectoryWalk {
                 batch.failures.append(.with { $0.error = .io })
             }
         }
-        return batch.entries.isEmpty && batch.failures.isEmpty ? nil : batch
+        guard !batch.entries.isEmpty || !batch.failures.isEmpty else { return nil }
+        try batch.validate(for: options)
+        return batch
     }
 }

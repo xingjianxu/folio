@@ -32,7 +32,7 @@ struct SamplePreviewView: View {
         }
         .frame(width: 480, height: 320)
         #if os(macOS)
-        .background(PreviewKeyInput { dismiss() })
+        .background(SheetKeyInput.preview { dismiss() })
         #endif
         .focusable()
         .focusEffectDisabled()

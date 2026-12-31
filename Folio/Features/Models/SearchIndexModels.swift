@@ -6,7 +6,6 @@ struct FolioIndexSettingsSnapshot: ModelValue {
         get { _source ?? FolioSourceKey() }
         set { _source = newValue }
     }
-    var hasSource: Bool { _source != nil }
     var online: Bool = false
     var paused: Bool = false
     var scopes: [FolioIndexSettingsScope] = []
@@ -55,7 +54,6 @@ struct FolioSearchScope: ModelValue {
         get { _source ?? FolioSourceKey() }
         set { _source = newValue }
     }
-    var hasSource: Bool { _source != nil }
     var includePaths: [Data] = []
     var excludePaths: [Data] = []
     var traverseUnindexed: Bool = false

@@ -159,15 +159,6 @@ final class FileOperations {
         _ = try await ready.safety(summary, index: index, restore: true)
     }
 
-    func checkUndo(_ summary: FolioJobSummary) async throws -> FolioUndoAvailability {
-        guard let first = try await ready.historyChecks(summary).first else { throw ActionFailure.invalidResponse }
-        return first
-    }
-
-    func undo(_ summary: FolioJobSummary, inverse: FolioActionKind) async throws -> FolioJobSnapshot {
-        try await reverse(summary, index: 0, inverse: inverse)
-    }
-
     func recover(_ key: ActionRequestID) async throws -> FolioJobSnapshot {
         announce(try await ready.lookup(key))
     }

@@ -64,8 +64,6 @@ struct FolioTrashEntry: ModelValue {
         get { _resource ?? FolioResource() }
         set { _resource = newValue }
     }
-    var hasResource: Bool { _resource != nil }
-    mutating func clearResource() { _resource = nil }
     private var _original: FolioLocation?
     var original: FolioLocation {
         get { _original ?? FolioLocation() }
@@ -87,7 +85,6 @@ struct FolioEditHeader: ModelValue {
         get { _source ?? FolioActionSource() }
         set { _source = newValue }
     }
-    var hasSource: Bool { _source != nil }
     var expectedVersion: Data = Data()
     var sizeBytes: UInt64 = 0
 }

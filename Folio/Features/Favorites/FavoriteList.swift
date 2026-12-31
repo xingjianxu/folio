@@ -205,7 +205,7 @@ struct FavoriteList: View {
 
     private func entryView(_ entry: Favorite) -> some View {
         let group = entry.target == .group
-        let status = entry.isUnavailable ? "已失效" : ""
+        let status = entry.target.unsupported ? "不支持" : (entry.isUnavailable ? "已失效" : "")
         return Button {
             activate(entry)
         } label: {
@@ -219,8 +219,8 @@ struct FavoriteList: View {
                 if group {
                     Image(systemName: collapsed.contains(entry.id) ? "chevron.forward" : "chevron.down")
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                } else if entry.isUnavailable {
-                    Text("已失效").font(.caption).foregroundStyle(.secondary)
+                } else if !status.isEmpty {
+                    Text(status).font(.caption).foregroundStyle(.secondary)
                 }
             }
             .contentShape(Rectangle())

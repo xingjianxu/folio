@@ -183,7 +183,6 @@ struct MasonryThumbnail: View {
     let browser: BrowserState
     let tile: MasonryTile
 
-    #if os(macOS)
     @Environment(\.displayScale) private var scale
     @State private var result: (Request, CGImage)?
 
@@ -194,10 +193,8 @@ struct MasonryThumbnail: View {
         let contextID: ObjectIdentifier?
         let scale: CGFloat
     }
-    #endif
 
     var body: some View {
-        #if os(macOS)
         let context = browser.localFiles?.context
         let readable = item.kind == .file && item.resource?.capabilities.read == true && context != nil
         let request = Request(id: item.id, modified: item.modifiedAt, bytes: item.byteCount,
@@ -219,9 +216,6 @@ struct MasonryThumbnail: View {
             result = (request, image)
             tile.measure(.init(item, width: image.width, height: image.height))
         }
-        #else
-        placeholder
-        #endif
     }
 
     private var placeholder: some View {
