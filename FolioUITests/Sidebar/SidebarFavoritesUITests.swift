@@ -24,6 +24,7 @@ final class SidebarFavoritesUITests: XCTestCase {
         let window = app.windows.firstMatch
         let rows = window.outlineRows
         let favorites = window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'favorite.row.'"))
+        let bookmarks = window.toolbars.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'favorite.toolbar.'"))
         let tabs = window.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
         ))
@@ -37,10 +38,12 @@ final class SidebarFavoritesUITests: XCTestCase {
         window.buttons[original].rightClick()
         app.menuItems["收藏"].firstMatch.click()
         XCTAssertTrue(favorites["Fixture"].waitForExistence(timeout: 4))
+        XCTAssertTrue(bookmarks["Fixture"].waitForExistence(timeout: 4))
         XCTAssertTrue(draft.exists)
         draft.click()
         app.typeKey("d", modifierFlags: .command)
         XCTAssertTrue(favorites["Artwork"].waitForExistence(timeout: 4))
+        XCTAssertTrue(bookmarks["Artwork"].waitForExistence(timeout: 4))
         rows.staticTexts["Second.txt"].rightClick()
         window.menuItems["收藏"].click()
         XCTAssertTrue(favorites["Second.txt"].waitForExistence(timeout: 4))
@@ -55,6 +58,7 @@ final class SidebarFavoritesUITests: XCTestCase {
         XCTAssertTrue(draft.waitForExistence(timeout: 4))
         XCTAssertTrue(draft.wait(for: \.isSelected, toEqual: true, timeout: 4))
         XCTAssertEqual(favorites.count, 4)
+        XCTAssertEqual(bookmarks.count, 4)
     }
 
     func testDropRelaunchNavigateAndRetryDeniedDirectory() throws {
@@ -78,6 +82,8 @@ final class SidebarFavoritesUITests: XCTestCase {
         let favorite = rows["Artwork"]
         XCTAssertTrue(favorite.waitForExistence(timeout: 5), window.debugDescription)
         let originalID = favorite.identifier
+        let bookmark = window.toolbars.buttons[originalID.replacingOccurrences(of: "favorite.row.", with: "favorite.toolbar.")]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 3))
         drag(source, to: header)
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(try files.contentsOfDirectory(atPath: fixture.directory.path), ["Artwork"])
@@ -87,6 +93,7 @@ final class SidebarFavoritesUITests: XCTestCase {
         XCTAssertTrue(source.waitForExistence(timeout: 8))
         XCTAssertTrue(favorite.waitForExistence(timeout: 3))
         XCTAssertEqual(favorite.identifier, originalID)
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 3))
         try files.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
         defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
         favorite.click()
@@ -96,6 +103,7 @@ final class SidebarFavoritesUITests: XCTestCase {
         dismiss.click()
         XCTAssertTrue(source.exists)
         XCTAssertEqual(favorite.value as? String, "已失效")
+        XCTAssertEqual(bookmark.value as? String, "已失效")
         try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         favorite.click()
         let draft = window.outlineRows.staticTexts["Draft.txt"]
@@ -103,9 +111,10 @@ final class SidebarFavoritesUITests: XCTestCase {
         XCTAssertFalse(favorite.isSelected)
         XCTAssertEqual(favorite.value as? String ?? "", "")
         captureWindow(window, named: "T084 重启并恢复权限后一键打开目录")
-        favorite.rightClick()
+        bookmark.rightClick()
         app.menuItems["从收藏夹移除"].click()
         XCTAssertTrue(favorite.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(bookmark.waitForNonExistence(timeout: 3))
         XCTAssertTrue(draft.exists)
         XCTAssertEqual(try Data(contentsOf: file), Data("original".utf8))
     }

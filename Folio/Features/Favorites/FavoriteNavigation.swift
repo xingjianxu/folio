@@ -52,7 +52,7 @@ extension Favorite.Target {
 @MainActor @Observable
 final class FavoritePresentation {
     var message: String?
-    @ObservationIgnored var pointerInside: Set<Favorite.Placement> = []
+    @ObservationIgnored var pointerInside: Set<FavoriteSurface> = []
 
     func open(_ entry: Favorite, in browser: BrowserState, space: SpaceConfiguration,
               store: FavoriteStore, commands: CommandPresentation) {

@@ -1,10 +1,15 @@
 import SwiftUI
 
+enum FavoriteSurface: String {
+    case sidebar = "row"
+    case toolbar
+}
+
 struct FavoriteList: View {
     let browser: BrowserState
     let store: FavoriteStore
     let space: SpaceConfiguration
-    var placement: Favorite.Placement = .sidebar
+    var surface: FavoriteSurface = .sidebar
 
     @Environment(FavoritePresentation.self) private var presentation
     @Environment(CommandPresentation.self) private var commands
@@ -16,18 +21,18 @@ struct FavoriteList: View {
     @State private var groupName = ""
 
     var body: some View {
-        let rows = store.rows(at: placement, collapsed: collapsed, space: space)
+        let rows = store.rows(collapsed: collapsed, space: space)
         Group {
-            if placement == .toolbar {
+            if surface == .toolbar {
                 if !rows.isEmpty {
                     bookmarks(rows)
                         .frame(height: 28)
                         .environment(\.folioRowMetrics, FolioRowMetrics(rowHeight: 26, spacing: 4))
-                        .modifier(FavoriteRegion(placement: placement))
+                        .modifier(FavoriteRegion(surface: surface))
                 }
             } else {
                 verticalList(rows)
-                    .modifier(FavoriteRegion(placement: placement))
+                    .modifier(FavoriteRegion(surface: surface))
             }
         }
         .alert("新建收藏分组", isPresented: $creatingGroup) {
@@ -166,10 +171,7 @@ struct FavoriteList: View {
     private func add(_ favorite: Favorite) {
         do {
             var entry = favorite
-            if entry.parentID == nil {
-                entry.workspaceID = space.newFavoriteWorkspaceID
-                entry.placements = [placement]
-            }
+            if entry.parentID == nil { entry.workspaceID = space.newFavoriteWorkspaceID }
             try store.add(entry)
             expanded = true
             if let parent = favorite.parentID { collapsed.remove(parent) }
@@ -180,7 +182,7 @@ struct FavoriteList: View {
 
     private func drop(_ drag: FavoriteDrag, into parent: UUID? = nil, before sibling: UUID? = nil) -> Bool {
         do {
-            try store.drop(drag, into: parent, before: sibling, space: space, placement: placement)
+            try store.drop(drag, into: parent, before: sibling, space: space)
             expanded = true
             if let parent { collapsed.remove(parent) }
             return true
@@ -208,7 +210,7 @@ struct FavoriteList: View {
             activate(entry)
         } label: {
             HStack(spacing: 0) {
-                if placement == .toolbar, entry.icon == nil, case .location = entry.target {
+                if surface == .toolbar, entry.icon == nil, case .location = entry.target {
                     FolioDensityLabel(title: Text(entry.name),
                                       fileIcon: Image(directoryAt: entry.isUnavailable ? nil : entry.target.location))
                 } else {
@@ -225,21 +227,20 @@ struct FavoriteList: View {
             .draggable(FavoriteDrag.favorite(entry.id))
         }
         .buttonStyle(.plain)
-        .modifier(FavoriteHover(placement: placement))
+        .modifier(FavoriteHover(surface: surface))
         .accessibilityLabel(entry.name)
         .accessibilityValue(group ? (collapsed.contains(entry.id) ? "已折叠" : "已展开") : status)
-        .accessibilityIdentifier("favorite.\(placement == .sidebar ? "row" : placement.rawValue).\(entry.id)")
+        .accessibilityIdentifier("favorite.\(surface.rawValue).\(entry.id)")
         .contextMenu { actions(for: entry) }
         .modifier(FavoriteDropTarget { drag in
             group ? drop(drag, into: entry.id) : drop(drag, into: entry.parentID, before: entry.id)
         })
     }
 
-    private func edit(_ entry: Favorite, _ update: (inout Favorite) -> Void) {
+    private func setWorkspaceOnly(_ local: Bool, for entry: Favorite) {
         guard var current = store.entries.first(where: { $0.id == entry.id }),
               current.parentID == nil, space.includesFavorite(root: current) else { return }
-        update(&current)
-        guard !current.placements.isEmpty else { return }
+        current.workspaceID = local ? space.id : nil
         do { try store.update(current) }
         catch { presentation.message = "无法保存收藏，请重试。" }
     }
@@ -250,29 +251,15 @@ struct FavoriteList: View {
             addActions(in: entry.id)
             Divider()
         }
-        if entry.parentID == nil {
-            ForEach(Favorite.Placement.allCases, id: \.self) { target in
-                Toggle(target.label, isOn: Binding(
-                    get: { entry.placements.contains(target) },
-                    set: { show in
-                        edit(entry) { updated in
-                            if show { updated.placements.insert(target) }
-                            else { updated.placements.remove(target) }
-                        }
-                    }
-                ))
-                .disabled(entry.placements == [target])
-            }
-            if space.favoriteScope == .combined {
-                Toggle("仅在当前工作空间显示", isOn: Binding(
-                    get: { entry.workspaceID != nil },
-                    set: { local in edit(entry) { $0.workspaceID = local ? space.id : nil } }
-                ))
-            }
+        if entry.parentID == nil, space.favoriteScope == .combined {
+            Toggle("仅在当前工作空间显示", isOn: Binding(
+                get: { entry.workspaceID != nil },
+                set: { setWorkspaceOnly($0, for: entry) }
+            ))
             Divider()
         }
         let siblings = store.children(of: entry.parentID).filter {
-            entry.parentID != nil || ($0.placements.contains(placement) && space.includesFavorite(root: $0))
+            entry.parentID != nil || space.includesFavorite(root: $0)
         }
         if let index = siblings.firstIndex(of: entry) {
             if index > 0 {
@@ -295,12 +282,12 @@ struct FavoriteList: View {
 }
 
 private struct FavoriteHover: ViewModifier {
-    let placement: Favorite.Placement
+    let surface: FavoriteSurface
     @Environment(\.colorScheme) private var colorScheme
     @State private var hovering = false
 
     func body(content: Content) -> some View {
-        switch placement {
+        switch surface {
         case .sidebar:
             content
         case .toolbar:
@@ -332,26 +319,17 @@ private struct FavoriteDropTarget: ViewModifier {
     }
 }
 
-private extension Favorite.Placement {
-    var label: String {
-        switch self {
-        case .sidebar: "显示在侧边栏"
-        case .toolbar: "显示在标题栏"
-        }
-    }
-}
-
 /// Track the real SwiftUI controls without placing a native hit target over them.
 private struct FavoriteRegion: ViewModifier {
-    let placement: Favorite.Placement
+    let surface: FavoriteSurface
     @Environment(FavoritePresentation.self) private var presentation
 
     func body(content: Content) -> some View {
         content
             .onHover { inside in
-                if inside { presentation.pointerInside.insert(placement) }
-                else { presentation.pointerInside.remove(placement) }
+                if inside { presentation.pointerInside.insert(surface) }
+                else { presentation.pointerInside.remove(surface) }
             }
-            .onDisappear { presentation.pointerInside.remove(placement) }
+            .onDisappear { presentation.pointerInside.remove(surface) }
     }
 }

@@ -164,7 +164,7 @@ struct MainWindowShell: View {
 
         let bookmarks = browser.isLive ? FavoriteStore.shared : nil
         let hasBookmarks = bookmarks?.entries.contains {
-            $0.parentID == nil && $0.placements.contains(.toolbar) && session.space.includesFavorite(root: $0)
+            $0.parentID == nil && session.space.includesFavorite(root: $0)
         } == true
         let minimumBookmarks: CGFloat = hasBookmarks ? 100 : 0
         return shell
@@ -178,7 +178,7 @@ struct MainWindowShell: View {
                 if hasBookmarks, let store = bookmarks {
                     ToolbarItem(placement: .navigation) {
                         BookmarkHost {
-                            FavoriteList(browser: browser, store: store, space: session.space, placement: .toolbar)
+                            FavoriteList(browser: browser, store: store, space: session.space, surface: .toolbar)
                                 .id(session.space.id)
                                 .environment(favorites)
                                 .environment(commands)

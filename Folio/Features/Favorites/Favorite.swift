@@ -14,10 +14,6 @@ struct Favorite: Codable, Identifiable, Equatable {
         case command(String)
     }
 
-    enum Placement: String, Codable, CaseIterable {
-        case sidebar, toolbar
-    }
-
     let id: UUID
     let target: Target
     var parentID: UUID?
@@ -25,10 +21,12 @@ struct Favorite: Codable, Identifiable, Equatable {
     var icon: String?
     var color: String?
     var shortcut: String?
-    // Children inherit their root's workspace and their group's presentation.
+    // Children inherit their root's workspace.
     var workspaceID: UUID?
-    var placements: Set<Placement> = [.sidebar]
     var isUnavailable = false
+
+    // Version 1 readers require this field. Always write both surfaces on the next edit.
+    private let placements = ["sidebar", "toolbar"]
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -42,11 +40,8 @@ struct Favorite: Codable, Identifiable, Equatable {
         workspaceID = try fields.decodeIfPresent(UUID.self, forKey: .workspaceID)
         isUnavailable = try fields.decode(Bool.self, forKey: .isUnavailable)
 
-        // Only fall back to the sidebar when the retired panel was the sole placement.
-        var saved = try fields.decode(Set<String>.self, forKey: .placements)
-        if saved.remove("floating") != nil && saved.isEmpty { saved.insert(Placement.sidebar.rawValue) }
-        placements = Set(saved.compactMap(Placement.init(rawValue:)))
-        guard placements.count == saved.count else {
+        let saved = try fields.decode(Set<String>.self, forKey: .placements)
+        guard saved.isSubset(of: placements + ["floating"]) else {
             throw DecodingError.dataCorruptedError(forKey: .placements, in: fields,
                                                    debugDescription: "Unknown favorite placement")
         }

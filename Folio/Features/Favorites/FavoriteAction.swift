@@ -52,7 +52,7 @@ struct FavoriteDestination {
 
     func add(_ resources: [FavoriteResource]) {
         do {
-            try store.addToSidebar(resources, in: space)
+            try store.add(resources, in: space)
         } catch {
             presentation.message = "无法保存收藏，请重试。"
         }

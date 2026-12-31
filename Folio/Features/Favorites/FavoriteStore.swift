@@ -188,15 +188,10 @@ extension FavoriteStore {
         return space.includesFavorite(root: root(of: current))
     }
 
-    func sidebarRows(collapsed: Set<UUID>, space: SpaceConfiguration? = nil) -> [Row] {
-        rows(at: .sidebar, collapsed: collapsed, space: space)
-    }
-
-    func rows(at placement: Favorite.Placement, collapsed: Set<UUID> = [],
-              space: SpaceConfiguration? = nil) -> [Row] {
+    func rows(collapsed: Set<UUID> = [], space: SpaceConfiguration? = nil) -> [Row] {
         let groups = Dictionary(grouping: entries, by: \.parentID)
         var pending = groups[nil, default: []].reversed().filter {
-            $0.placements.contains(placement) && (space?.includesFavorite(root: $0) ?? true)
+            space?.includesFavorite(root: $0) ?? true
         }.map { Row(entry: $0, depth: 0) }
         var rows = [Row]()
         while let row = pending.popLast() {
@@ -210,9 +205,9 @@ extension FavoriteStore {
     }
 
     /// Save a mixed selection in one write, including only new roots visible in this space.
-    func addToSidebar(_ resources: [FavoriteResource], in space: SpaceConfiguration) throws {
+    func add(_ resources: [FavoriteResource], in space: SpaceConfiguration) throws {
         var known = Set<FolioActionSource>()
-        for entry in children() where entry.placements.contains(.sidebar) && space.includesFavorite(root: entry) {
+        for entry in children() where space.includesFavorite(root: entry) {
             switch entry.target {
             case .location(let ref), .file(let ref): known.insert(ref.reference)
             default: break
@@ -230,23 +225,19 @@ extension FavoriteStore {
     }
 
     func drop(_ drag: FavoriteDrag, into parent: UUID?, before sibling: UUID? = nil,
-              space: SpaceConfiguration? = nil, placement: Favorite.Placement = .sidebar) throws {
+              space: SpaceConfiguration? = nil) throws {
         switch drag {
         case .directory(let reference, let name):
-            if parent == nil, sibling == nil, placement == .sidebar, let space {
-                try addToSidebar([FavoriteResource(saved: reference, name: name)], in: space)
+            if parent == nil, sibling == nil, let space {
+                try add([FavoriteResource(saved: reference, name: name)], in: space)
                 return
             }
             let target = Favorite.Target.location(reference)
             guard !children(of: parent).contains(where: {
-                $0.target == target && (parent != nil ||
-                    ($0.placements.contains(placement) && (space?.includesFavorite(root: $0) ?? true)))
+                $0.target == target && (parent != nil || space?.includesFavorite(root: $0) != false)
             }) else { return }
             var entry = Favorite(target, name: name, in: parent)
-            if parent == nil {
-                entry.workspaceID = space?.newFavoriteWorkspaceID
-                entry.placements = [placement]
-            }
+            if parent == nil { entry.workspaceID = space?.newFavoriteWorkspaceID }
             try add(entry, before: sibling)
         case .favorite(let id):
             guard id != sibling else { return }
@@ -255,11 +246,10 @@ extension FavoriteStore {
                 guard let entry = entries.first(where: { $0.id == id }) else { throw Failure.missingEntry }
                 let root = root(of: entry)
                 guard space.includesFavorite(root: root) else { throw Failure.invalidTree }
-                if parent == nil, entry.parentID != nil || !root.placements.contains(placement) {
+                if parent == nil, entry.parentID != nil {
                     var promoted = entry
                     promoted.parentID = nil
                     promoted.workspaceID = root.workspaceID
-                    promoted.placements = root.placements.union([placement])
                     try insert(promoted, before: sibling, in: entries.filter { $0.id != id })
                     return
                 }
