@@ -8,6 +8,125 @@ extension XCUIElement {
 
 @MainActor
 final class FileTableHeaderUITests: XCTestCase {
+    func testHeaderTogglesKeepSortSelectionAndShareTheColumnEditor() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try Data([1]).write(to: fixture.directory.appending(path: "A.txt"))
+        try Data([1, 2]).write(to: fixture.directory.appending(path: "B.txt"))
+        try fixture.start()
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let row = window.outlineRows.containing(.staticText, identifier: "A.txt").firstMatch
+        let name = window.fileHeader("名称")
+        let size = window.fileHeader("大小")
+        let kind = window.fileHeader("类型")
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        resizeWindow(window, toWidth: 900)
+        row.staticTexts["A.txt"].click()
+        size.click()
+        XCTAssertEqual(size.value as? String, "降序")
+        size.rightClick()
+        XCTAssertTrue(window.menuItems["恢复默认"].waitForExistence(timeout: 3), window.debugDescription)
+        XCTAssertFalse(window.menuItems["名称"].isEnabled, "名称不可隐藏。\(window.debugDescription)")
+        XCTAssertFalse(window.menuItems["打开方式"].exists, "右键表头不应打开文件菜单。\(window.debugDescription)")
+        window.menuItems["大小"].click()
+        XCTAssertTrue(size.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(row.isSelected)
+        XCTAssertLessThan(window.outlineRows.staticTexts["B.txt"].frame.midY, row.frame.midY)
+        XCUIElement.perform(withKeyModifiers: .control) { kind.click() }
+        XCTAssertTrue(window.menuItems["大小"].waitForExistence(timeout: 3), window.debugDescription)
+        window.menuItems["大小"].click()
+        XCTAssertTrue(size.waitForExistence(timeout: 3))
+        XCTAssertEqual(size.value as? String, "降序")
+        XCTAssertLessThan(size.frame.midX, kind.frame.midX)
+        XCTAssertTrue(row.isSelected)
+        window.menuButtons["browserViewMenu"].click()
+        app.menuItems["列表列设置…"].click()
+        app.buttons["hideColumn.大小"].click()
+        app.buttons["saveListColumns"].click()
+        XCTAssertTrue(size.waitForNonExistence(timeout: 3))
+        name.rightClick()
+        app.menuItems["恢复默认"].click()
+        XCTAssertTrue(size.waitForExistence(timeout: 3))
+        XCTAssertLessThan(kind.frame.midX, size.frame.midX)
+    }
+
+    func testEmptyFolderColumnChoiceSurvivesRelaunch() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer {
+            UserDefaults.standard.removePersistentDomain(forName: "cn.bixlab.Folio.ViewTests." + fixture.root.lastPathComponent)
+            fixture.cleanUp()
+        }
+        try fixture.start()
+        let app = fixture.launch(arguments: ["--test-persist-views"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let empty = window.staticTexts["此文件夹为空"]
+        let name = window.fileHeader("名称")
+        let kind = window.fileHeader("类型")
+        XCTAssertTrue(empty.waitForExistence(timeout: 8))
+        name.rightClick()
+        app.menuItems["类型"].click()
+        XCTAssertTrue(kind.waitForNonExistence(timeout: 3))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(empty.waitForExistence(timeout: 8))
+        XCTAssertTrue(name.exists)
+        XCTAssertFalse(kind.exists)
+        window.menuButtons["browserViewMenu"].click()
+        app.menuItems["列表列设置…"].click()
+        app.buttons["addColumn.类型"].click()
+        app.buttons["saveListColumns"].click()
+        XCTAssertTrue(kind.waitForExistence(timeout: 3))
+    }
+
+    func testAttributeSubmenuLoadsBeforeAnyAttributeIsDisplayed() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try Data([1]).write(to: fixture.directory.appending(path: "Draft.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.outlineRows.staticTexts["Draft.txt"].waitForExistence(timeout: 8))
+        let rating = window.fileHeader("评分")
+        XCTAssertFalse(rating.exists)
+        for adding in [true, false] {
+            window.fileHeader("名称").rightClick()
+            let submenu = app.menuItems["属性列"]
+            XCTAssertTrue(submenu.waitForExistence(timeout: 3), app.debugDescription)
+            submenu.hover()
+            let choice = app.menuItems["评分"]
+            XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
+            choice.click()
+            XCTAssertTrue(adding ? rating.waitForExistence(timeout: 5) : rating.waitForNonExistence(timeout: 5))
+        }
+    }
+
+    func testHeaderAffectsOnlyTheClickedSplitPane() {
+        continueAfterFailure = false
+        let app = launchFolio(arguments: ["-FolioTestWindowSizes"])
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.outlineRows.staticTexts["Notes.md"].waitForExistence(timeout: 6))
+        resizeWindow(window, toWidth: 900)
+        app.typeKey("d", modifierFlags: [.control, .shift, .command])
+        let left = window.outlines["目标面板文件列表"]
+        let right = window.outlines["源面板文件列表"]
+        XCTAssertTrue(left.waitForExistence(timeout: 5))
+        XCTAssertLessThan(left.frame.minX, right.frame.minX)
+        left.buttons["名称"].rightClick()
+        app.menuItems["大小"].click()
+        let panes = window.outlines.allElementsBoundByIndex.filter { $0.buttons["名称"].exists }
+            .sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertEqual(panes.count, 2)
+        XCTAssertFalse(panes[0].buttons["大小"].exists)
+        XCTAssertTrue(panes[1].buttons["大小"].exists)
+    }
+
     func testEmptyTableKeepsLayoutWhenFirstItemAppearsAndResetsToAutomatic() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

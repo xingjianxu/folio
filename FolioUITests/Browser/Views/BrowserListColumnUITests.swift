@@ -73,6 +73,15 @@ final class BrowserListColumnUITests: XCTestCase {
         captureWindow(window, named: "T257 看板更新状态")
         show("列表")
         _ = value("待审")
+        for visible in [false, true] {
+            window.fileHeader("名称").rightClick()
+            window.menuItems["属性列"].hover()
+            let status = window.menuItems["项目 · 状态"]
+            XCTAssertTrue(status.waitForExistence(timeout: 5), window.debugDescription)
+            status.click()
+            let text = row.staticTexts["待审"].firstMatch
+            XCTAssertTrue(visible ? text.waitForExistence(timeout: 5) : text.waitForNonExistence(timeout: 5))
+        }
         addColumns(["评分"])
         _ = value("3 星")
         value("待审").click()

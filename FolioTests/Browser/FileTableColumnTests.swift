@@ -6,12 +6,78 @@ import Testing
 
 @MainActor
 struct FileTableColumnTests {
-    private func layout(_ browser: BrowserState, width: CGFloat, split: Bool = false) -> FileTableLayout {
+    private func layout(_ browser: BrowserState, width: CGFloat, split: Bool = false,
+                        store: SavedViewStore = .shared) -> FileTableLayout {
         let enabled = browser.isArchiveListing ? browser.archiveListColumns : browser.viewConfiguration.listColumns
         let plan = BrowserListLayout(width: width, columns: enabled, split: split, automatic: browser.listLayout == nil,
                                      flat: browser.flatOptions != nil, separatesFocus: browser.selectionMode.separatesFocus,
                                      horizontalOffset: 0)
-        return FileTableLayout(browser: browser, plan: plan, enabled: enabled)
+        return FileTableLayout(browser: browser, plan: plan, enabled: enabled, store: store)
+    }
+
+    @Test func columnChoicesPreserveWidthsSortingAndIndependentViews() throws {
+        let browser = BrowserState(items: SampleDirectorySource.rootItems)
+        let store = SavedViewStore(defaults: nil)
+        let views = try #require(BrowserViews(browser: browser, store: store))
+        func current() -> FileTableLayout { layout(browser, width: 320, split: true, store: store) }
+        let size = FileListColumn(.standard(.size), width: 118)
+        let modified = FileListColumn(.standard(.modified), width: 180)
+        let start = current()
+        #expect(throws: SavedViewStore.Problem.invalidSource) { try start.toggle(.name, in: browser) }
+        #expect(throws: SavedViewStore.Problem.invalidSource) { try start.save(Array(start.columns.dropLast()), in: browser) }
+        try start.toggle(.file(.standard(.kind)), in: browser)
+        #expect(browser.listLayout?.map(\.id) == [size.id, modified.id])
+        try views.setListLayout([modified, size], viewID: nil, nameWidth: 270)
+        try views.saveAs("审阅")
+        let named = try #require(views.active)
+        browser.updateFilter("Photo")
+        browser.sortByColumn(.size, defaultDirection: .desc)
+        let sort = browser.sortSpec
+        try current().toggle(.file(size.id), in: browser)
+        #expect(browser.listLayout == [modified] && browser.listNameWidth == 270)
+        try current().toggle(.file(size.id), in: browser)
+        #expect(browser.listLayout == [FileListColumn(size.id), modified])
+        #expect(browser.sortSpec == sort && browser.filterQuery == "Photo")
+        #expect(views.active?.configuration.filter == named.configuration.filter)
+        #expect(views.active?.configuration.sort == named.configuration.sort)
+        try current().toggle(.file(size.id), in: browser)
+        try current().toggle(.file(modified.id), in: browser)
+        #expect(current().columns == [FileTableColumn(.name, 270)])
+        #expect(views.active?.configuration.listLayout == [])
+        let old = current()
+        try views.select(nil)
+        #expect(throws: SavedViewStore.Problem.invalidSource) { try old.reset(in: browser) }
+        #expect(browser.listLayout == [modified, size])
+        try current().reset(in: browser)
+        #expect(browser.listLayout == nil && browser.listNameWidth == nil)
+        #expect(current().columns == start.columns)
+        try views.select(named.id)
+        #expect(browser.listLayout == [])
+    }
+
+    @Test func attributeChoicesRespectIdentityAndArchiveScope() throws {
+        let browser = BrowserState(items: SampleDirectorySource.rootItems)
+        let store = SavedViewStore(defaults: nil)
+        let field = AttributeDefinitionRecord(id: "score", fieldKey: "score", label: "评分", valueType: .rating)
+        let score = FileTableColumn.Field.file(.attribute(field.id))
+        let packed = FileTableColumn.Field.file(.archive(.packed))
+        func current() -> FileTableLayout { layout(browser, width: 600, store: store) }
+        #expect(throws: SavedViewStore.Problem.invalidSource) { try current().toggle(packed, in: browser) }
+        #expect(throws: SavedViewStore.Problem.invalidSource) { try current().toggle(score, in: browser) }
+        try current().toggle(score, in: browser, fields: [field])
+        #expect(current().columns[1].field == score)
+        let archive = BrowserState(archiveOwner: browser)
+        archive.inheritArchiveColumns(from: browser)
+        let inherited = layout(archive, width: 400)
+        #expect(!inherited.supportsAttributes)
+        #expect(throws: SavedViewStore.Problem.invalidSource) { try inherited.toggle(score, in: archive, fields: [field]) }
+        try inherited.toggle(packed, in: archive)
+        #expect(layout(archive, width: 400).columns[1].field == packed)
+        try layout(archive, width: 400).reset(in: archive)
+        #expect(archive.listLayout == nil && archive.listNameWidth == nil)
+        #expect(current().columns[1].field == score)
+        try current().toggle(score, in: browser)
+        #expect(current().columns.allSatisfy { $0.field != score })
     }
 
     @Test func automaticColumnsAdaptToThePaneAndManualWidthsCanOverflow() {
@@ -135,6 +201,13 @@ struct FileTableColumnTests {
         #expect(table.headerView is FileTableHeader)
         #expect(table.numberOfRows == 0)
         #expect(table.numberOfColumns == 4)
+        let menu = try #require(table.columnMenu())
+        #expect(menu.item(withTitle: "名称")?.isEnabled == false)
+        for title in ["名称", "类型", "大小", "修改时间"] {
+            #expect(menu.item(withTitle: title)?.state == .on)
+        }
+        #expect(menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
+        #expect(menu.item(withTitle: "属性列")?.submenu?.items.first?.isEnabled == false)
         #expect(table.hasColumnOverflow)
         let scroll = try #require(table.enclosingScrollView)
         let header = try #require(table.headerView?.superview as? NSClipView)
@@ -154,6 +227,42 @@ struct FileTableColumnTests {
         #expect(table.displayedColumns[0].width == original[0].width + 40)
         #expect(table.displayedColumns.dropFirst() == original.dropFirst())
         #expect(table.outlineView(table, sizeToFitWidthOfColumn: 0) >= CGFloat(FileListColumn.nameWidths.lowerBound))
+    }
+
+    @Test func menuKeepsMissingFieldsRemovableAndReportsRejectedChanges() throws {
+        let suite = "ColumnMenu." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Data("unreadable".utf8), forKey: "FolioSavedViews.v1")
+        let store = SavedViewStore(defaults: defaults)
+        let browser = BrowserState(items: [])
+        let missing = FileListColumn(.attribute("missing"))
+        browser.listLayout = [missing]
+        var failure: String?
+        let display = NativeFileTable(browser: browser, viewport: BrowserViewport(), listing: browser.listing,
+                                      items: [], groups: nil, outline: nil, label: "文件列表",
+                                      metrics: .init(rowHeight: 20, spacing: 0),
+                                      columns: layout(browser, width: 480, store: store),
+                                      columnError: { failure = $0 }) { _ in AnyView(EmptyView()) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: display.environment(SidebarGitBadges()))
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let table = try #require(display.viewport.table as? BrowserOutline)
+        let menu = try #require(table.columnMenu())
+        #expect(menu.item(withTitle: "大小")?.state == .off)
+        let submenu = try #require(menu.item(withTitle: "属性列")?.submenu)
+        let choice = try #require(submenu.item(withTitle: "属性不可用"))
+        #expect(choice.isEnabled && choice.state == .on && choice.keyEquivalent.isEmpty)
+        submenu.performActionForItem(at: submenu.index(of: choice))
+        #expect(failure == SavedViewStore.Problem.unreadable.localizedDescription)
+        #expect(browser.listLayout == [missing] && browser.listNameWidth == nil)
+        try #require(browser.navigate(to: SampleDirectorySource.empty))
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "大小"))
+        #expect(failure == SavedViewStore.Problem.invalidSource.localizedDescription)
+        #expect(browser.listLayout == nil)
     }
 
     @Test func flatAndRecentAdjustmentsEndWithTheirOwnSession() async throws {
@@ -178,6 +287,11 @@ struct FileTableColumnTests {
             edited.swapAt(1, 2)
             try flat.save(edited, in: browser)
             #expect(layout(browser, width: 420).columns == edited)
+            try layout(browser, width: 420).toggle(.origin, in: browser)
+            let hidden = layout(browser, width: 420)
+            #expect(!hidden.supportsAttributes && hidden.columns == edited.filter { $0.field != .origin })
+            try hidden.toggle(.origin, in: browser)
+            #expect(layout(browser, width: 420).columns[1] == FileTableColumn(.origin, 180))
             browser.closeFlat()
             await browser.loadPending()
             #expect(browser.temporaryColumns == nil)
@@ -194,6 +308,11 @@ struct FileTableColumnTests {
             reordered.swapAt(1, 2)
             try recent.save(reordered, in: browser)
             #expect(layout(browser, width: 320).columns == reordered)
+            try layout(browser, width: 320).toggle(.opened, in: browser)
+            #expect(layout(browser, width: 320).columns == reordered.filter { $0.field != .opened })
+            try layout(browser, width: 320).reset(in: browser)
+            #expect(layout(browser, width: 720).columns == recent.columns)
+            try layout(browser, width: 720).toggle(.folder, in: browser)
             #expect(browser.listLayout == nil && browser.listNameWidth == nil)
             browser.navigate(to: original)
             await browser.loadPending()
