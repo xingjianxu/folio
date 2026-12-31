@@ -104,7 +104,7 @@ extension ShortcutBinding {
         var rows: [Self] = []
         for var field in fields {
             guard let id = field["action"] else { return nil }
-            let retired = id == "window.closeTask" || id == "window.taskBar"
+            let retired = ["window.closeTask", "window.taskBar", "window.favorites"].contains(id)
             // Validate retired rows with the same no-target schema before discarding them.
             field["action"] = retired ? "window.closeTab" : replacements[id] ?? id
             guard let row = Self(fields: field) else { return nil }

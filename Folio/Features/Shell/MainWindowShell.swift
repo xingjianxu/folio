@@ -95,7 +95,14 @@ struct MainWindowShell: View {
         .modifier(ShortcutDialogs(request: $request, context: context))
         .focusedSceneValue(\.shortcutContext, context)
         .environment(\.favoriteDestination, context.window?.favoriteDestination)
-        .modifier(FavoritePanel(browser: browser, space: session.space, presentation: favorites))
+        .environment(favorites)
+        .alert("收藏夹", isPresented: Binding(
+            get: { favorites.message != nil }, set: { if !$0 { favorites.message = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(favorites.message ?? "")
+        }
         .inspector(isPresented: inspector) {
             SelectionInspector(browser: browser, tags: tags, close: { inspector.wrappedValue = false })
                 .inspectorColumnWidth(min: 160, ideal: 232, max: 280)
@@ -119,7 +126,7 @@ struct MainWindowShell: View {
         .modifier(HistoryPresentation(commands: commands, browser: browser, jobs: jobs))
         .sheet(item: $commands.transfer) { TransferSheet(transfer: $0) }
         #if os(macOS)
-        .modifier(MenuBarCommands(context: context, favorites: favorites, jobs: jobs, commands: commands))
+        .modifier(MenuBarCommands(context: context, jobs: jobs, commands: commands))
         .background(ShortcutInput(commands: context, profile: SettingsStore.shared.active))
         .background(WindowSheetObserver(session: session))
         .background(FileClipboardHost(workspace: workspace, presentation: commands))
@@ -196,7 +203,7 @@ struct MainWindowShell: View {
                         controls: toolbar?.usesStandardMain == true ? nil :
                             toolbar?.titleBarEntries.map { $0.control(in: toolbarContext) },
                         mode: toolbar?.displayMode(profile: SettingsStore.shared.active) ?? .automatic,
-                        edit: { editingToolbar = true }, favorites: favorites
+                        edit: { editingToolbar = true }
                     )
                     .frame(maxWidth: max(180, toolbarWidth - minimumBookmarks))
                     .fixedSize()
@@ -309,7 +316,6 @@ struct MainWindowShell: View {
                 if let current = workspace.browser.currentLocation {
                     pathEdit = PathEdit(browser: workspace.browser, current: current, spaces: spaces, tags: tags)
                 }
-            case .favorites: favorites.showsQuick = true
             case .toolbar: editingToolbar = true
             case .saveLayout: savingLayout = true
             default: request = ShortcutRequest(action: action, pane: workspace.activePane)

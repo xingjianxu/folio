@@ -10,7 +10,6 @@ struct MainToolbar: View {
     let controls: [ToolbarEntry.Control]?
     let mode: ToolbarLayout.Mode
     let edit: () -> Void
-    let favorites: FavoritePresentation
 
     private var browser: BrowserState { context.browser }
     private var buttons: ToolbarButtons {
@@ -86,9 +85,6 @@ struct MainToolbar: View {
                 if browser.rowZoom != 0 {
                     Button("重置列表缩放") { browser.rowZoom = 0 }
                 }
-            }
-            if browser.isLive, FavoriteStore.shared != nil {
-                Button("快速收藏", systemImage: "star") { favorites.showsQuick.toggle() }
             }
             Button("快速查看", systemImage: "eye", action: browser.requestQuickLook)
                 .disabled(!browser.canQuickLook)

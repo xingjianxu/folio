@@ -26,6 +26,21 @@ struct ShortcutPresetTests {
         #expect(try ShortcutArchive(json: ShortcutArchive.export(store.active)).rows == rows)
     }
 
+    @Test func retiredFavoritesPanelBindingPreservesTargetedFavoriteAndOtherShortcuts() throws {
+        #expect(ShortcutCatalog.byID["window.favorites"] == nil)
+        let favorite = ShortcutBinding(.window(.favorite, UUID().uuidString), [.init("j")])
+        var retired = ["action": "window.favorites", "scope": "browser", "keys": "⌘R"]
+        let additions = [retired, favorite.fields]
+        let overrides = try #require(ShortcutOverrides(fields: ["removed": [], "added": additions]))
+        #expect(overrides.rows == ShortcutPreset.defaults + [favorite])
+        let archive = try JSONSerialization.data(withJSONObject: [
+            "format": "folio-shortcuts", "version": 2, "bindings": additions
+        ])
+        #expect(try ShortcutArchive(json: archive).rows == [favorite])
+        retired["target"] = UUID().uuidString
+        #expect(ShortcutBinding.validated([retired]) == nil)
+    }
+
     @Test func renameDefaultRespectsPreviousRemovalsAndF2Bindings() throws {
         let old = ShortcutBinding(.name(.rename), [.init(.return, modifiers: [])])
         let custom = ShortcutBinding(.name(.rename), [.init("r")])
