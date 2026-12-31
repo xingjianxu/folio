@@ -181,15 +181,128 @@ struct NetworkMountTests {
     private final class Provider: NetworkMountProvider {
         var count = 0
         var volumes = [String: VolumeReceipt]()
+        var shares = [String]()
         var wait = false
         func mount(_ connection: NetworkConnection, password: String?) async throws -> [String] {
             count += 1
             if wait { try await Task.sleep(for: .seconds(5)) }
+            if !shares.isEmpty {
+                for path in shares { volumes[path] = .init(path: path, identity: UUID().uuidString) }
+                return shares
+            }
             let path = connection.mountPath
             volumes[path] = .init(path: path, identity: UUID().uuidString)
             return [path]
         }
         func unmount(_ volume: VolumeReceipt) async throws { volumes[volume.path] = nil }
+    }
+
+    private actor Secrets: NetworkCredentials {
+        var values = [ProfileCredentials.Account: Data]()
+        var denySave = false
+        var denyRemove = false
+        var changeOnSave: URL?
+
+        func fail(save: Bool = false, remove: Bool = false, change: URL? = nil) {
+            denySave = save
+            denyRemove = remove
+            changeOnSave = change
+        }
+
+        func read(_ account: ProfileCredentials.Account) -> Data? { values[account] }
+        func save(_ secret: Data, for account: ProfileCredentials.Account) throws {
+            if denySave { throw MountFailure.offline }
+            if let changeOnSave { try Data("other process".utf8).write(to: changeOnSave) }
+            values[account] = secret
+        }
+        func remove(_ account: ProfileCredentials.Account) throws {
+            if denyRemove { throw MountFailure.offline }
+            values[account] = nil
+        }
+    }
+
+    @Test func failedEditsAndDeletesPreservePreviousCredentials() async throws {
+        let settings = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let keys = Secrets()
+        let mounts = NetworkMounts(directory: root, settings: settings, secrets: keys)
+        let draft = NetworkConnection(profile: settings.active.id, kind: .ftp, host: "first", user: "test")
+        await keys.fail(save: true)
+        await #expect(throws: MountFailure.self) { try await mounts.save(draft, password: "one") }
+        #expect(mounts.connections.isEmpty)
+        await keys.fail()
+        let old = try await mounts.save(draft, password: "one")
+        let url = root.appending(path: "network-connections.json")
+        var edit = old
+        edit.host = "second"
+        await keys.fail(remove: true)
+        await #expect(throws: MountFailure.self) { try await mounts.remove(old) }
+        #expect(mounts.connections == [old])
+        #expect(NetworkCatalog(directory: root).records.first?.connection == old)
+        await keys.fail(change: url)
+        await #expect(throws: MountFailure.self) { try await mounts.save(edit, password: "two") }
+        await keys.fail()
+        await #expect(throws: MountFailure.self) { try await mounts.remove(old) }
+        await #expect(throws: MountFailure.self) { try await mounts.save(edit, password: nil) }
+        #expect(mounts.connections == [old])
+        #expect(await keys.values == [old.account: Data("one".utf8)])
+        #expect(try String(contentsOf: url, encoding: .utf8) == "other process")
+    }
+
+    @Test func changingServersNeverReusesAnOldPassword() async throws {
+        let settings = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let keys = Secrets()
+        let mounts = NetworkMounts(directory: root, settings: settings, secrets: keys)
+        let draft = NetworkConnection(profile: settings.active.id, host: "first", user: "test")
+        var edit = try await mounts.save(draft, password: "one")
+        let first = edit.account
+        edit.name = "Office"
+        edit = try await mounts.save(edit, password: nil)
+        #expect(edit.account == first)
+        edit.host = "second"
+        let changed = try await mounts.save(edit, password: nil)
+        #expect(changed.account != first)
+        #expect(await keys.values.isEmpty)
+        let latest = try await mounts.save(changed, password: "two")
+        let reopened = NetworkMounts(directory: root, settings: settings, secrets: keys)
+        #expect(reopened.connections == [latest])
+        #expect(await keys.values == [latest.account: Data("two".utf8)])
+        try await reopened.remove(latest)
+        #expect(await keys.values.isEmpty)
+    }
+
+    @Test func allSelectedSMBSharesStayProtectedAcrossReopenAndEject() async throws {
+        let settings = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let provider = Provider()
+        let first = "/Volumes/" + UUID().uuidString
+        let second = "/Volumes/" + UUID().uuidString
+        provider.shares = [first, second]
+        func manager() -> NetworkMounts {
+            NetworkMounts(directory: root, settings: settings, provider: provider,
+                          volumes: { provider.volumes }, route: { _ in })
+        }
+        let mounts = manager()
+        let spec = try await mounts.save(.init(profile: settings.active.id, host: "server"), password: nil)
+        mounts.connect(spec)
+        while mounts.busy(spec.id) { await Task.yield() }
+        let receipt = try #require(provider.volumes[second])
+        let child = receipt.url.appending(path: "folder")
+        #expect(NetworkVolumes.known(child)?.volume == receipt)
+        #expect(mounts.volume(spec.id)?.path == first)
+        #expect(!mounts.listed(second))
+        #expect(NetworkCatalog(directory: root).records.first?.otherShares == [receipt])
+        let reopened = manager()
+        reopened.disconnect(spec)
+        while reopened.busy(spec.id) { await Task.yield() }
+        #expect(reopened.volume(spec.id) == receipt)
+        #expect(reopened.listed(second))
+        await #expect(throws: MountFailure.self) { try await reopened.remove(spec) }
+        reopened.disconnect(spec)
+        while reopened.busy(spec.id) { await Task.yield() }
+        #expect(provider.volumes.isEmpty)
+        #expect(throws: MountFailure.self) { try NetworkVolumes.check(child, writing: true) }
     }
 
     @Test func coldStartProtectsReusedSMBPathBeforeFirstWrite() throws {
@@ -303,16 +416,22 @@ struct NetworkMountTests {
         info.st_mode = S_IFDIR
         info.st_ino = 4
         let original = LocalFiles.identity(info, path: path)
+        let stamp = DeleteStamp(info, path: path)
         let local = Data("/tmp/local".utf8)
         let localID = LocalFiles.identity(info, path: local)
         info.st_birthtimespec.tv_sec += 1
         #expect(LocalFiles.identity(info, path: path) == original)
+        info.st_mtimespec.tv_sec += 1
+        #expect(DeleteStamp(info, path: path).identity == stamp.identity)
+        #expect(DeleteStamp(info, path: path) != stamp)
         #expect(LocalFiles.identity(info, path: local) != localID)
         info.st_ino += 1
         #expect(LocalFiles.identity(info, path: path) != original)
+        #expect(DeleteStamp(info, path: path).identity != stamp.identity)
         info.st_ino -= 1
         NetworkVolumes.register(.init(connection: spec, volume: .init(path: spec.mountPath, identity: "two")))
         #expect(LocalFiles.identity(info, path: path) != original)
+        #expect(DeleteStamp(info, path: path).identity != stamp.identity)
     }
 
     @Test func pastedAddressesKeepProtocolAndRejectCredentialsAndAmbiguousFields() throws {

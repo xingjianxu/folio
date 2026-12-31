@@ -13,10 +13,13 @@ struct DeleteStamp: Sendable, Equatable {
     let isDirectory: Bool
     let links: UInt16
 
-    init(_ info: stat) {
-        identity = "\(info.st_dev):\(info.st_ino):\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec)"
-        version = LocalFiles.version(info)
+    init(_ info: stat, path: Data) {
         isDirectory = info.st_mode & S_IFMT == S_IFDIR
+        // A directory's birth time can change with its children on FTP. Files
+        // must still share an identity across hard links in the same review.
+        identity = isDirectory ? LocalFiles.identity(info, path: path) :
+            "\(info.st_dev):\(info.st_ino):\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec)"
+        version = LocalFiles.version(info)
         links = info.st_nlink
     }
 }
@@ -30,7 +33,7 @@ extension FileScheduler {
             if let network = try NetworkVolumes.check(url, writing: true), network.volume.path == url.path {
                 throw ActionFailure.rejected("请使用卸载操作断开网络卷。")
             }
-            let stamp = try DeleteStamp(LocalFiles.metadata(url))
+            let stamp = try DeleteStamp(LocalFiles.metadata(url), path: path)
             guard path.count > 1, entries[path] == nil else { throw DirectoryFailure(.stale) }
             entries[path] = stamp
             if stamp.isDirectory {
@@ -58,21 +61,21 @@ extension FileScheduler {
         // directory is only removed when empty, never recursively by path.
         for (path, stamp) in relevant {
             let address = FolioAddress.with { $0.local.path = path; $0.local.kind = .file }
-            guard try DeleteStamp(LocalFiles.metadata(LocalFiles.url(address))) == stamp else { throw stale }
+            guard try DeleteStamp(LocalFiles.metadata(LocalFiles.url(address)), path: path) == stamp else { throw stale }
         }
         var removed: [String: UInt16] = [:]
         func remove(_ entry: URL) throws {
             try Task.checkCancellation()
             let path = LocalFiles.path(of: entry)
             guard let expected = relevant[path] else { throw stale }
-            let observed = try DeleteStamp(LocalFiles.metadata(entry))
+            let observed = try DeleteStamp(LocalFiles.metadata(entry), path: path)
             guard expected.identity == observed.identity else { throw stale }
             if expected.isDirectory {
                 guard observed == expected else { throw stale }
                 for child in try LocalFiles.children(of: entry) {
                     try remove(child)
                 }
-                guard try DeleteStamp(LocalFiles.metadata(entry)).identity == expected.identity,
+                guard try DeleteStamp(LocalFiles.metadata(entry), path: path).identity == expected.identity,
                       rmdir(entry.path) == 0 else { throw stale }
             } else {
                 let prior = removed[expected.identity, default: 0]

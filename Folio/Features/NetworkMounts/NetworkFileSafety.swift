@@ -44,8 +44,9 @@ enum NetworkFileSafety {
         try volume.ftp?.verify(file)
         if let digest, try FileTransfer.digest(file) != digest { throw FileTransfer.changed }
         if copied {
+            let path = LocalFiles.path(of: work)
             guard try NetworkVolumes.check(work, writing: true) == volume,
-                  try DeleteStamp(LocalFiles.metadata(work)) == DeleteStamp(incoming),
+                  try DeleteStamp(LocalFiles.metadata(work), path: path) == DeleteStamp(incoming, path: path),
                   try FileTransfer.digest(work) == digest else { throw FileTransfer.changed }
             guard unlink(work.path) == 0 else { throw LocalFiles.error() }
             try volume.ftp?.verify(work, removed: true)

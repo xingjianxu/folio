@@ -47,7 +47,10 @@ struct NetworkConnection: Identifiable, Codable, Equatable {
         case .ftp: transport == .implicit ? 990 : 21
         }
     }
-    var account: ProfileCredentials.Account { .init(profile: profile, connection: id) }
+    // A replacement secret is written under a new key before the catalog switches
+    // to it. Older catalogs used the connection ID directly.
+    var credentialID: UUID?
+    var account: ProfileCredentials.Account { .init(profile: profile, connection: credentialID ?? id) }
     var usesPassword: Bool { kind != .sftp && !guest && !user.isEmpty }
     var remote: String { "folio:" + directory }
     static let mountRoot = URL.homeDirectory.appending(path: "Folio Volumes", directoryHint: .isDirectory)
@@ -144,11 +147,16 @@ struct NetworkCatalog {
     struct Record: Codable, Equatable, Identifiable {
         var connection: NetworkConnection
         var receipt: VolumeReceipt?
+        var otherShares: [VolumeReceipt]?
         var id: UUID { connection.id }
+        var volumes: [VolumeReceipt] { [receipt].compactMap { $0 } + (otherShares ?? []) }
         var validReceipt: Bool {
-            guard let receipt else { return true }
-            return receipt.valid && (connection.kind == .smb ? receipt.path.hasPrefix("/Volumes/") :
-                                        receipt.path == connection.mountPath)
+            guard let receipt else { return otherShares == nil }
+            if connection.kind != .smb {
+                return otherShares == nil && receipt.valid && receipt.path == connection.mountPath
+            }
+            return volumes.allSatisfy { $0.valid && $0.path.hasPrefix("/Volumes/") } &&
+                Set(volumes.map(\.path)).count == volumes.count
         }
     }
 
@@ -171,13 +179,17 @@ struct NetworkCatalog {
         } catch { unreadable = true }
     }
 
-    mutating func update(_ id: UUID, to record: Record?) throws {
+    func checkCurrent() throws {
         let existing: Data?
         do { existing = try Data(contentsOf: url) }
         catch CocoaError.fileReadNoSuchFile { existing = nil }
         guard !unreadable, existing == original else {
             throw MountFailure("网络连接文件已更改或损坏，请检查后重新打开 Folio。")
         }
+    }
+
+    mutating func update(_ id: UUID, to record: Record?) throws {
+        try checkCurrent()
         var next = records
         if let index = next.firstIndex(where: { $0.id == id }) { next.remove(at: index) }
         if let record {

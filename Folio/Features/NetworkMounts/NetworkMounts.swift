@@ -1,6 +1,14 @@
 import AppKit
 import Observation
 
+protocol NetworkCredentials: Actor {
+    func read(_ account: ProfileCredentials.Account) throws -> Data?
+    func save(_ secret: Data, for account: ProfileCredentials.Account) throws
+    func remove(_ account: ProfileCredentials.Account) throws
+}
+
+extension ProfileCredentials: NetworkCredentials {}
+
 @MainActor protocol NetworkMountProvider {
     func mount(_ connection: NetworkConnection, password: String?) async throws -> [String]
     func unmount(_ volume: VolumeReceipt) async throws
@@ -29,10 +37,11 @@ struct SystemMountProvider: NetworkMountProvider {
 final class NetworkMounts {
     private let settings: SettingsStore
     private let provider: any NetworkMountProvider
+    private let secrets: any NetworkCredentials
     private let volumes: () -> [String: VolumeReceipt]
     private var catalog: NetworkCatalog
     private var mounted = [UUID: VolumeReceipt]()
-    private var unsaved = [UUID: VolumeReceipt]()
+    private var unsaved = [UUID: [VolumeReceipt]]()
     private var tasks = [UUID: Task<Void, Never>]()
     private var saving = Set<UUID>()
     private(set) var disconnecting = Set<UUID>()
@@ -48,11 +57,13 @@ final class NetworkMounts {
     }
 
     init(directory: URL, settings: SettingsStore, provider: any NetworkMountProvider = SystemMountProvider(),
+         secrets: any NetworkCredentials = ProfileCredentials.shared,
          volumes: @escaping () -> [String: VolumeReceipt] = VolumeReceipt.current,
          route: @escaping (UUID) -> Void = { MainWindowPolicy.shared.route(.networkVolume($0)) }) {
         self.route = route
         self.settings = settings
         self.provider = provider
+        self.secrets = secrets
         self.volumes = volumes
         catalog = NetworkCatalog(directory: directory)
         refresh()
@@ -68,13 +79,14 @@ final class NetworkMounts {
         var live = [UUID: VolumeReceipt]()
         var entries = [String: NetworkVolumes.Entry]()
         for record in catalog.records {
-            guard let volume = unsaved[record.id] ?? record.receipt else { continue }
-            // Guard a reused SMB path even on a cold start. A live receipt takes precedence
-            // over an older connection in another profile that used the same mount point.
-            let matches = current[volume.path] == volume
-            if matches { live[record.id] = volume }
-            if matches || entries[volume.path] == nil {
-                entries[volume.path] = .init(connection: record.connection, volume: volume)
+            // NetFS can mount several shares at once. Keep every path protected,
+            // and promote the next live share as each one is ejected.
+            for volume in unsaved[record.id] ?? record.volumes {
+                let matches = current[volume.path] == volume
+                if matches && live[record.id] == nil { live[record.id] = volume }
+                if matches || entries[volume.path] == nil {
+                    entries[volume.path] = .init(connection: record.connection, volume: volume)
+                }
             }
         }
         for entry in entries.values { NetworkVolumes.register(entry) }
@@ -106,22 +118,41 @@ final class NetworkMounts {
             throw MountFailure("当前配置方案中已有同名连接。")
         }
         try settings.persistProfile()
-        let old = connections.first { $0.id == spec.id }
+        let previous = catalog.records.first { $0.id == spec.id }
+        let old = previous?.connection
+        let changed = old.map { !$0.sameAccount(as: spec) } ?? false
+        let replacing = spec.usesPassword && password?.isEmpty == false
+        spec.credentialID = changed || replacing ? UUID() : old?.credentialID
+        if let old, changed || old.directory != spec.directory { spec.session = UUID() }
         saving.insert(spec.id)
         defer { saving.remove(spec.id) }
-        if let old, !old.sameAccount(as: spec) {
-            // Clear first. An interrupted edit must never send an old password to a new server.
-            if old.usesPassword { try await ProfileCredentials.shared.remove(old.account) }
+
+        // Never overwrite an existing secret in place. A failed catalog write
+        // must leave the previous endpoint and its credential usable together.
+        try catalog.checkCurrent()
+        if replacing, let password {
+            try await secrets.save(Data(password.utf8), for: spec.account)
         }
-        if let old, !old.sameAccount(as: spec) || old.directory != spec.directory {
-            spec.session = UUID()
+        do {
+            guard settings.active.id == spec.profile else { throw MountFailure.offline }
+            guard !connections.contains(where: { $0.id != spec.id && $0.name == spec.name }) else {
+                throw MountFailure("当前配置方案中已有同名连接。")
+            }
+            try catalog.update(spec.id, to: .init(connection: spec))
+            if let old, old.usesPassword, old.account != spec.account {
+                do { try await secrets.remove(old.account) }
+                catch {
+                    try catalog.update(spec.id, to: previous)
+                    throw error
+                }
+            }
+        } catch {
+            if replacing, !catalog.records.contains(where: { $0.connection.account == spec.account }) {
+                try await secrets.remove(spec.account)
+            }
+            throw error
         }
-        guard settings.active.id == spec.profile else { throw MountFailure.offline }
-        try catalog.update(spec.id, to: .init(connection: spec))
         messages[spec.id] = nil
-        if spec.usesPassword, let password, !password.isEmpty {
-            try await ProfileCredentials.shared.save(Data(password.utf8), for: spec.account)
-        }
         return spec
     }
 
@@ -130,8 +161,16 @@ final class NetworkMounts {
         guard connections.contains(spec) else { throw MountFailure.offline }
         saving.insert(spec.id)
         defer { saving.remove(spec.id) }
-        if spec.usesPassword { try await ProfileCredentials.shared.remove(spec.account) }
-        if !passwordOnly { try catalog.update(spec.id, to: nil) }
+        let previous = catalog.records.first { $0.id == spec.id }
+        if passwordOnly { try catalog.checkCurrent() }
+        else { try catalog.update(spec.id, to: nil) }
+        if spec.usesPassword {
+            do { try await secrets.remove(spec.account) }
+            catch {
+                if !passwordOnly { try catalog.update(spec.id, to: previous) }
+                throw error
+            }
+        }
         messages[spec.id] = nil
     }
 
@@ -167,17 +206,20 @@ final class NetworkMounts {
                 guard connections.contains(spec) else { throw CancellationError() }
                 let paths = try await provider.mount(spec, password: password)
                 let current = volumes()
-                guard let path = paths.first, let volume = current[path], volume.valid,
-                      spec.kind == .smb || path == spec.mountPath else { throw MountFailure.offline }
-                let record = NetworkCatalog.Record(connection: spec, receipt: volume)
+                let receipts = paths.compactMap { current[$0] }.filter { volume in
+                    volume.valid && (spec.kind == .smb ? volume.path.hasPrefix("/Volumes/") : volume.path == spec.mountPath)
+                }
+                guard let volume = receipts.first else { throw MountFailure.offline }
+                let record = NetworkCatalog.Record(connection: spec, receipt: volume,
+                    otherShares: receipts.count > 1 ? Array(receipts.dropFirst()) : nil)
                 do {
                     try catalog.update(spec.id, to: record)
                     unsaved[spec.id] = nil
-                    if paths.count > 1 { messages[spec.id] = "其余共享已列在侧边栏的网络位置。" }
+                    if receipts.count > 1 { messages[spec.id] = "其余共享已列在侧边栏的网络位置。请逐个卸载。" }
                 } catch {
                     // Mount succeeded independently of the catalog write. Keep the volume
                     // manageable until it is safely ejected, including FTP queue checks.
-                    unsaved[spec.id] = volume
+                    unsaved[spec.id] = receipts
                     messages[spec.id] = "已连接，但未能保存卷信息。请在退出 Folio 前卸载并检查连接文件。"
                 }
                 refresh()
@@ -197,7 +239,7 @@ final class NetworkMounts {
             guard warning.runModal() == .alertSecondButtonReturn else { throw CancellationError() }
         }
         guard spec.usesPassword else { return nil }
-        if let saved = try await ProfileCredentials.shared.read(spec.account) { return String(decoding: saved, as: UTF8.self) }
+        if let saved = try await secrets.read(spec.account) { return String(decoding: saved, as: UTF8.self) }
         guard spec.kind == .ftp else { return nil }
         let alert = NSAlert()
         alert.messageText = "连接到 \(spec.host)"

@@ -35,11 +35,11 @@ enum FileTransfer {
 
         init(_ url: URL) throws {
             self.url = url
-            stamp = try DeleteStamp(LocalFiles.metadata(url))
+            stamp = try DeleteStamp(LocalFiles.metadata(url), path: LocalFiles.path(of: url))
         }
 
         func cleanUp() {
-            guard let current = try? DeleteStamp(LocalFiles.metadata(url)),
+            guard let current = try? DeleteStamp(LocalFiles.metadata(url), path: LocalFiles.path(of: url)),
                   current.identity == stamp.identity else { return }
             if stamp.isDirectory { try? FileManager.default.removeItem(at: url) }
             else { unlink(url.path) }
@@ -49,7 +49,8 @@ enum FileTransfer {
     private static func matches(_ file: URL, _ expected: stat) -> Bool {
         guard let observed = try? LocalFiles.metadata(file) else { return false }
         // A rename changes ctime, but leaves the object, mtime and size intact.
-        return DeleteStamp(observed).identity == DeleteStamp(expected).identity &&
+        let path = LocalFiles.path(of: file)
+        return DeleteStamp(observed, path: path).identity == DeleteStamp(expected, path: path).identity &&
             observed.st_size == expected.st_size && observed.st_mode == expected.st_mode &&
             observed.st_mtimespec.tv_sec == expected.st_mtimespec.tv_sec &&
             observed.st_mtimespec.tv_nsec == expected.st_mtimespec.tv_nsec
