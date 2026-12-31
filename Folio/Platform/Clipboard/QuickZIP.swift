@@ -24,18 +24,22 @@ final class QuickZIP {
     func start(_ items: [BrowserItem], in browser: BrowserState) -> Task<Void, Never> {
         let request = UUID()
         latest = request
+        browser.latestQuickZIP = request
         let change = board.changeCount
         browser.archiveNotice = nil
         let roots = FileOperationBatch.outermost(items)
-        let plan = Result { try ArchivePlan(.create(roots), browser: browser) }
+        let location = browser.currentLocation
+        let directoryID = browser.directory?.resource?.id
         return Task {
             do {
-                let plan = try plan.get()
-                let source = plan.origin.id.source
+                guard let source = location?.fileLocation?.source else { throw DirectoryFailure(.stale) }
+                let folder = try await Self.destination(downloads, source: source)
+                guard browser.currentLocation == location, browser.directory?.resource?.id == directoryID,
+                      browser.archive == nil else { throw DirectoryFailure(.stale) }
+                let plan = try ArchivePlan(.create(roots), browser: browser, drop: folder)
                 if roots.count != items.count {
                     _ = try await FileOperationBatch.resolve(items, source: source, page: plan.localFiles.page)
                 }
-                let folder = try await Self.destination(downloads, source: source)
                 let base = items.count == 1 ? WindowsZIPNames.leaf(items[0].fileName) : "Archive"
                 let settings = ArchiveSettings(name: WindowsZIPNames.numbered(base + ".zip", 1),
                                                level: 6, format: .zip, method: "Deflate", quickZIP: true)
@@ -48,18 +52,23 @@ final class QuickZIP {
                 }
                 let name = item.output.fileName
                 let adjusted = item.archiveNamesAdjusted == true ? "，已调整不兼容 Windows 的名称" : ""
-                guard latest == request else { return }
+                let saved = "“\(name)”已存到下载文件夹\(adjusted)"
+                guard browser.latestQuickZIP == request else { return }
                 do {
                     let output = try await Self.verifiedFile(item.output)
-                    guard latest == request else { return }
+                    guard browser.latestQuickZIP == request else { return }
+                    guard latest == request else {
+                        browser.archiveNotice = saved + "。已发起新的压缩，未自动复制。"
+                        return
+                    }
                     guard board.changeCount == change else {
-                        browser.archiveNotice = "“\(name)”已存到下载文件夹\(adjusted)。剪贴板已更改，未自动复制。"
+                        browser.archiveNotice = saved + "。剪贴板已更改，未自动复制。"
                         return
                     }
                     try copy(output, source, board)
                     browser.archiveNotice = "已压缩并复制“\(name)”\(adjusted)"
                 } catch {
-                    browser.archiveError = "“\(name)”已存到下载文件夹\(adjusted)，但未能复制。\(error.localizedDescription)"
+                    browser.archiveError = saved + "，但未能复制。\(error.localizedDescription)"
                 }
             } catch is CancellationError {
                 return

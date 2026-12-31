@@ -8,6 +8,8 @@ struct QuickZIPTests {
     @Test func windowsNamesAreUniqueWithinEachParent() {
         var names = WindowsZIPNames()
         #expect(names.allocate("CON.txt") == "_CON.txt")
+        #expect(names.allocate("CON.\u{301}a") == "_CON.\u{301}a")
+        #expect(names.allocate("folder/\u{301}a.txt") == "folder/\u{301}a.txt")
         #expect(names.allocate("lpt¹.tar.gz") == "_lpt¹.tar.gz")
         #expect(names.allocate("a:b?.txt") == "a_b_.txt")
         #expect(names.allocate("A\\B*.TXT") == "A_B_ 2.TXT")
@@ -118,6 +120,38 @@ struct QuickZIPTests {
             #expect(board.string(forType: .string) == "newer")
             #expect(browser.archiveNotice?.contains("未自动复制") == true)
             #expect(FileManager.default.fileExists(atPath: folder.appending(path: files[1].name + ".zip").path))
+        }
+    }
+
+    @Test func collectionAndRecentWindowsKeepTheirOwnNoticesAndShareOneClipboard() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["CON.txt", "Brief.pdf"]) { collection, root in
+            let files = try #require(collection.localFiles)
+            let resource = try #require(collection.visibleItems.first { $0.name == "CON.txt" }?.resource)
+            let id = try await files.collections.create(name: "Shared")
+            try await files.collections.add([SavedResource(resource)], to: id)
+            try #require(collection.openCollection(id: id))
+            await collection.loadPending()
+            let recent = BrowserState(client: files)
+            let opened = RecentFile(url: root.appending(path: "Brief.pdf"), opened: .now)
+            files.context.recentFiles = RecentFiles { SpotlightRecentFiles.Results { $0.yield([opened]) } }
+            recent.navigate(to: .recentFiles(source: files.context.source))
+            await recent.loadPending()
+            try #require(collection.visibleItems.map(\.name) == ["CON.txt"])
+            try #require(recent.visibleItems.map(\.name) == ["Brief.pdf"])
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            let quick = QuickZIP(downloads: root, board: board)
+            let first = quick.start(collection.visibleItems, in: collection)
+            let last = quick.start(recent.visibleItems, in: recent)
+            await first.value
+            await last.value
+            #expect(collection.currentLocation?.collectionID == id && recent.showsRecentFiles)
+            #expect(collection.archiveError == nil && recent.archiveError == nil)
+            #expect(collection.archiveNotice?.contains("Windows") == true)
+            #expect(collection.archiveNotice?.contains("未自动复制") == true)
+            #expect(recent.archiveNotice?.contains("已压缩并复制") == true)
+            let urls = try #require(board.readObjects(forClasses: [NSURL.self]) as? [URL])
+            #expect(urls.map(\.lastPathComponent) == ["Brief.pdf.zip"])
         }
     }
 

@@ -20,9 +20,9 @@ struct WindowsZIPNames {
         for scalar in original.unicodeScalars {
             name.unicodeScalars.append(scalar.value < 32 || forbidden.contains(scalar) ? "_" : scalar)
         }
-        while name.last == " " || name.last == "." { name.removeLast() }
+        while name.unicodeScalars.last == " " || name.unicodeScalars.last == "." { name.unicodeScalars.removeLast() }
         guard !name.isEmpty else { return "_" }
-        let stem = name.prefix { $0 != "." }.trimmingCharacters(in: .whitespaces)
+        let stem = String(name.unicodeScalars.prefix { $0 != "." }).trimmingCharacters(in: .whitespaces)
         if devices.contains(stem.uppercased()) { name = "_" + name }
         return name
     }
@@ -44,14 +44,16 @@ struct WindowsZIPNames {
     }
 
     mutating func allocate(_ path: String) -> String {
-        let start = path.lastIndex(of: "/").map { path.index(after: $0) } ?? path.startIndex
-        let parent = path[..<start]
-        let original = String(path[start...])
+        // A combining mark at the start of a leaf can share a grapheme with the slash.
+        let scalars = path.unicodeScalars
+        let start = scalars.lastIndex(of: "/").map { scalars.index(after: $0) } ?? scalars.startIndex
+        let parent = String(scalars[..<start])
+        let original = String(scalars[start...])
         let safe = Self.leaf(original)
         let key = (parent + safe).uppercased()
         var number = nextNumber[key] ?? 1
         while true {
-            let candidate = String(parent) + Self.numbered(safe, number)
+            let candidate = parent + Self.numbered(safe, number)
             let folded = candidate.uppercased()
             number += 1
             guard nextNumber[folded] == nil else { continue }

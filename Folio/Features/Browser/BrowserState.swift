@@ -61,6 +61,7 @@ final class BrowserState {
     var archivePlan: ArchivePlan?
     var archiveError: String?
     var archiveNotice: String?
+    @ObservationIgnored var latestQuickZIP: UUID?
     var isOpening = false
     var openFailures: OpenFailures?
     var nameEdit: BrowserNameEdit?
