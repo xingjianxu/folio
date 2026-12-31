@@ -18,6 +18,7 @@ private extension BrowserState {
 struct BrowserView: View {
     let browser: BrowserState
     @Environment(\.folioTheme) private var theme
+    @Environment(SpaceSwitcher.self) private var spaces: SpaceSwitcher?
     @Environment(PaneState.self) private var pane: PaneState?
     @Environment(TagSession.self) private var tags: TagSession?
 
@@ -110,7 +111,8 @@ struct BrowserView: View {
                 await browser.observeDirectory()
             }
             .task(id: browser.requestID) {
-                await browser.loadPending()
+                let space = pane?.selectedTab.permanentBrowser === browser ? spaces?.session.space.id : nil
+                await browser.loadPending(historySpace: space)
             }
     }
 

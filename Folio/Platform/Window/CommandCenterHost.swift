@@ -14,14 +14,13 @@ struct CommandCenterHost: NSViewRepresentable {
 
     final class Anchor: NSView, NSWindowDelegate {
         private let commands: CommandContext
-        private let performCommand: (BrowserCommand) -> Void
+        private var session: CommandSession?
         private var panel: CommandPanel?
         private var monitor: Any?
         private var height = CommandCenterLayout.maximumHeight
 
         init(commands: CommandContext) {
             self.commands = commands
-            performCommand = commands.commandCenterHandler()
             super.init(frame: .zero)
         }
 
@@ -70,11 +69,13 @@ struct CommandCenterHost: NSViewRepresentable {
             panel.level = .floating
             panel.delegate = self
             position()
-            let view = CommandCenter(context: commands) { [weak self] height in
+            let session = CommandSession(context: commands) { [weak self] action in
+                self?.finish(action, restoreFocus: true)
+            }
+            self.session = session
+            let view = CommandCenter(session: session) { [weak self] height in
                 self?.height = height
                 self?.position()
-            } finish: { [weak self] command in
-                self?.finish(command, restoreFocus: true)
             }
             let hosting = NSHostingView(rootView: view.modifier(FolioThemeModifier()))
             hosting.sizingOptions = []
@@ -128,7 +129,7 @@ struct CommandCenterHost: NSViewRepresentable {
 
         @objc private func cancelPanel() { finish(nil, restoreFocus: false) }
 
-        private func finish(_ command: BrowserCommand?, restoreFocus: Bool) {
+        private func finish(_ command: (() -> Void)?, restoreFocus: Bool) {
             guard let panel, let owner = panel.parent else { return }
             tearDown()
             commands.presentation?.showsCenter = false
@@ -137,13 +138,15 @@ struct CommandCenterHost: NSViewRepresentable {
             guard restoreFocus, NSApp.isActive, owner.isVisible, owner.attachedSheet == nil else { return }
             owner.makeKey()
             guard let command, owner.isKeyWindow else { return }
-            performCommand(command)
+            command()
         }
 
         func tearDown() {
             NotificationCenter.default.removeObserver(self)
             guard let panel else { return }
             self.panel = nil
+            session?.cancel()
+            session = nil
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
             panel.delegate = nil
