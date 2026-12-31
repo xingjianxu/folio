@@ -8,15 +8,22 @@ enum ClipboardTable {
     private static let cr = UInt8(ascii: "\r")
     private static let lf = UInt8(ascii: "\n")
 
-    static func csv(from data: Data) -> Data? {
-        if data.contains(tab), let converted = parse(data, tabSeparated: true) { return converted }
-        guard data.contains(comma), data.contains(lf) || data.contains(cr) else { return nil }
-        return parse(data, tabSeparated: false)
+    static func csv(from data: Data, kind: ClipboardFile.TextKind) -> Data? {
+        switch kind {
+        case .json, .markdown: return nil
+        case .csv: return parse(data, tabSeparated: false)
+        case .tsv: return parse(data, tabSeparated: true)
+        case .plain:
+            if data.contains(tab), let converted = parse(data, tabSeparated: true) { return converted }
+            // A single comma in ordinary prose is insufficient evidence of CSV.
+            guard data.contains(comma), data.contains(lf) || data.contains(cr) else { return nil }
+            return parse(data, tabSeparated: false, minimumRows: 2)
+        }
     }
 
     /// Keep quoted fields (including embedded line breaks) and existing CSV byte-for-byte.
     /// Only TSV needs new delimiters and quoting for bare fields containing commas or quotes.
-    private static func parse(_ data: Data, tabSeparated: Bool) -> Data? {
+    private static func parse(_ data: Data, tabSeparated: Bool, minimumRows: Int = 1) -> Data? {
         let delimiter = tabSeparated ? tab : comma
         var output = Data()
         var width: Int?
@@ -80,6 +87,6 @@ enum ClipboardTable {
             if index == data.endIndex { break }
         }
         if tabSeparated { return output }
-        return rows >= 2 ? data : nil
+        return rows >= minimumRows ? data : nil
     }
 }

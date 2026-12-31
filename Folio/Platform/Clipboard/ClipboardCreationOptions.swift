@@ -6,10 +6,12 @@ import UniformTypeIdentifiers
 @MainActor
 enum CreationPasteboard {
     private static let images: [NSPasteboard.PasteboardType] = [.png, .tiff, .init(UTType.jpeg.identifier)]
-    private static let markdown = NSPasteboard.PasteboardType("net.daringfireball.markdown")
-    private static let texts: [NSPasteboard.PasteboardType] = [
-        .string, markdown, .init(UTType.json.identifier), .init(UTType.commaSeparatedText.identifier),
-        .init(UTType.tabSeparatedText.identifier)
+    private static let texts: [(NSPasteboard.PasteboardType, ClipboardFile.TextKind)] = [
+        (.init(UTType.json.identifier), .json),
+        (.init("net.daringfireball.markdown"), .markdown),
+        (.init(UTType.commaSeparatedText.identifier), .csv),
+        (.init(UTType.tabSeparatedText.identifier), .tsv),
+        (.string, .plain)
     ]
 
     /// File references can also advertise a name, a thumbnail or a URL string.
@@ -17,7 +19,7 @@ enum CreationPasteboard {
     static func supports(_ board: NSPasteboard) -> Bool {
         guard let items = board.pasteboardItems, items.count == 1, let item = items.first,
               !item.types.contains(FileClipboard.reference), !item.types.contains(.fileURL) else { return false }
-        return item.availableType(from: images + texts + [.URL]) != nil
+        return item.availableType(from: images + texts.map(\.0) + [.URL]) != nil
     }
 
     static func read(_ board: NSPasteboard) throws -> ClipboardFile {
@@ -26,7 +28,9 @@ enum CreationPasteboard {
             throw ActionFailure.rejected("请先复制文本、网页链接或图片。")
         }
         let webURL = item.string(forType: .URL)
-        let text = texts.lazy.compactMap { item.string(forType: $0) }.first ?? webURL
+        let text = texts.lazy.compactMap { type, kind in
+            item.string(forType: type).map { (value: $0, kind: kind) }
+        }.first
         var png: Data?
         for type in images where item.types.contains(type) {
             guard let data = item.data(forType: type),
@@ -36,7 +40,7 @@ enum CreationPasteboard {
             break
         }
         guard change == board.changeCount else { throw ActionFailure.rejected("剪贴板已更改，请重试。") }
-        return try ClipboardFile(text: text, png: png, webURL: webURL, markdown: item.types.contains(markdown))
+        return try ClipboardFile(text: text?.value ?? webURL, png: png, webURL: webURL, kind: text?.kind ?? .plain)
     }
 }
 

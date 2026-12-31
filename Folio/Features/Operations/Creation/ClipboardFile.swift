@@ -2,6 +2,8 @@ import Foundation
 
 /// Snapshot only on explicit opt-in. Name corrections never reread the pasteboard.
 struct ClipboardFile: Equatable {
+    enum TextKind { case plain, json, markdown, csv, tsv }
+
     enum Format: String, CaseIterable {
         case text = "txt", markdown = "md", json, csv, webloc, png
 
@@ -35,7 +37,7 @@ struct ClipboardFile: Equatable {
     var formats: [Format] { Format.allCases.filter { contents[$0] != nil } }
     var bytes: Data { contents[format]! }
 
-    init(text: String?, png: Data?, webURL: String? = nil, markdown: Bool = false) throws {
+    init(text: String?, png: Data?, webURL: String? = nil, kind: TextKind = .plain) throws {
         let limit = FileActionPlan.initialContentLimit
         var choices: [Format: Data] = [:]
         var suggestion: Format = .text
@@ -45,20 +47,21 @@ struct ClipboardFile: Equatable {
             let data = Data(text.utf8)
             choices[.text] = data
             choices[.markdown] = data
-            if let link = Self.webLink(webURL ?? text), link.data.count <= limit {
+            if kind == .plain, let link = Self.webLink(webURL ?? text), link.data.count <= limit {
                 choices[.webloc] = link.data
                 suggestion = .webloc
                 name = link.host
                 address = link.address
-            } else if Self.isJSON(data) {
+            } else if kind == .plain || kind == .json, Self.isJSON(data) {
                 choices[.json] = data
                 suggestion = .json
-            } else if let title = Self.markdownTitle(in: text, declared: markdown) {
-                suggestion = .markdown
-                name = title
-            } else if let csv = ClipboardTable.csv(from: data), csv.count <= limit {
+            } else if let csv = ClipboardTable.csv(from: data, kind: kind), csv.count <= limit {
                 choices[.csv] = csv
                 suggestion = .csv
+            } else if kind == .plain || kind == .markdown,
+                      let title = Self.markdownTitle(in: text, declared: kind == .markdown) {
+                suggestion = .markdown
+                name = title
             }
         }
         if let png, !png.isEmpty, png.count <= limit {

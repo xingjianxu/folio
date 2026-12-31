@@ -104,6 +104,11 @@ struct ClipboardCreationTests {
 
     @Test func tablesPreserveCSVAndConvertQuotedTabularDataWithoutTruncation() throws {
         let csv = "名字,备注,数量\r\n甲,\"a,\"\"b\"\"\n新行\",2\r\n"
+        let numbered = try ClipboardFile(text: "#\t名称\n1\t甲", png: nil)
+        #expect(numbered.format == .csv && numbered.bytes == Data("#,名称\n1,甲".utf8))
+        let emphasis = "名称,备注\n甲,**重要**"
+        let marked = try ClipboardFile(text: emphasis, png: nil)
+        #expect(marked.format == .csv && marked.bytes == Data(emphasis.utf8))
         let original = try ClipboardFile(text: csv, png: nil)
         #expect(original.format == .csv && original.bytes == Data(csv.utf8))
         let tsv = "名字\t备注\t数量\r\n甲\ta,\"b\"\t2\r\n乙\t\"多行\n含\t制表符\"\t\r\n"
@@ -149,6 +154,17 @@ struct ClipboardCreationTests {
             board.clearContents()
             #expect(board.setData(Data(text.utf8), forType: .init(id)))
             #expect(try CreationPasteboard.read(board).format == format)
+        }
+        let mixed = "A\tB,C\nx\ty,z"
+        for (id, expected) in [(UTType.commaSeparatedText.identifier, mixed),
+                               (UTType.tabSeparatedText.identifier, "A,\"B,C\"\nx,\"y,z\"")] {
+            board.clearContents()
+            let item = NSPasteboardItem()
+            item.setString("alternative", forType: .string)
+            item.setString(mixed, forType: .init(id))
+            #expect(board.writeObjects([item]))
+            let file = try CreationPasteboard.read(board)
+            #expect(file.format == .csv && file.bytes == Data(expected.utf8))
         }
         let items = ["A", "B"].map { value in
             let item = NSPasteboardItem()
