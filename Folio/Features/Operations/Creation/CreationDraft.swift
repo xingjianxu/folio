@@ -11,6 +11,13 @@ struct CreationDraft: Equatable {
     var clipboard: ClipboardFile?
     var template: StaticTemplate?
 
+    mutating func useClipboard(_ file: ClipboardFile?) {
+        if name.isEmpty || name == clipboard?.suggestedName {
+            name = file?.suggestedName ?? ""
+        }
+        clipboard = file
+    }
+
     var lines: [String] {
         isBatch ? name.split(whereSeparator: \.isNewline).map(String.init) : [name]
     }
@@ -42,7 +49,7 @@ struct CreationDraft: Equatable {
         let paths = try paths()
         guard let first = paths.first else { throw ActionFailure.rejected("请输入名称。") }
         if let clipboard {
-            guard command == .newFile, !isBatch, !moveSelection else {
+            guard command == .newFile || command == .newClipboardFile, !isBatch, !moveSelection else {
                 throw ActionFailure.rejected("剪贴板内容只能用于新建单个文件。")
             }
             return .createFile(name: first, in: location, content: clipboard.bytes)
@@ -54,6 +61,8 @@ struct CreationDraft: Equatable {
                 : .createDirectory(name: first, in: location)
         case .newFile:
             return isBatch ? .createFiles(relativePaths: paths, in: location) : .createFile(name: first, in: location)
+        case .newClipboardFile:
+            throw ActionFailure.rejected("请先复制文本、网页链接或图片。")
         case .rename:
             throw ActionFailure.rejected("请使用单项重命名。")
         }

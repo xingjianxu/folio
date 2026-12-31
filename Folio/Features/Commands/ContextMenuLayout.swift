@@ -35,7 +35,8 @@ enum MenuScope: String, CaseIterable {
                               .compressFiles, .copy, .move, .link, .delete]
         case .result: return [.copy, .move]
         case .background:
-            return [.newFolder, .newFile, .favorite, .reverseSort, .hiddenItems, .selectAll, .back, .forward, .parent, .copyPath]
+            return [.newFolder, .newFile, .newClipboardFile, .favorite, .reverseSort, .hiddenItems,
+                    .selectAll, .back, .forward, .parent, .copyPath]
         case .tab: return [.pin, .favorite, .newGroup, .moveToGroup, .ungroup, .close]
         case .path: return [.copyName, .copyToHere, .copyPath, .navigate]
         }
@@ -59,7 +60,7 @@ extension ContextMenuTarget {
 enum ContextAction: String, CaseIterable {
     case open, openDirectoryTab, openDirectoryPane, openWith, preview
     case rename, copyName, copyAs, toggleItemPin, favorite, collect, quickZIP, compressFiles, copy, move, link, delete
-    case newFolder, newFile, reverseSort, hiddenItems, selectAll, back, forward, parent, copyPath
+    case newFolder, newFile, newClipboardFile, reverseSort, hiddenItems, selectAll, back, forward, parent, copyPath
     case pin, newGroup, moveToGroup, ungroup, close, copyToHere, navigate
 
     var command: BrowserCommand? {

@@ -75,7 +75,8 @@ struct ContextMenuLayoutTests {
             .openDirectoryTab: .openDirectory(.tab), .openDirectoryPane: .openDirectory(.pane),
             .open: .open, .rename: .name(.rename), .collect: .collect, .toggleItemPin: .toggleItemPin, .delete: .delete,
             .copy: .transfer(.copy), .move: .transfer(.move), .link: .transfer(.createSymlink),
-            .newFolder: .name(.newFolder), .newFile: .name(.newFile), .hiddenItems: .toggleHiddenItems,
+            .newFolder: .name(.newFolder), .newFile: .name(.newFile), .newClipboardFile: .name(.newClipboardFile),
+            .hiddenItems: .toggleHiddenItems,
             .reverseSort: .reverseSort, .selectAll: .selectAll, .back: .back, .forward: .forward, .parent: .parent
         ]
         for action in ContextAction.allCases {
@@ -152,6 +153,26 @@ struct ContextMenuLayoutTests {
         settings[.result].rows.removeLast()
         #expect(throws: SettingsError.self) { try store.update([.contextMenus: .contextMenus(settings)]) }
         #expect(store.document == before)
+    }
+
+    @Test func legacyBackgroundMenusGainClipboardCreationAndRespectExistingKeys() throws {
+        var settings = ContextMenuSettings()
+        settings[.background].rows.removeAll { $0.action == .newClipboardFile }
+        settings[.background].rows.reverse()
+        settings[.background].rows[0].display = .hidden
+        let restored = try #require(ContextMenuSettings(fields: settings.fields))
+        let rows = restored[.background].rows
+        #expect(rows.filter { $0.action != .newClipboardFile } == settings[.background].rows)
+        let index = try #require(rows.firstIndex { $0.action == .newFile })
+        #expect(rows[index + 1].action == .newClipboardFile)
+        #expect(ContextMenuSettings(fields: restored.fields) == restored)
+        let binding = ShortcutPreset.newClipboardFile
+        for keys in [binding.keys, binding.keys + [.init("k", modifiers: [])]] {
+            let existing = ShortcutBinding(.reverseSort, keys)
+            let decoded = try #require(ShortcutOverrides(fields: ["added": [existing.fields], "removed": []]))
+            #expect(decoded.rows.contains(existing) && !decoded.rows.contains(binding))
+            #expect(ShortcutOverrides(fields: decoded.fields) == decoded)
+        }
     }
 
     @Test func legacyDirectoryLayoutsKeepCustomRowsAndGainBothOpenActions() throws {
