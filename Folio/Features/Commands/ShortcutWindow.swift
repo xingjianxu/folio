@@ -127,7 +127,7 @@ struct ShortcutWindow {
         if let archive = browser.archive {
             guard target == nil, browser.archivePlan == nil else { return false }
             switch action {
-            case .closeTab, .closeWindow, .newTab, .previousTab, .nextTab, .newWindow: break
+            case .closeTab, .reopenClosedTab, .closeWindow, .newTab, .previousTab, .nextTab, .newWindow: break
             case .closeArchive: return true
             case .view(let kind): return kind.supportsArchive
             case .iconSize: return archive.list.viewKind == .grid || archive.list.viewKind == .masonry
@@ -180,6 +180,7 @@ struct ShortcutWindow {
             return context.displayedList.viewKind == .list && rows.zoom(by: browser.rowZoom + (action == .zoomIn ? 1 : -1)) != rows.zoom(by: browser.rowZoom)
         case .resetZoom: return browser.rowZoom != 0
         case .closeTab: return pane.tabs.count > 1
+        case .reopenClosedTab: return pane.canReopenClosedTab
         case .previousTab: return pane.tabs.first !== pane.selectedTab
         case .nextTab: return pane.tabs.last !== pane.selectedTab
         case .leaveGroup: return pane.selectedTab.group != nil
@@ -249,6 +250,7 @@ struct ShortcutWindow {
         case .newTab: pane.addTab()
         case .closeTab:
             if tab.isPinned { present(.closeTab) } else { pane.closeTab(tab.id) }
+        case .reopenClosedTab: pane.reopenClosedTab()
         case .previousTab: pane.stepTab(by: -1)
         case .nextTab: pane.stepTab(by: 1)
         case .pinTab: pane.togglePin(tab.id)

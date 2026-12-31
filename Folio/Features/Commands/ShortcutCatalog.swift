@@ -3,7 +3,7 @@ import SwiftUI
 /// Window commands never retain a window or a selected item. An optional target
 /// is an identity from the owning feature, resolved again at invocation time.
 enum WindowAction: Hashable {
-    case newWindow, closeWindow, newTab, closeTab, previousTab, nextTab, pinTab, group, leaveGroup, createGroup
+    case newWindow, closeWindow, newTab, closeTab, reopenClosedTab, previousTab, nextTab, pinTab, group, leaveGroup, createGroup
     case favoriteDirectory, favoriteSelection
     case previousSpace, nextSpace, pinSpace
     case sidebar, inspector, path, preview, toolbar, saveLayout
@@ -26,6 +26,7 @@ enum WindowAction: Hashable {
         case .closeWindow: "关闭当前窗口"
         case .newTab: "新建标签页"
         case .closeTab: "关闭当前标签页"
+        case .reopenClosedTab: "恢复关闭的标签页"
         case .previousTab: "上一个标签页"
         case .nextTab: "下一个标签页"
         case .pinTab: "固定或取消固定标签页"
@@ -136,6 +137,7 @@ enum WindowAction: Hashable {
         case .favoriteDirectory, .favoriteSelection: "star"
         case .pinTab, .pinSpace: "pin"
         case .newTab: "plus.square"
+        case .reopenClosedTab: "arrow.uturn.backward.square"
         case .inspector: "sidebar.right"
         case .sidebar: "sidebar.left"
         case .view: "rectangle.grid.2x2"
@@ -163,8 +165,8 @@ enum ShortcutCatalog {
         func append(_ category: String, _ actions: [WindowAction]) {
             for action in actions { add("window." + String(describing: action), .window(action), category) }
         }
-        append("窗口与标签页", [.newWindow, .closeWindow, .newTab, .closeTab, .previousTab, .nextTab, .pinTab,
-                         .createGroup, .group, .leaveGroup])
+        append("窗口与标签页", [.newWindow, .closeWindow, .newTab, .closeTab, .reopenClosedTab,
+                         .previousTab, .nextTab, .pinTab, .createGroup, .group, .leaveGroup])
         append("工作空间", [.space, .newSpace, .editSpace, .previousSpace, .nextSpace, .pinSpace,
                          .spaceGroup, .leaveSpaceGroup, .createSpaceGroup])
         append("位置与导航", [.path, .tag, .collection, .favorite, .search,

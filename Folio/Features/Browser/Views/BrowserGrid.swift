@@ -179,7 +179,7 @@ extension BrowserState {
     /// selected resource when changing layouts, even after its page was evicted.
     var arrangementAnchor: BrowserItem.ID? {
         if let focusedID, isSelected(focusedID) { return focusedID }
-        return selectedItems.first?.id ?? focusedID ?? scrollAnchor
+        return selectedItems.first?.id ?? focusedID ?? visibleScrollAnchor
     }
 
     func selectGridItem(_ item: BrowserItem, in ordered: [BrowserItem], toggle: Bool, anchor: BrowserItem.ID?) {

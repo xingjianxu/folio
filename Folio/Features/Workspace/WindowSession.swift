@@ -6,6 +6,9 @@ final class WindowSession {
     private(set) var space: SpaceConfiguration
     private(set) var workspace: WorkspaceState
     @ObservationIgnored fileprivate var saved: SavedWindow
+    // Switching spaces rebuilds their panes from disk-compatible snapshots.
+    // Keep closed tabs only in this window, keyed by space and original pane.
+    @ObservationIgnored private var closedTabs: [UUID: [UUID: [TabList.ClosedTab]]] = [:]
     @ObservationIgnored var hasAttachedSheet: () -> Bool = { false }
     fileprivate var canMoveLayout: Bool {
         !hasAttachedSheet() && workspace.layout.panes.allSatisfy { pane in
@@ -40,8 +43,14 @@ final class WindowSession {
 
     fileprivate func apply(_ snapshot: SavedWindow, space: SpaceConfiguration, reload: Bool) {
         saved = snapshot
+        closedTabs = closedTabs.filter { snapshot.contains($0.key) }
         if reload || self.space.id != space.id {
-            workspace = snapshot.restore(defaultSelection: space.defaultSelection)
+            if snapshot.contains(self.space.id) {
+                let panes = workspace.layout.panes.filter(\.canReopenClosedTab)
+                closedTabs[self.space.id] = Dictionary(uniqueKeysWithValues: panes.map { ($0.id, $0.closedTabs) })
+            }
+            workspace = snapshot.restore(defaultSelection: space.defaultSelection,
+                                         closedTabs: closedTabs.removeValue(forKey: space.id) ?? [:])
         } else if self.space.defaultSelection != space.defaultSelection {
             workspace.defaultSelection = space.defaultSelection
         }

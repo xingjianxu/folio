@@ -312,7 +312,7 @@ struct BrowserFileList: View {
                     }
                     .onChange(of: browser.requestID) {
                         guard browser.requestID == nil, browser.directory?.window == nil else { return }
-                        if browser.filterQuery.isEmpty, let anchor = browser.scrollAnchor {
+                        if let anchor = browser.visibleScrollAnchor {
                             scroll(Row.resource(anchor), .top)
                         } else if let id = browser.focusedID {
                             scroll(Row.resource(id), nil)
@@ -322,12 +322,10 @@ struct BrowserFileList: View {
                         if let id = browser.focusedID { scroll(Row.resource(id), nil) }
                     }
                     .onChange(of: browser.filterQuery) {
-                        if browser.filterQuery.isEmpty {
-                            if let anchor = browser.scrollAnchor ?? browser.focusedID {
-                                scroll(Row.resource(anchor), .top)
-                            }
+                        if let anchor = browser.visibleScrollAnchor {
+                            scroll(Row.resource(anchor), .top)
                         } else if let id = browser.focusedID {
-                            scroll(Row.resource(id), nil)
+                            scroll(Row.resource(id), browser.filterQuery.isEmpty ? .top : nil)
                         }
                     }
                 }
@@ -1110,11 +1108,11 @@ struct BrowserScrollRestoration: ViewModifier {
 
     func body(content: Content) -> some View {
         let target = Target(browser: ObjectIdentifier(browser), version: browser.listing.version)
-        content.task(id: target) { [anchor = browser.scrollAnchor] in
+        content.task(id: target) { [anchor = browser.visibleScrollAnchor] in
             await Task.yield()
             guard !Task.isCancelled else { return }
             guard let window = browser.directory?.window else {
-                if browser.filterQuery.isEmpty, let anchor {
+                if let anchor {
                     scrollToTop(.resource(anchor))
                 }
                 return

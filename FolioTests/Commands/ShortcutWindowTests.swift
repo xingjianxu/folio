@@ -4,6 +4,36 @@ import Testing
 
 @MainActor
 struct ShortcutWindowTests {
+    @Test func reopeningUsesCurrentPaneAndBrowserFocusOnly() throws {
+        let session = WindowSession()
+        let layout = session.workspace.layout
+        let pane = layout.activePane
+        let command = BrowserCommand.window(.reopenClosedTab)
+        let key = try #require(ShortcutNotation.parse("⇧⌘T")?.first)
+        let resolver = ShortcutResolver(profile: SettingsProfile())
+        let tab = pane.addTab()
+        tab.browser.navigate(to: SampleDirectorySource.cover)
+        pane.closeTab(tab.id)
+        var ctx = context(session)
+        #expect(CommandResult.search(">恢复关闭", in: ctx).map(\.id) == [command])
+        for focus in [BrowserCommandFocus.text, .terminal, .shelf] {
+            ctx.focus = focus
+            #expect(!resolver.handle(key, in: ctx))
+        }
+        ctx.focus = .browser
+        #expect(!resolver.handle(key, in: ctx, repeated: true))
+        #expect(!resolver.handle(key, in: ctx, composing: true))
+        layout.toggleSplit()
+        #expect(!resolver.handle(key, in: ctx))
+        #expect(!resolver.handle(key, in: context(session)))
+        layout.activate(pane)
+        #expect(resolver.handle(key, in: context(session)))
+        #expect(pane.browser.currentLocation == SampleDirectorySource.cover)
+        #expect(!command.isAvailable(in: context(session)))
+        #expect(!resolver.handle(key, in: context(session)))
+        #expect(pane.tabs.count == 2)
+    }
+
     private func context(_ session: WindowSession, present: @escaping (WindowAction) -> Void = { _ in }) -> CommandContext {
         var context = CommandContext(layout: session.workspace.layout, presentation: CommandPresentation())
         context.window = ShortcutWindow(session: session, favorites: FavoritePresentation(), present: present)
