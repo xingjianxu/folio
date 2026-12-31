@@ -10,7 +10,7 @@ struct InspectorRelinkButton: View {
     @State private var showing = false
 
     var body: some View {
-        Button("核对失效引用…", systemImage: "link.badge.plus") { showing = true }
+        Button("重新关联丢失的文件…", systemImage: "link.badge.plus") { showing = true }
             .buttonStyle(.borderless)
             .accessibilityIdentifier(folioID == nil ? "inspectorRelinkList" : "inspectorRelinkReference")
             .sheet(isPresented: $showing) {
@@ -57,7 +57,7 @@ private struct InspectorRelinkSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("核对失效引用").font(.headline)
+            Text("重新关联丢失的文件").font(.headline)
             if let confirmed {
                 Text("已将原引用关联到 \(confirmed.name)")
                     .accessibilityIdentifier("relinkSuccess")

@@ -87,7 +87,7 @@ struct SelectionInspector: View {
                                 open: { browser.locateRelationTarget($0.resource) }
                             )
                             .labelStyle(.iconOnly)
-                            .help("核对失效引用")
+                            .help("重新关联丢失的文件")
                         }
                         if let close {
                             Button("关闭检查器", systemImage: "xmark", action: close)
