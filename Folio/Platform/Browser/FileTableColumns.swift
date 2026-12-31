@@ -82,16 +82,16 @@ struct FileTableLayout {
     private let listing: DirectoryListing
     private let views: BrowserViews?
     private let viewID: UUID?
-    private let temporary: Bool
+    private let temporaryChoices: [FileTableColumn]?
 
     init(browser: BrowserState, plan: BrowserListLayout, enabled: [FileListColumn],
-         fields: [AttributeDefinitionRecord] = []) {
+         fields: [AttributeDefinitionRecord] = [], store: SavedViewStore = .shared) {
         listing = browser.listing
-        views = BrowserViews(browser: browser)
+        views = BrowserViews(browser: browser, store: store)
         viewID = browser.namedViewID
         let recent = browser.showsRecentFiles
         let flat = browser.flatOptions
-        temporary = recent || flat != nil || (views == nil && !browser.isArchiveListing)
+        let temporary = recent || flat != nil || (views == nil && !browser.isArchiveListing)
         sortable = browser.canSortAndGroupLocally
         primary = recent ? "opened" : sortable ? browser.sortSpec.primaryKey?.key.matchesColumnID : nil
         direction = recent ? .desc : sortable ? browser.sortSpec.primaryKey?.direction : nil
@@ -114,6 +114,7 @@ struct FileTableLayout {
             details = enabled.map { FileTableColumn(.file($0.id), $0.width) }
             visible = plan.shown.map { FileTableColumn(.file($0.id), $0.width) }
         }
+        temporaryChoices = temporary ? details : nil
         // A narrow pane defers lower-priority columns to the right. Keep them
         // in the table so that saving a drag never turns them into hidden fields.
         let available = width - visible.reduce(0) { $0 + $1.width }
@@ -137,19 +138,57 @@ struct FileTableLayout {
         readOnly = locked
     }
 
+    func choices(fields: [AttributeDefinitionRecord] = []) -> [FileTableColumn] {
+        temporaryChoices ?? FileListColumn.choices(archive: views == nil, fields: fields).map {
+            FileTableColumn(.file($0.id), $0.width)
+        }
+    }
+
+    var supportsAttributes: Bool { temporaryChoices == nil && views != nil }
+
+    func canEdit(in browser: BrowserState) -> Bool {
+        browser.listing === listing && browser.namedViewID == viewID && browser.requestID == nil
+            && browser.presentedKind == .list && (views?.canSave ?? true)
+    }
+
+    // A drag can only resize or permute the existing set. Visibility changes
+    // have a separate path so a partial drag snapshot cannot hide a column.
     func save(_ result: [FileTableColumn], in browser: BrowserState) throws {
-        guard browser.listing === listing, viewID == browser.namedViewID, browser.requestID == nil,
-              result.first?.field == .name, result.count == columns.count,
+        guard result.first?.field == .name, result.count == columns.count,
               Set(result.map(\.field)) == Set(columns.map(\.field)) else {
             throw SavedViewStore.Problem.invalidSource
         }
-        if temporary {
+        try persist(result, in: browser)
+    }
+
+    func toggle(_ field: FileTableColumn.Field, in browser: BrowserState,
+                fields: [AttributeDefinitionRecord] = []) throws {
+        guard field != .name else { throw SavedViewStore.Problem.invalidSource }
+        var next = columns
+        if let index = next.firstIndex(where: { $0.field == field }) {
+            // Even an attribute whose definition disappeared can be removed.
+            next.remove(at: index)
+        } else if let added = choices(fields: fields).first(where: { $0.field == field }) {
+            next.insert(added, at: 1)
+        } else {
+            throw SavedViewStore.Problem.invalidSource
+        }
+        try persist(next, in: browser)
+    }
+
+    func reset(in browser: BrowserState) throws {
+        try persist(nil, in: browser)
+    }
+
+    private func persist(_ result: [FileTableColumn]?, in browser: BrowserState) throws {
+        guard canEdit(in: browser) else { throw SavedViewStore.Problem.invalidSource }
+        if temporaryChoices != nil {
             browser.temporaryColumns = result
         } else if browser.isArchiveListing {
-            browser.listLayout = result.compactMap(\.fileColumn)
-            browser.listNameWidth = result.first?.width
+            browser.listLayout = result?.compactMap(\.fileColumn)
+            browser.listNameWidth = result?.first?.width
         } else if let views {
-            try views.setListLayout(result.compactMap(\.fileColumn), viewID: viewID, nameWidth: result.first?.width)
+            try views.setListLayout(result?.compactMap(\.fileColumn), viewID: viewID, nameWidth: result?.first?.width)
         }
     }
 }

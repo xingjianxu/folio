@@ -102,6 +102,20 @@ enum InspectorFailure: Error, LocalizedError {
 }
 
 extension FileInformation {
+    // A header menu only needs definitions. Don't register a new file, write
+    // values or evaluate formulas just because someone right-clicked a column.
+    func listColumnFields(for sample: FolioResource, project: AttributeScope?) throws -> [AttributeDefinitionRecord] {
+        try open()
+        let current = try resource(.with { $0.id = sample.id; $0.address = sample.address })
+        guard current.capabilities.read else { throw InformationError.unavailable }
+        let available = project.map { scope in
+            catalog.files.contains { id, file in
+                !file.pending && file.resource.id == current.id && catalog.isVisible(scope, for: id)
+            }
+        } ?? false
+        return catalog.definitions.filter { $0.scope == .global || (available && project == $0.scope) }
+    }
+
     func attributes(_ resources: [FolioResource], project: AttributeScope?) throws -> AttributeSnapshot {
         let ids = try change { state in
             var identities = [String: String]()

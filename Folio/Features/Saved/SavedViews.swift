@@ -79,7 +79,15 @@ struct SavedSearch: Identifiable, Codable, Equatable {
 /// collection members and window selections are always owned elsewhere.
 @MainActor @Observable
 final class SavedViewStore {
-    static let shared = SavedViewStore(defaults: FolioConfiguration.defaults)
+    static let shared: SavedViewStore = {
+        #if DEBUG
+        if FolioConfiguration.isTesting, ProcessInfo.processInfo.arguments.contains("--test-persist-views") {
+            let suffix = FolioConfiguration.dataDirectory.deletingLastPathComponent().lastPathComponent
+            return SavedViewStore(defaults: UserDefaults(suiteName: "cn.bixlab.Folio.ViewTests.\(suffix)"))
+        }
+        #endif
+        return SavedViewStore(defaults: FolioConfiguration.defaults)
+    }()
     private static let key = "FolioSavedViews.v1"
 
     private struct Views: Codable {

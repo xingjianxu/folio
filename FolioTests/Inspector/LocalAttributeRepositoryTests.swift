@@ -18,6 +18,9 @@ struct LocalAttributeRepositoryTests {
         let resource = try #require(directory.items.first?.resource)
         let keys = [resource.id.objectID]
 
+        let global = try await context.information.listColumnFields(for: resource, project: nil)
+        #expect(global.contains { $0.fieldKey == "rating" })
+        #expect(await context.information.catalog.files.isEmpty)
         let initRepository = LocalAttributeRepository(context: context)
         _ = try await initRepository.load([resource], projectScope: nil)
 
@@ -33,6 +36,10 @@ struct LocalAttributeRepositoryTests {
         let bSession = AttributeSession(repository: bRepo)
         _ = try await aRepo.load([resource], projectScope: aScope)
         _ = try await bRepo.load([resource], projectScope: bScope)
+        let choices = try await context.information.listColumnFields(for: resource, project: aScope)
+        #expect(choices == aSession.listFields(project: aScope))
+        #expect(choices.contains { $0.scope == aScope } && !choices.contains { $0.scope == bScope })
+        #expect(try await context.information.listColumnFields(for: resource, project: nil) == global)
         let statusA = try #require(aSession.definitions(scope: aScope).first?.options.first)
         let statusB = try #require(bSession.definitions(scope: bScope).first?.options.first)
         #expect(statusA.label == "定稿")

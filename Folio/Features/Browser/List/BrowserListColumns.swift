@@ -59,6 +59,11 @@ struct FileListColumn: Identifiable, Equatable, Codable {
     static let nameWidths = 140...4096
     static let widths = 56...480
 
+    static func choices(archive: Bool, fields: [AttributeDefinitionRecord]) -> [FileListColumn] {
+        FileViewColumn.allCases.map { FileListColumn(.standard($0)) }
+            + (archive ? ArchiveColumn.columns : fields.map { FileListColumn(.attribute($0.id)) })
+    }
+
     let id: ID
     var width: Int
 

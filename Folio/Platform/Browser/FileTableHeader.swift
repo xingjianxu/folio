@@ -35,6 +35,10 @@ private final class FileHeaderCell: NSTableHeaderCell {
 final class FileTableHeader: NSTableHeaderView {
     private(set) var trackingColumns = false
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        (tableView as? BrowserOutline)?.columnMenu()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard let tableView else { return }
@@ -51,6 +55,10 @@ final class FileTableHeader: NSTableHeaderView {
     // commit the finished gesture. Auto-layout, view switches and rollback
     // must never generate a preference write.
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control), let menu = menu(for: event) {
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+            return
+        }
         guard let table = tableView as? BrowserOutline, let source = table.source,
               let layout = source.columns else { return super.mouseDown(with: event) }
         let before = table.displayedColumns

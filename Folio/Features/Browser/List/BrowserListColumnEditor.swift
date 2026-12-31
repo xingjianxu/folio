@@ -54,8 +54,7 @@ struct BrowserListColumnEditor: View {
     }
 
     private func editor(fields: [AttributeDefinitionRecord], loading: Bool, missingSample: Bool) -> some View {
-        let choices = FileViewColumn.allCases.map { FileListColumn(.standard($0)) }
-            + (browser.isArchiveListing ? ArchiveColumn.columns : fields.map { FileListColumn(.attribute($0.id)) })
+        let choices = FileListColumn.choices(archive: browser.isArchiveListing, fields: fields)
         let selected = Set(columns.map(\.id))
         let hidden = choices.filter { !selected.contains($0.id) }
         return ScrollView {
