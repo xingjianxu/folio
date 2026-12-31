@@ -1,7 +1,7 @@
 import Foundation
 
 enum InvalidAction: Error, Equatable {
-    case kind, archiveOptions, sources, destination, instance, name, content, jobKey, progress, result
+    case kind, archiveOptions, sources, destination, instance, name, content, progress, result
 }
 
 private func checkInstance(_ actual: String, _ expected: String) throws {
@@ -122,44 +122,5 @@ extension FolioJobSummary {
         default: break
         }
         guard !hasBytesTotal || bytesDone <= bytesTotal else { throw InvalidAction.progress }
-    }
-}
-
-extension FolioJobSnapshot {
-    func validate() throws {
-        guard hasSummary else { throw InvalidAction.result }
-        try summary.validate()
-        var seen = Set<UInt64>()
-        let grouped = summary.kind == .moveToNewDirectory
-        if grouped && (items.count < 2 || items.first?.index != 0) { throw InvalidAction.result }
-        for item in items {
-            let creates = summary.kind.creates || (grouped && item.index == 0)
-            guard seen.insert(item.index).inserted, item.hasSource != creates
-            else { throw InvalidAction.result }
-            switch item.state {
-            case .unspecified: throw InvalidAction.result
-            default: break
-            }
-            guard !item.hasBytesTotal || item.bytesDone <= item.bytesTotal
-            else { throw InvalidAction.progress }
-            if item.hasSource {
-                let extracting = summary.kind == .copy && !item.source.address.archiveMember.member.isEmpty
-                try item.source.validate(in: summary.instanceID, member: extracting || summary.kind.editsArchive)
-            }
-            if item.hasOutput {
-                try item.output.validate()
-                try checkInstance(item.output.id.source.instanceID, summary.instanceID)
-            }
-            if item.hasConflict {
-                guard item.state == .waiting else { throw InvalidAction.result }
-                try validateID(item.conflict.conflictID)
-                try item.conflict.existing.validate()
-                try checkInstance(item.conflict.existing.id.source.instanceID, summary.instanceID)
-            }
-            if item.hasRecoveryLocation {
-                try item.recoveryLocation.validate()
-                try checkInstance(item.recoveryLocation.source.instanceID, summary.instanceID)
-            }
-        }
     }
 }

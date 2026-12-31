@@ -69,10 +69,6 @@ struct CommandCenterLayout {
     private static let chrome = header + footer + 2 + 2 * inset
     static let maximumHeight = chrome + CGFloat(capacity) * row + 6 * heading + separator
 
-    static func height(for results: [CommandResult]) -> CGFloat {
-        height(sections: results.prefix(capacity).map(\.section))
-    }
-
     static func height(sections rows: [CommandResult.Section]) -> CGFloat {
         guard !rows.isEmpty else { return chrome + 2 * row }
         let sections = Set(rows.prefix(capacity))

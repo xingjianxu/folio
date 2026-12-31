@@ -42,7 +42,7 @@ struct SettingsJSONEditor: View {
 
     private func apply() {
         guard store.document == original else {
-            failure = "配置方案已更改，请取消后重新打开编辑器。"
+            failure = SettingsError.changedProfile.localizedDescription
             return
         }
         do {

@@ -6,7 +6,6 @@ struct FolioJobSnapshot: ModelValue {
         get { _summary ?? FolioJobSummary() }
         set { _summary = newValue }
     }
-    var hasSummary: Bool { _summary != nil }
     var items: [FolioJobItemResult] = []
     private var _failure: String?
     var failure: String {
@@ -82,7 +81,6 @@ struct FolioJobItemResult: ModelValue {
         set { _bytesTotal = newValue }
     }
     var hasBytesTotal: Bool { _bytesTotal != nil }
-    mutating func clearBytesTotal() { _bytesTotal = nil }
     private var _output: FolioResource?
     var output: FolioResource {
         get { _output ?? FolioResource() }
@@ -149,7 +147,6 @@ struct FolioConflictDecision: ModelValue {
         get { _name ?? String() }
         set { _name = newValue }
     }
-    var hasName: Bool { _name != nil }
     mutating func clearName() { _name = nil }
     enum Scope: Int, CaseIterable, Codable, Sendable {
         case item = 0

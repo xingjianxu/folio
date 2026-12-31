@@ -88,24 +88,25 @@ final class AttributeSession {
         return .single(concrete)
     }
 
-    func multiSelectOptionState(
-        fieldKey: String,
-        optionID: String,
-        itemKeys: [String],
-        scope: AttributeScope = .global
-    ) -> AttributeOptionSelectionState {
-        _ = revision
-        guard !itemKeys.isEmpty else { return .none }
-        let valuesByItem = repository.readValues(itemKeys: itemKeys, scope: scope)
-        var selectedCount = 0
-        for itemKey in itemKeys {
-            if case let .multiSelect(ids)? = valuesByItem[itemKey]?[fieldKey]?.value, ids.contains(optionID) {
-                selectedCount += 1
+    struct MultiSelection {
+        let fieldKey: String
+        let itemKeys: [String]
+        let fields: [String: [String: AttributeFieldState]]
+
+        func state(of optionID: String) -> AttributeOptionSelectionState {
+            var selected = 0
+            for key in itemKeys {
+                if case let .multiSelect(ids)? = fields[key]?[fieldKey]?.value, ids.contains(optionID) {
+                    selected += 1
+                }
             }
+            if selected == 0 { return .none }
+            return selected == itemKeys.count ? .all : .mixed
         }
-        if selectedCount == 0 { return .none }
-        if selectedCount == itemKeys.count { return .all }
-        return .mixed
+    }
+
+    func multiSelection(fieldKey: String, itemKeys: [String], scope: AttributeScope = .global) -> MultiSelection {
+        MultiSelection(fieldKey: fieldKey, itemKeys: itemKeys, fields: fieldStateMap(itemKeys: itemKeys, scope: scope))
     }
 
     // MARK: - Draft & snapshot version management
@@ -149,6 +150,20 @@ final class AttributeSession {
 
     // MARK: - Field-level writes
 
+    private func writableField(_ fieldKey: String, scope: AttributeScope) -> AttributeDefinitionRecord? {
+        guard let definition = repository.definition(scope: scope, fieldKey: fieldKey) else {
+            errorMessage = AttributeRepositoryError.definitionNotFound(scope: scope, fieldKey: fieldKey).localizedDescription
+            revision += 1
+            return nil
+        }
+        if definition.readOnly {
+            errorMessage = AttributeRepositoryError.readOnly(fieldKey: fieldKey, label: definition.label).localizedDescription
+            revision += 1
+            return nil
+        }
+        return definition
+    }
+
     @discardableResult
     func applyField(
         _ fieldKey: String,
@@ -158,17 +173,7 @@ final class AttributeSession {
         draftText: String? = nil,
         explicitExpectedVersions: [String: UInt64]? = nil
     ) async -> Bool {
-        guard !itemKeys.isEmpty else { return false }
-        guard let definition = repository.definition(scope: scope, fieldKey: fieldKey) else {
-            errorMessage = AttributeRepositoryError.definitionNotFound(scope: scope, fieldKey: fieldKey).localizedDescription
-            revision += 1
-            return false
-        }
-        if definition.readOnly {
-            errorMessage = AttributeRepositoryError.readOnly(fieldKey: fieldKey, label: definition.label).localizedDescription
-            revision += 1
-            return false
-        }
+        guard !itemKeys.isEmpty, let definition = writableField(fieldKey, scope: scope) else { return false }
 
         let key = Self.draftKey(fieldKey, itemKeys: itemKeys, scope: scope)
         let currentByItem = repository.readValues(itemKeys: itemKeys, scope: scope)
@@ -207,24 +212,14 @@ final class AttributeSession {
         for itemKeys: [String],
         scope: AttributeScope = .global
     ) async -> Bool {
-        guard !itemKeys.isEmpty else { return false }
-        guard let definition = repository.definition(scope: scope, fieldKey: fieldKey) else {
-            errorMessage = AttributeRepositoryError.definitionNotFound(scope: scope, fieldKey: fieldKey).localizedDescription
-            revision += 1
-            return false
-        }
-        if definition.readOnly {
-            errorMessage = AttributeRepositoryError.readOnly(fieldKey: fieldKey, label: definition.label).localizedDescription
-            revision += 1
-            return false
-        }
+        guard !itemKeys.isEmpty, let definition = writableField(fieldKey, scope: scope) else { return false }
 
-        let state = multiSelectOptionState(fieldKey: fieldKey, optionID: optionID, itemKeys: itemKeys, scope: scope)
-        let shouldAdd = (state != .all)
-        let currentByItem = repository.readValues(itemKeys: itemKeys, scope: scope)
+        // Re-read once at click time. Derive both the change and expected versions from this snapshot.
+        let current = multiSelection(fieldKey: fieldKey, itemKeys: itemKeys, scope: scope)
+        let shouldAdd = current.state(of: optionID) != .all
 
         let patches: [AttributeBatchItemPatch] = itemKeys.map { itemKey in
-            let existingField = currentByItem[itemKey]?[fieldKey]
+            let existingField = current.fields[itemKey]?[fieldKey]
             let expected = existingField?.version ?? 0
             var ids: [String]
             if case let .multiSelect(currentIDs)? = existingField?.value {

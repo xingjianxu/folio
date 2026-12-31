@@ -28,7 +28,6 @@ struct FolioCollectionEntry: ModelValue {
         set { _resource = newValue }
     }
     var hasResource: Bool { _resource != nil }
-    mutating func clearResource() { _resource = nil }
     var origin: FolioCollectionEntry.Origin = .init()
     var pinned: Bool = .init()
     enum Origin: Int, CaseIterable, Codable, Sendable {
@@ -63,7 +62,6 @@ enum CollectionEdit: Hashable, Codable, Sendable {
           set { _parentID = newValue }
         }
         var hasParentID: Bool { _parentID != nil }
-        mutating func clearParentID() { _parentID = nil }
         private var _workspaceID: String?
         var workspaceID: String {
           get { _workspaceID ?? String() }
@@ -76,7 +74,6 @@ enum CollectionEdit: Hashable, Codable, Sendable {
           set { _predicateJson = newValue }
         }
         var hasPredicateJson: Bool { _predicateJson != nil }
-        mutating func clearPredicateJson() { _predicateJson = nil }
     }
     struct Rule: ModelValue {
         private var _predicateJson: String?
@@ -85,7 +82,6 @@ enum CollectionEdit: Hashable, Codable, Sendable {
           set { _predicateJson = newValue }
         }
         var hasPredicateJson: Bool { _predicateJson != nil }
-        mutating func clearPredicateJson() { _predicateJson = nil }
     }
     struct References: ModelValue {
         var files: [FolioActionSource] = []
@@ -134,7 +130,6 @@ struct FolioInspectorRelationBacklink: ModelValue {
         get { _source ?? FolioInspectorRelationTarget() }
         set { _source = newValue }
     }
-    var hasSource: Bool { _source != nil }
     var scope: AttributeScope = .global
     var fieldLabel: String = ""
 }
@@ -176,34 +171,4 @@ struct BackupRestoreReport: ModelValue {
     var issues: [FolioRestoreBackupIssue] = []
     var previewDigest: String = ""
     var applied: Bool = false
-}
-
-struct FolioInspectorFormulaResult: ModelValue {
-    var attributeID: String = ""
-    var output: FolioInspectorFormulaResult.Output? = nil
-    var value: Double {
-        get { if case .value(let value) = output { return value }; return 0 }
-        set { output = .value(newValue) }
-    }
-    var error: FolioInspectorFormulaResult.Error {
-        get { if case .error(let value) = output { return value }; return .unspecified }
-        set { output = .error(newValue) }
-    }
-    enum Output: Hashable, Codable, Sendable {
-        case value(Double)
-        case error(FolioInspectorFormulaResult.Error)
-    }
-    enum Error: Int, CaseIterable, Codable, Sendable {
-        case unspecified = 0
-        case invalidExpression = 1
-        case unknownField = 2
-        case invalidType = 3
-        case divisionByZero = 4
-        case cycle = 5
-        case unavailableTarget = 6
-        case limitExceeded = 7
-        case nonfinite = 8
-        case missingValue = 9
-        init() { self = .unspecified }
-    }
 }

@@ -9,16 +9,3 @@ enum FavoriteDrag: Codable, Transferable {
         CodableRepresentation(contentType: .json).visibility(.ownProcess)
     }
 }
-
-struct FavoriteDragSource: ViewModifier {
-    let item: BrowserItem
-
-    func body(content: Content) -> some View {
-        if item.kind == .directory, let resource = item.resource,
-           let reference = try? SavedResource(resource) {
-            content.draggable(FavoriteDrag.directory(reference, name: item.name))
-        } else {
-            content
-        }
-    }
-}

@@ -2,13 +2,13 @@ import SwiftUI
 
 struct ContextMenuSettingsButton: View {
     let settings: ContextMenuSettings
-    @State private var presented = false
+    @State private var editing: SettingsProfile?
 
     var body: some View {
-        Button("编辑右键菜单…") { presented = true }
+        Button("编辑右键菜单…") { editing = SettingsStore.shared.active }
             .accessibilityIdentifier(SettingKey.contextMenus.rawValue)
-            .sheet(isPresented: $presented) {
-                ContextMenuEditor(profile: SettingsStore.shared.active, settings: settings)
+            .sheet(item: $editing) { profile in
+                ContextMenuEditor(profile: profile, settings: settings)
             }
     }
 }
@@ -52,7 +52,9 @@ private struct ContextMenuEditor: View {
                     .disabled(settings.overrides[scope] == nil)
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存") { save() }.keyboardShortcut(.defaultAction)
+                SaveSettingsButton(profile: profile, failure: $failure) {
+                    [.contextMenus: .contextMenus(settings)]
+                }
             }
         }
         .padding(20)
@@ -98,19 +100,5 @@ private struct ContextMenuEditor: View {
         guard let index = rows.firstIndex(where: { $0.action == action }),
               rows.indices.contains(index + delta) else { return }
         settings[scope].rows.swapAt(index, index + delta)
-    }
-
-    private func save() {
-        let store = SettingsStore.shared
-        guard profile == store.active else {
-            failure = "配置方案已更改，请取消后重新打开编辑器。"
-            return
-        }
-        do {
-            try store.update([.contextMenus: .contextMenus(settings)])
-            dismiss()
-        } catch {
-            failure = error.localizedDescription
-        }
     }
 }

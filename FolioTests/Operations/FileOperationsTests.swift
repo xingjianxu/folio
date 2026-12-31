@@ -332,7 +332,8 @@ extension FileOperationsTests {
             #expect(history.confirmation == nil)
             #expect(try Data(contentsOf: output) == Data("more data".utf8))
             #expect(try await source.actions.history() == [record])
-            #expect(try await source.actions.checkUndo(result.summary).reason == .changed)
+            let checks = try await source.actions.historyChecks(record)
+            #expect(checks.map(\.reason) == [.changed])
             await menu.refreshUndo(on: source)
             #expect(menu.latestUndo == nil)
         }

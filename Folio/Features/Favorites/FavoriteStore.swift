@@ -80,47 +80,12 @@ final class FavoriteStore {
         try save(entries.filter { !removed.contains($0.id) })
     }
 
-    /// Resolve against a fresh directory result, including after restart. A denied
-    /// or missing resource stays removable and can be retried later.
-    func resolve(_ id: UUID, current: FolioResource?) throws -> FolioResource? {
-        guard let entry = entries.first(where: { $0.id == id }) else { throw Failure.missingEntry }
-        let allowed: Bool
-        switch entry.target {
-        case .location(let reference):
-            allowed = current.map { reference.matches($0) && $0.capabilities.list } ?? false
-        case .file(let reference), .application(let reference):
-            allowed = current.map { reference.matches($0) && $0.capabilities.read } ?? false
-        default:
-            throw Failure.invalidTarget
-        }
-        try setUnavailable(!allowed, for: id)
-        return allowed ? current : nil
-    }
-
     func setUnavailable(_ unavailable: Bool, for id: UUID) throws {
         guard var entry = entries.first(where: { $0.id == id }) else { throw Failure.missingEntry }
         if entry.isUnavailable != unavailable {
             entry.isUnavailable = unavailable
             try update(entry)
         }
-    }
-
-    func resolveLocation(_ id: UUID, using client: any DirectoryClient) async throws -> BrowserLocation? {
-        guard let entry = entries.first(where: { $0.id == id }),
-              case let .location(reference) = entry.target else { throw Failure.invalidTarget }
-        let location = BrowserLocation(reference.location)
-        let query = DirectoryQuery(location: location, ascending: true, text: "", locate: false)
-        let directory: BrowserDirectory
-        do {
-            directory = try await client.list(query)
-        } catch {
-            if !Task.isCancelled, !(error is CancellationError) {
-                _ = try resolve(id, current: nil)
-            }
-            throw error
-        }
-        try Task.checkCancellation()
-        return try resolve(id, current: directory.resource) == nil ? nil : location
     }
 
     private func save(_ next: [Favorite]) throws {

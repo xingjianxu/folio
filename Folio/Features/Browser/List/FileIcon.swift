@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
 /// Keep viewport observation inside the icon. Common file types can use the
 /// shared type artwork without subscribing to scroll changes at all.
 struct ListFileIcon: View {
@@ -36,16 +35,11 @@ struct ListFileIcon: View {
         return Image(item: item, style: style)
     }
 }
-#endif
 
 extension Image {
     @MainActor
     init(fileNamed name: String) {
-        #if os(macOS)
         self = Image(nsImage: SystemFileIcons.shared.icon(forFileNamed: name)).renderingMode(.original)
-        #else
-        self.init(systemName: "doc")
-        #endif
     }
 
     @MainActor
@@ -73,29 +67,17 @@ extension Image {
 
     @MainActor
     init(directoryAt location: BrowserLocation?) {
-        #if os(macOS)
         self = Image(nsImage: SystemFileIcons.shared.icon(forDirectoryAt: location)).renderingMode(.original)
-        #else
-        self.init(systemName: "folder")
-        #endif
     }
 
     @MainActor
     private init(directory resource: FolioResource?) {
-        #if os(macOS)
         self = Image(nsImage: SystemFileIcons.shared.icon(forDirectory: resource)).renderingMode(.original)
-        #else
-        self.init(systemName: "folder")
-        #endif
     }
 
     @MainActor
     private init(application resource: FolioResource?) {
-        #if os(macOS)
         self = Image(nsImage: SystemFileIcons.shared.icon(forApplication: resource)).renderingMode(.original)
-        #else
-        self.init(systemName: "app")
-        #endif
     }
 
     func fileIconSize(_ size: CGFloat = FolioRowMetrics.defaultFileIconSize) -> some View {

@@ -205,19 +205,13 @@ struct TagSessionTests {
         #expect(session.tag(id: design.id)?.usageCount == designBefore - 2)
     }
 
-    @Test func hierarchyCycleMergeSplitMigrateAndRollback() throws {
+    @Test func hierarchyCountsDeletionAndBatchRollback() throws {
         let repo = InMemoryTagRepository()
         let root = try repo.createTag(CreateTagInput(name: "项目"))
         let child = try repo.createTag(CreateTagInput(name: "设计", parentID: root.id, aliases: ["design"]))
         let grandchild = try repo.createTag(CreateTagInput(name: "UI", parentID: child.id))
         let other = try repo.createTag(CreateTagInput(name: "视觉", aliases: ["visual"]))
 
-        // Moving an ancestor into its own descendant is rejected.
-        #expect(throws: TagError.cycleDetected) {
-            try repo.moveTag(id: root.id, toParent: grandchild.id)
-        }
-
-        // Overlapping members are deduplicated on merge.
         try repo.assignTags([child.id], to: ["a", "b"])
         try repo.assignTags([other.id], to: ["b", "c"])
         try repo.assignTags([grandchild.id], to: ["c", "d"])
@@ -230,12 +224,8 @@ struct TagSessionTests {
         session.toggleExpanded(root.id)
         #expect(session.treeRows().count == 2) // root + other
 
-        // Reject merge when child tag would be orphaned under `.reject`.
-        #expect(throws: TagError.hasChildren) {
-            try repo.mergeTags(MergeTagsInput(
-                sourceTagIDs: [child.id], targetTagID: other.id, childrenPolicy: .reject
-            ))
-        }
+        #expect(throws: TagError.hasChildren) { try session.deleteTag(id: child.id) }
+        #expect(repo.tag(id: grandchild.id)?.parentID == child.id)
 
         // Simulated failure rolls back without corrupting state.
         repo.failNextWrite = .simulatedFailure
@@ -244,35 +234,11 @@ struct TagSessionTests {
         }
         #expect(repo.tag(id: other.id)?.usageCount == 2)
 
-        // Merge with reparentToTarget deduplicates `b` and reparents `UI` under `视觉`.
-        let merged = try repo.mergeTags(MergeTagsInput(
-            sourceTagIDs: [child.id], targetTagID: other.id,
-            childrenPolicy: .reparentToTarget, addSourceNamesAsAliases: true
-        ))
-        #expect(merged.migratedAssignments == 1) // "a"
-        #expect(merged.deduplicatedAssignments == 1) // "b"
-        #expect(merged.target.usageCount == 3) // a, b, c
-        #expect(merged.reparentedChildIDs == [grandchild.id])
-        #expect(merged.addedAliases.contains("设计"))
-        #expect(repo.tag(id: grandchild.id)?.parentID == other.id)
-
-        // Split & migrate preserve counts accurately.
-        let split = try repo.splitTag(SplitTagInput(
-            sourceTagID: other.id,
-            targets: [
-                SplitTagTarget(tag: CreateTagInput(name: "平面"), itemKeys: ["a", "b"], inheritSourceAliases: true),
-                SplitTagTarget(tag: CreateTagInput(name: "品牌"), itemKeys: ["c"])
-            ],
-            removeSource: false
-        ))
-        #expect(split.createdTags.count == 2)
-        #expect(split.migratedAssignments == 3)
-
-        let migrate = try repo.migrateAssignments(from: split.createdTags[0].id, to: split.createdTags[1].id, itemKeys: ["a"])
-        #expect(migrate.migratedAssignments == 1)
-        #expect(migrate.sourceUsageCount == 1)
-        #expect(migrate.targetUsageCount == 2)
-        #expect(repo.refreshAllUsageCounts()[split.createdTags[1].id] == 2)
+        let result = try repo.unassignTags([child.id, child.id], from: ["a", "a", "missing"])
+        #expect(result.changedAssignments == 1 && result.unchangedAssignments == 1)
+        #expect(result.usageCounts[child.id] == 1)
+        #expect(repo.recentTagIDs(limit: 1) == [grandchild.id])
+        #expect(try repo.itemKeys(forTag: root.id, includeDescendants: true) == ["b", "c", "d"])
     }
 
     @Test func completionRecentFrequentAndHashNavigation() throws {

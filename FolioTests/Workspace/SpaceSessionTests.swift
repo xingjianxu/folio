@@ -16,7 +16,7 @@ struct SpaceSessionTests {
         let first = session.workspace
         first.browser.navigate(to: SampleDirectorySource.cover)
         first.layout.toggleSplit()
-        first.layout.restoreSplitRatio(0.35)
+        first.layout.resize(to: 0.35, available: 1000)
         first.activePane.addTab().browser.navigate(to: SampleDirectorySource.pages)
         first.isInspectorPresented = true
         first.layout.left.addTab().browser.navigate(to: SampleDirectorySource.empty)
@@ -40,7 +40,7 @@ struct SpaceSessionTests {
         second.layout.activate(second.layout.left)
         second.browser.navigate(to: SampleDirectorySource.album)
         second.browser.reverseSortOrder()
-        second.layout.restoreSplitRatio(0.7)
+        second.layout.resize(to: 0.7, available: 1000)
 
         func checkOriginal(_ session: WindowSession) {
             #expect(session.space == original)

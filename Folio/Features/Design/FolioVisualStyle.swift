@@ -82,22 +82,3 @@ struct FolioSelectionStyle: ViewModifier {
             .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
-
-/// Draw between columns without changing their widths or hit targets.
-struct FolioColumnRule: ViewModifier {
-    let enabled: Bool
-    let height: CGFloat?
-
-    func body(content: Content) -> some View {
-        content.overlay(alignment: .leading) {
-            if enabled {
-                Rectangle()
-                    .fill(.separator)
-                    .frame(width: 1, height: height)
-                    .offset(x: -FolioVisualStyle.Spacing.small)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-}

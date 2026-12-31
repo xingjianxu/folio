@@ -95,7 +95,7 @@ struct DirectoryWindowTests {
         let loaded = try #require(listing.snapshot?.items.count)
         let enabled = state.viewConfiguration.listColumns
         let plan = BrowserListLayout(width: 720, columns: enabled, split: false, automatic: true,
-                                     flat: false, separatesFocus: false, horizontalOffset: 0)
+                                     flat: false)
         let columns = FileTableLayout(browser: state, plan: plan, enabled: enabled)
         let table = BrowserOutline()
         table.configure(multiple: true)

@@ -62,6 +62,42 @@ struct SortGroupTests {
         #expect(browser.sortedItems.map(\.id).prefix(2) == ["f4", "f3"]) // Alpha.jpg < Alpha.png
     }
 
+    @Test func sortAndGroupPrioritiesShareReorderingAndKeepDistinctRemovalRules() {
+        let browser = BrowserState(items: [])
+        browser.addSortKey(.kind)
+        browser.addSortKey(.size)
+        browser.addSortKey(.modified)
+        browser.setSingleGroup(.parent)
+        browser.addGroupLevel(.kind)
+        browser.addGroupLevel(.size)
+        browser.addGroupLevel(.modified())
+        let keys = browser.sortSpec.keys.map(\.id)
+        let levels = browser.groupSpec.levels.map(\.id)
+        let source = IndexSet([0, 2, 20])
+        browser.moveSortKeys(fromOffsets: source, toOffset: 4)
+        browser.moveGroupLevels(fromOffsets: source, toOffset: 4)
+        #expect(browser.sortSpec.keys.map(\.id) == [keys[1], keys[3], keys[0], keys[2]])
+        #expect(browser.groupSpec.levels.map(\.id) == [levels[1], levels[3], levels[0], levels[2]])
+
+        #expect(!browser.moveSortKey(id: keys[1], by: -1))
+        #expect(!browser.moveGroupLevel(id: levels[2], by: 1))
+        #expect(!browser.moveSortKey(id: UUID(), by: 1))
+        #expect(!browser.moveGroupLevel(id: levels[3], by: 0))
+        #expect(browser.moveSortKey(id: keys[2], by: -2))
+        #expect(browser.moveGroupLevel(id: levels[2], by: -2))
+        browser.toggleSortKeyDirection(id: keys[2])
+        browser.toggleGroupLevelDirection(id: levels[2])
+        browser.setSortKeyNullPlacement(id: keys[2], nulls: .first)
+        browser.setGroupLevelNullPlacement(id: levels[2], nulls: .first)
+        #expect(browser.sortSpec.keys[1] == SortKeySpec(id: keys[2], key: .size, direction: .desc, nulls: .first))
+        #expect(browser.groupSpec.levels[1] == GroupKeySpec(id: levels[2], key: .size, direction: .desc, nulls: .first))
+
+        for id in keys { browser.removeSortKey(id: id) }
+        for id in levels { browser.removeGroupLevel(id: id) }
+        #expect(browser.sortSpec.isDefault)
+        #expect(browser.groupSpec.levels.isEmpty)
+    }
+
     @Test func pinyinAndDeterministicRandomSnapshotSorting() {
         let items = [
             BrowserItem(id: "z", name: "张.txt", kind: .file),

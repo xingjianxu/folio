@@ -280,15 +280,8 @@ struct SortGroupPanelView: View {
                         .onDrop(of: [UTType.text], delegate: ReorderDropDelegate(
                             targetID: entry.id,
                             draggedID: $draggedSortKeyID,
-                            move: { sourceID, targetID in
-                                guard let from = browser.sortSpec.keys.firstIndex(where: { $0.id == sourceID }),
-                                      let to = browser.sortSpec.keys.firstIndex(where: { $0.id == targetID }),
-                                      from != to else { return }
-                                browser.moveSortKeys(
-                                    fromOffsets: IndexSet(integer: from),
-                                    toOffset: to > from ? to + 1 : to
-                                )
-                            }
+                            ids: { browser.sortSpec.keys.map(\.id) },
+                            move: browser.moveSortKeys
                         ))
                 }
             }
@@ -551,7 +544,7 @@ struct SortGroupPanelView: View {
 
                 if browser.groupSpec.isGrouped {
                     Button("折叠全部") {
-                        browser.collapseAllGroups(in: browser.groupedSnapshot(for: items))
+                        browser.collapseAllGroups(in: browser.groupedSnapshot(forVisibleItems: items))
                     }
                     .controlSize(.small)
                     .accessibilityIdentifier("panelCollapseAllGroups")
@@ -580,15 +573,8 @@ struct SortGroupPanelView: View {
                             .onDrop(of: [UTType.text], delegate: ReorderDropDelegate(
                                 targetID: level.id,
                                 draggedID: $draggedGroupLevelID,
-                                move: { sourceID, targetID in
-                                    guard let from = browser.groupSpec.levels.firstIndex(where: { $0.id == sourceID }),
-                                          let to = browser.groupSpec.levels.firstIndex(where: { $0.id == targetID }),
-                                          from != to else { return }
-                                    browser.moveGroupLevels(
-                                        fromOffsets: IndexSet(integer: from),
-                                        toOffset: to > from ? to + 1 : to
-                                    )
-                                }
+                                ids: { browser.groupSpec.levels.map(\.id) },
+                                move: browser.moveGroupLevels
                             ))
                     }
                 }
@@ -817,11 +803,14 @@ struct SortGroupPanelView: View {
 private struct ReorderDropDelegate: DropDelegate {
     let targetID: UUID
     @Binding var draggedID: UUID?
-    let move: (UUID, UUID) -> Void
+    let ids: () -> [UUID]
+    let move: (IndexSet, Int) -> Void
 
     func dropEntered(info: DropInfo) {
         guard let sourceID = draggedID, sourceID != targetID else { return }
-        move(sourceID, targetID)
+        let current = ids()
+        guard let from = current.firstIndex(of: sourceID), let to = current.firstIndex(of: targetID) else { return }
+        move(IndexSet(integer: from), to > from ? to + 1 : to)
     }
 
     func performDrop(info: DropInfo) -> Bool {

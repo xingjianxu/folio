@@ -6,17 +6,6 @@ enum InspectorFormulaOutput: Equatable, Sendable {
     case error(String)
     case mixed(hasErrors: Bool)
 
-    init(result: FolioInspectorFormulaResult) throws {
-        switch result.output {
-        case let .value(value) where value.isFinite:
-            self = .value(value)
-        case let .error(error):
-            self = .error(Self.message(for: error))
-        default:
-            throw InspectorFailure.invalidReply
-        }
-    }
-
     var label: String {
         switch self {
         case let .value(value): AttributeValue.formatNumber(value)
@@ -32,9 +21,11 @@ enum InspectorFormulaOutput: Equatable, Sendable {
         case .value, .mixed(hasErrors: false): false
         }
     }
+}
 
-    private static func message(for error: FolioInspectorFormulaResult.Error) -> String {
-        switch error {
+extension FormulaFailure {
+    var message: String {
+        switch self {
         case .invalidExpression: "公式表达式无效"
         case .unknownField: "未找到引用字段"
         case .invalidType: "引用字段的类型不支持此运算"
@@ -44,7 +35,6 @@ enum InspectorFormulaOutput: Equatable, Sendable {
         case .limitExceeded: "公式超出计算限制"
         case .nonfinite: "计算结果超出数值范围"
         case .missingValue: "引用字段尚未填写"
-        case .unspecified: "无法计算公式"
         }
     }
 }

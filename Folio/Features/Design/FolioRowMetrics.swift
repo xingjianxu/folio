@@ -15,11 +15,7 @@ struct FolioRowMetrics: Equatable {
         if let listFontSize { return min(listFontSize * 1.2, rowHeight) }
 
         // Keep sidebar and standalone icons sized for the artwork's transparent edges.
-        #if os(macOS)
         return iconSize + 3
-        #else
-        return iconSize
-        #endif
     }
 
     init(rowHeight: CGFloat, spacing: CGFloat, listFontSize: CGFloat? = nil) {

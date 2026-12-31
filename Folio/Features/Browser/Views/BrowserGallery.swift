@@ -20,15 +20,11 @@ struct BrowserGallery<Strip: View>: View {
         VStack(spacing: 0) {
             if let item {
                 Group {
-                    #if os(macOS)
                     if let archive = browser.archiveOwner?.archive, archive.list === browser {
                         ArchiveMemberPreview(item: item, session: archive, gallery: true)
                     } else {
                         FilePreviewContent(item: item, localFiles: browser.localFiles)
                     }
-                    #else
-                    FilePreviewContent(item: item, localFiles: browser.localFiles)
-                    #endif
                 }
                     .id(browser.directory?.window?.version)
                     .padding(8)
@@ -62,10 +58,8 @@ struct BrowserGallery<Strip: View>: View {
             .frame(height: BrowserGridLayout.stripHeight + 2 * BrowserGridLayout.inset)
             .accessibilityIdentifier("galleryStrip")
         }
-        #if os(macOS)
         .modifier(ImageEditorPresentation(browser: browser))
         .modifier(TextEditorPresentation(browser: browser))
-        #endif
         // Keep the pane label and search container ID off individual previews.
         .accessibilityElement(children: .contain)
     }

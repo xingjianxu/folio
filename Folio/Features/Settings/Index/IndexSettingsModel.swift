@@ -39,8 +39,8 @@ final class IndexSettingsModel {
 
     private func refresh() async {
         guard !isApplying else { return }
+        guard !Task.isCancelled else { return }
         let generation = mutationGeneration
-        guard !Task.isCancelled, generation == mutationGeneration else { return }
         do {
             let latest = try await service.load()
             guard generation == mutationGeneration else { return }
@@ -49,7 +49,7 @@ final class IndexSettingsModel {
         } catch {
             guard !Task.isCancelled, generation == mutationGeneration else { return }
             snapshot = nil
-            availabilityMessage = IndexSettingsFailure.message(for: error)
+            availabilityMessage = error.localizedDescription
         }
     }
 
@@ -64,7 +64,7 @@ final class IndexSettingsModel {
             snapshot = try await service.apply(change, to: source)
             return true
         } catch {
-            mutationMessage = IndexSettingsFailure.message(for: error)
+            mutationMessage = error.localizedDescription
             return false
         }
     }

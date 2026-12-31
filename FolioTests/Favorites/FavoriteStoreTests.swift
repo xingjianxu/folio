@@ -45,7 +45,7 @@ struct FavoriteStoreTests {
         #expect(reloaded.children(of: group.id) == [folder])
         #expect(reloaded.children(of: folder.id).map(\.id) == [command.id, favorite.id, site.id])
         #expect(reloaded.entries == store.entries)
-        #expect(try reloaded.resolve(favorite.id, current: file) == file)
+        #expect(favorite.target.matchesFile(file))
         try reloaded.remove(group.id)
         #expect(try FavoriteStore(url: url).entries == [app])
     }
@@ -148,6 +148,31 @@ struct FavoriteStoreTests {
         #expect(try Data(contentsOf: url) == invalid)
     }
 
+    @Test func unsupportedFavoritesDoNotRunOrInvalidateTheLibrary() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try FavoriteStore(url: url)
+        let folder = try SavedResource(resource(Data("/Folder".utf8)))
+        let supported = Favorite(.location(folder), name: "目录")
+        try store.add(supported)
+        let old: [Favorite.Target] = [.command("reverseSort"), .url(try #require(URL(string: "https://example.org"))),
+                                       .application(folder)]
+        for target in old { try store.add(Favorite(target, name: "旧版")) }
+        let reloaded = try FavoriteStore(url: url)
+        let original = try Data(contentsOf: url)
+        let browser = BrowserState()
+        let sort = browser.sortSpec
+        #expect(reloaded.entries.first == supported)
+        #expect(!supported.target.unsupported)
+        for entry in reloaded.entries.dropFirst() {
+            #expect(entry.target.unsupported)
+            let presentation = FavoritePresentation()
+            presentation.open(entry, in: browser, space: SpaceConfiguration(), store: reloaded, commands: CommandPresentation())
+            #expect(presentation.message?.contains("不支持") == true)
+        }
+        #expect(browser.sortSpec == sort)
+        #expect(try Data(contentsOf: url) == original)
+    }
+
     @Test func instanceSourceAndPermissionAreCheckedOnEveryRetry() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try FavoriteStore(url: url)
@@ -161,10 +186,8 @@ struct FavoriteStoreTests {
         var otherSource = file
         otherSource.id.source.sourceID = "another"
         for replacement in [denied, otherLibrary, otherSource, nil] {
-            #expect(try store.resolve(entry.id, current: replacement) == nil)
-            #expect(try FavoriteStore(url: url).entries.first?.isUnavailable == true)
-            #expect(try store.resolve(entry.id, current: file) == file)
-            #expect(try FavoriteStore(url: url).entries == [entry])
+            #expect(!entry.target.matchesFile(replacement))
+            #expect(entry.target.matchesFile(file))
         }
     }
 
@@ -183,11 +206,20 @@ struct FavoriteStoreTests {
         let entry = Favorite(.location(try SavedResource(original)), name: "项目")
         let store = try FavoriteStore(url: url)
         try store.add(entry)
-        #expect(try await store.resolveLocation(entry.id, using: source) == directory.location)
+        let browser = BrowserState(client: source)
+        await browser.loadPending()
+        let space = SpaceConfiguration()
+        let visit = FavoriteNavigation(entry: entry, space: space, store: store, presentation: FavoritePresentation())
+        browser.navigate(to: directory.location, favorite: visit)
+        await browser.loadPending()
+        #expect(visit.presentation.message == nil && browser.currentLocation == directory.location)
         try files.moveItem(at: initial, to: moved)
         try files.createDirectory(at: initial, withIntermediateDirectories: false)
         let restored = try FavoriteStore(url: url)
-        #expect(try await restored.resolveLocation(entry.id, using: source) == nil)
+        let second = FavoriteNavigation(entry: entry, space: space, store: restored, presentation: FavoritePresentation())
+        browser.navigate(to: directory.location, favorite: second)
+        await browser.loadPending()
+        #expect(second.presentation.message != nil)
         let unavailable = try FavoriteStore(url: url)
         #expect(unavailable.entries.first?.isUnavailable == true)
         try unavailable.remove(entry.id)
@@ -224,29 +256,38 @@ extension FavoriteStoreTests {
     }
 
     @Test func deniedLocationIsPersistedAndCanBeRetried() async throws {
-        struct Denied: DirectoryClient {
-            func list(_ query: DirectoryQuery) async throws -> BrowserDirectory {
-                throw DirectoryFailure(.accessDenied)
-            }
-        }
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try FavoriteStore(url: url)
         let folder = resource(Data("/Restricted".utf8))
         let favorite = Favorite(.location(try SavedResource(folder)), name: "Restricted")
         try store.add(favorite)
-        do {
-            _ = try await store.resolveLocation(favorite.id, using: Denied())
-            Issue.record("拒绝访问的位置不应打开")
-        } catch let failure as DirectoryFailure {
-            #expect(failure.code == .accessDenied)
+        final class Folders: DirectoryClient {
+            var item: FolioResource?
+            func list(_ query: DirectoryQuery) async throws -> BrowserDirectory {
+                guard let item, let location = query.location else { throw DirectoryFailure(.accessDenied) }
+                return BrowserDirectory(location: location, name: "Restricted", items: [], resource: item)
+            }
         }
+        let source = Folders()
+        let browser = BrowserState(client: source)
+        let target = try #require(favorite.target.location)
+        let space = SpaceConfiguration()
+        func retry(_ store: FavoriteStore) async {
+            let visit = FavoriteNavigation(entry: favorite, space: space, store: store, presentation: FavoritePresentation())
+            browser.navigate(to: target, favorite: visit)
+            await browser.loadPending()
+        }
+        await retry(store)
         let restored = try FavoriteStore(url: url)
         #expect(restored.entries.first?.isUnavailable == true)
-        var denied = folder
-        denied.capabilities.list = false
-        #expect(try restored.resolve(favorite.id, current: denied) == nil)
-        #expect(try restored.resolve(favorite.id, current: folder) == folder)
-        #expect(restored.entries == [favorite])
+        source.item = folder
+        source.item?.capabilities.list = false
+        await retry(restored)
+        #expect(restored.entries.first?.isUnavailable == true)
+        source.item = folder
+        await retry(restored)
+        #expect(browser.currentLocation == target)
+        #expect(try FavoriteStore(url: url).entries == [favorite])
     }
 }
 

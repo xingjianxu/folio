@@ -2,13 +2,13 @@ import SwiftUI
 
 struct FormattingSettingsButton: View {
     let rules: [FormattingRule]
-    @State private var presented = false
+    @State private var editing: SettingsProfile?
 
     var body: some View {
-        Button("编辑格式规则…") { presented = true }
+        Button("编辑格式规则…") { editing = SettingsStore.shared.active }
             .accessibilityIdentifier("rules.formatting")
-            .sheet(isPresented: $presented) {
-                FormattingEditor(profile: SettingsStore.shared.active, rules: rules.isEmpty ? [.init()] : rules)
+            .sheet(item: $editing) { profile in
+                FormattingEditor(profile: profile, rules: rules.isEmpty ? [.init()] : rules)
             }
     }
 }
@@ -66,27 +66,14 @@ private struct FormattingEditor: View {
                 }
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存") { save() }
-                    .keyboardShortcut(.defaultAction)
+                SaveSettingsButton(profile: profile, failure: $failure) {
+                    [.formatting: .formatting(rules)]
+                }
                     .disabled(FormattingRule.problem(in: rules) != nil)
             }
         }
         .padding(20)
         .frame(width: 620, height: 544)
-    }
-
-    private func save() {
-        let store = SettingsStore.shared
-        guard profile == store.active else {
-            failure = "配置方案已更改，请取消后重新打开编辑器。"
-            return
-        }
-        do {
-            try store.update([.formatting: .formatting(rules)])
-            dismiss()
-        } catch {
-            failure = error.localizedDescription
-        }
     }
 }
 

@@ -69,6 +69,11 @@ final class SettingsStore {
         try commit(next)
     }
 
+    func update(_ changes: [SettingKey: SettingValue], editing profile: SettingsProfile) throws {
+        guard active == profile else { throw SettingsError.changedProfile }
+        try update(changes)
+    }
+
     func update(_ changes: [SettingKey: SettingValue]) throws {
         var next = document
         try next.update(changes)

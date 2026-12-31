@@ -7,15 +7,6 @@ struct CommandResult: Identifiable {
     var item: BrowserItem?
 
     @MainActor
-    static func search(_ query: String, in context: CommandContext) -> [Self] {
-        let input = CommandQuery(query, tags: context.tags != nil)
-        return CommandHit.results(for: input, in: context).compactMap { hit in
-            guard case let .command(id) = hit.id else { return nil }
-            return Self(id: id, title: hit.title, symbol: hit.symbol, item: hit.item)
-        }
-    }
-
-    @MainActor
     static func available(in context: CommandContext, for query: CommandQuery) -> [Self] {
         switch query.scope {
         case .spaces:
@@ -42,16 +33,6 @@ struct CommandResult: Identifiable {
         ]
         let actions = first + ShortcutCatalog.commands.filter { $0 != .commandCenter && !first.contains($0) }
         return actions.compactMap { $0.isAvailable(in: context) ? $0.result(in: context.layout) : nil }
-    }
-
-    @MainActor
-    static func search(_ query: String, in browser: BrowserState) -> [Self] {
-        search(query, in: CommandContext(browser: browser))
-    }
-
-    @MainActor
-    func perform(in browser: BrowserState) {
-        id.perform(in: CommandContext(browser: browser))
     }
 }
 

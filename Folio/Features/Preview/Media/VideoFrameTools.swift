@@ -123,7 +123,7 @@ private struct VideoExportSheet: View {
         }
         .frame(width: 380)
         .padding()
-        .background(CreationEditorKeys())
+        .background(SheetKeyInput.naming)
         .disabled(submitting)
         .interactiveDismissDisabled(submitting)
     }

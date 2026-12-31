@@ -120,7 +120,7 @@ private struct ImageEditor: View {
         .frame(width: 600, height: 430)
         .disabled(saving)
         .interactiveDismissDisabled(saving || crop.changed)
-        .background(ImageEditKeys(activity: activity))
+        .background(SheetKeyInput.image(activity))
         .onAppear { activity.register(item: item) }
         .onDisappear { activity.unregister() }
         .alert("要保存图片的调整吗？", isPresented: $activity.confirmClose) {

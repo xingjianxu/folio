@@ -84,7 +84,7 @@ struct FloatingToolTests {
         layout.close(first)
         #expect(layout.activePane === second)
         layout.toggleSplit()
-        layout.restoreSplitRatio(0.6)
+        layout.resize(to: 0.6, available: 1000)
         #expect(layout.splitRatio == 0.6)
         layout.setFloating(false, for: tool)
         #expect(layout.splitRatio == 0.5)

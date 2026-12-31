@@ -10,7 +10,7 @@ final class TagSession {
     static let shared: TagSession? = FolioConfiguration.usesSamples
         ? TagSession(repository: InMemoryTagRepository.sampleFixture()) : nil
 
-    let repository: any TagRepository
+    let repository: InMemoryTagRepository
     var expandedIDs: Set<TagID>
     private(set) var activeFilter: TagFilter?
     var statusMessage: String?
@@ -23,7 +23,7 @@ final class TagSession {
 
     var instanceID: String { repository.instanceID }
 
-    init(repository: any TagRepository, expandedIDs: Set<TagID>? = nil) {
+    init(repository: InMemoryTagRepository, expandedIDs: Set<TagID>? = nil) {
         self.repository = repository
         if let expandedIDs {
             self.expandedIDs = expandedIDs
@@ -66,12 +66,6 @@ final class TagSession {
         return repository.listTags()
     }
 
-    var activeTagRecord: TagRecord? {
-        _ = revision
-        guard let filter = activeFilter else { return nil }
-        return repository.tag(id: filter.tagID)
-    }
-
     func tags(for item: BrowserItem) -> [TagRecord] {
         _ = revision
         return repository.tags(for: Self.itemKey(for: item))
@@ -98,14 +92,6 @@ final class TagSession {
             cursor = record.parentID
         }
         return parts.reversed().joined(separator: "/")
-    }
-
-    func subtreeUsageCount(for tagID: TagID) -> UInt64 {
-        _ = revision
-        guard let items = try? repository.itemKeys(forTag: tagID, includeDescendants: true) else {
-            return repository.tag(id: tagID)?.usageCount ?? 0
-        }
-        return UInt64(items.count)
     }
 
     func treeRows() -> [TagTreeRow] {
@@ -163,23 +149,6 @@ final class TagSession {
         errorMessage = nil
         revision += 1
         return created
-    }
-
-    @discardableResult
-    func updateTag(id: TagID, _ input: UpdateTagInput) throws -> TagRecord {
-        let updated = try repository.updateTag(id: id, input)
-        errorMessage = nil
-        revision += 1
-        return updated
-    }
-
-    @discardableResult
-    func moveTag(id: TagID, toParent parentID: TagID?) throws -> TagRecord {
-        let moved = try repository.moveTag(id: id, toParent: parentID)
-        if let parentID { expandedIDs.insert(parentID) }
-        errorMessage = nil
-        revision += 1
-        return moved
     }
 
     @discardableResult

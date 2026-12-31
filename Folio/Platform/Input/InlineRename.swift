@@ -47,7 +47,7 @@ struct RenamePresentation: ViewModifier {
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
                 .padding(6)
                 .opacity(edit.usesRenameBar || edit.message != nil || browser.isArchiveListing ? 1 : 0)
-                .background(CreationEditorKeys())
+                .background(SheetKeyInput.naming)
                 .task(id: edit.id) {
                     // Some visualizations have no visible label for the selection.
                     try? await Task.sleep(for: .milliseconds(350))

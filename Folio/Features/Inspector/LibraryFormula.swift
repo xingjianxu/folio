@@ -1,7 +1,9 @@
 import Foundation
 
-private typealias Failure = FolioInspectorFormulaResult.Error
-extension FolioInspectorFormulaResult.Error: Swift.Error {}
+enum FormulaFailure: Error {
+    case invalidExpression, unknownField, invalidType, divisionByZero, cycle
+    case unavailableTarget, limitExceeded, nonfinite, missingValue
+}
 
 /// Only arithmetic and explicitly named field lookups are accepted. Expressions
 /// are never interpreted as predicates, shell commands or executable code.
@@ -18,10 +20,10 @@ private indirect enum Formula {
         init(_ input: String) { rest = input[...] }
 
         mutating func parse() throws -> Formula {
-            guard rest.utf8.count <= 4_096 else { throw Failure.limitExceeded }
+            guard rest.utf8.count <= 4_096 else { throw FormulaFailure.limitExceeded }
             let result = try expression()
             skip()
-            guard rest.isEmpty else { throw Failure.invalidExpression }
+            guard rest.isEmpty else { throw FormulaFailure.invalidExpression }
             return result
         }
 
@@ -34,12 +36,12 @@ private indirect enum Formula {
         }
 
         private mutating func expect(_ token: Character) throws {
-            guard take(token) else { throw Failure.invalidExpression }
+            guard take(token) else { throw FormulaFailure.invalidExpression }
         }
 
         private mutating func expression(_ precedence: Int = 0) throws -> Formula {
             nodes += 1
-            guard nodes <= 128 else { throw Failure.limitExceeded }
+            guard nodes <= 128 else { throw FormulaFailure.limitExceeded }
             var value = try atom()
             skip()
             while let op = rest.first, "+-*/".contains(op) {
@@ -76,7 +78,7 @@ private indirect enum Formula {
             case "sum":
                 try expect(",")
                 node = .relation(key, sum: try quoted())
-            default: throw Failure.invalidExpression
+            default: throw FormulaFailure.invalidExpression
             }
             try expect(")")
             return node
@@ -89,13 +91,13 @@ private indirect enum Formula {
                 raw.append(ch)
                 if ch == "\"" {
                     guard let value = try? JSONDecoder().decode(String.self, from: Data(raw.utf8)), !value.isEmpty else {
-                        throw Failure.invalidExpression
+                        throw FormulaFailure.invalidExpression
                     }
                     return value
                 }
                 if ch == "\\", let next = rest.popFirst() { raw.append(next) }
             }
-            throw Failure.invalidExpression
+            throw FormulaFailure.invalidExpression
         }
     }
 }
@@ -137,14 +139,14 @@ extension Catalog {
         var stack = Set<String>()
         func number(_ id: String, _ scope: AttributeScope, _ name: String) throws -> Double {
             budget -= 1
-            guard budget >= 0, stack.count < 24 else { throw Failure.limitExceeded }
-            guard let item = files[id], isVisible(scope, for: id) else { throw Failure.unavailableTarget }
+            guard budget >= 0, stack.count < 24 else { throw FormulaFailure.limitExceeded }
+            guard let item = files[id], isVisible(scope, for: id) else { throw FormulaFailure.unavailableTarget }
             guard let definition = definitions.first(where: { $0.scope == scope && $0.fieldKey == name }) else {
-                throw Failure.unknownField
+                throw FormulaFailure.unknownField
             }
             if let text = definition.formulaExpression {
                 let key = id + "." + definition.id
-                guard stack.insert(key).inserted else { throw Failure.cycle }
+                guard stack.insert(key).inserted else { throw FormulaFailure.cycle }
                 defer { stack.remove(key) }
                 var parser = Formula.Parser(text)
                 return try compute(parser.parse(), id, scope)
@@ -152,13 +154,13 @@ extension Catalog {
             switch item.field(name, scope)?.value {
             case .rating(let n): return Double(n)
             case .number(let n), .progress(let n): return n
-            case nil: throw Failure.missingValue
-            default: throw Failure.invalidType
+            case nil: throw FormulaFailure.missingValue
+            default: throw FormulaFailure.invalidType
             }
         }
         func compute(_ formula: Formula, _ id: String, _ scope: AttributeScope) throws -> Double {
             budget -= 1
-            guard budget >= 0 else { throw Failure.limitExceeded }
+            guard budget >= 0 else { throw FormulaFailure.limitExceeded }
             switch formula {
             case .number(let n): return n
             case let .operation(op, a, b):
@@ -169,20 +171,20 @@ extension Catalog {
                 case "-": return lhs - rhs
                 case "*": return lhs * rhs
                 case "/":
-                    guard rhs != 0 else { throw Failure.divisionByZero }
+                    guard rhs != 0 else { throw FormulaFailure.divisionByZero }
                     return lhs / rhs
-                default: throw Failure.invalidExpression
+                default: throw FormulaFailure.invalidExpression
                 }
             case let .field(name, global): return try number(id, global ? .global : scope, name)
             case let .relation(key, sum):
                 let value = files[id]?.field(key, scope) ?? files[id]?.field(key)
-                guard case .relation(let target) = value?.value else { throw Failure.missingValue }
+                guard case .relation(let target) = value?.value else { throw FormulaFailure.missingValue }
                 let references: [String]
                 let project = AttributeScope.collectionMember(collectionID: target.id)
                 if target.kind == .file, current(target.id) != nil { references = [target.id] }
                 else if target.kind == .collection, let album = albums.first(where: { $0.record.id == target.id }) {
                     references = members(of: album).filter(\.hasResource).map(\.folioID)
-                } else { throw Failure.unavailableTarget }
+                } else { throw FormulaFailure.unavailableTarget }
                 guard let sum else { return Double(references.count) }
                 let local = target.kind == .collection && definitions.contains { $0.scope == project && $0.fieldKey == sum }
                 return try references.reduce(0) { $0 + (try number($1, local ? project : .global, sum)) }
@@ -190,11 +192,10 @@ extension Catalog {
         }
         do {
             let value = try number(file, field.scope, field.fieldKey)
-            guard value.isFinite else { throw Failure.nonfinite }
+            guard value.isFinite else { throw FormulaFailure.nonfinite }
             return .value(value)
         } catch {
-            let result = FolioInspectorFormulaResult.with { $0.error = (error as? Failure) ?? .invalidExpression }
-            return (try? InspectorFormulaOutput(result: result)) ?? .error("公式表达式无效")
+            return .error((error as? FormulaFailure ?? .invalidExpression).message)
         }
     }
 }

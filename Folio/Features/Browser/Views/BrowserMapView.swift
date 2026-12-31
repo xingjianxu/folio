@@ -26,7 +26,6 @@ struct BrowserMapView: View {
                     photos = [:]
                     group = []
                     searchSelection = []
-                    #if os(macOS)
                     guard let selection, let context = browser.localFiles?.context else { return }
                     var positions = [BrowserItem.ID: FileCoordinate]()
                     for item in items {
@@ -36,7 +35,6 @@ struct BrowserMapView: View {
                     guard !Task.isCancelled else { return }
                     photos = positions
                     loaded = selection
-                    #endif
                 }
         }
         .alert("原位置不可用", isPresented: $failedReveal) { Button("好", role: .cancel) {} }
@@ -74,7 +72,6 @@ struct BrowserMapView: View {
                         .accessibilityIdentifier("mapEmpty")
                 }
             } else {
-                #if os(macOS)
                 FileLocationMap(pins: model.pins, selected: selected) { ids in
                     group = ids
                     select(ids, in: model)
@@ -90,9 +87,6 @@ struct BrowserMapView: View {
                             .accessibilityIdentifier("mapUnavailable")
                     }
                 }
-                #else
-                Text("地图不可用")
-                #endif
                 Divider()
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 6) {
@@ -115,9 +109,7 @@ struct BrowserMapView: View {
                 select([item.id], in: model)
             } label: {
                 HStack(spacing: 6) {
-                    #if os(macOS)
                     LocalThumbnailView(item: item, context: browser.localFiles?.context, points: 32)
-                    #endif
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: item.name).renamable(item, in: browser).lineLimit(1).truncationMode(.middle)
                         Text(label).font(.caption.monospacedDigit()).foregroundStyle(.secondary)

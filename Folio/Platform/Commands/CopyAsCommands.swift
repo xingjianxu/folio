@@ -25,7 +25,7 @@ extension CopyAsSelection {
             rootView: CopyPresetEditor(store: .shared, sample: firstRow) { [weak sheet] in
                 if let sheet { sheet.sheetParent?.endSheet(sheet) }
             }
-            .background(CreationEditorKeys())
+            .background(SheetKeyInput.naming)
         )
         window.beginSheet(sheet)
     }

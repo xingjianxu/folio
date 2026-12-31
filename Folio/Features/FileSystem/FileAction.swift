@@ -131,18 +131,6 @@ struct ActionRequestID: Equatable, Sendable {
     let requestID: String
     let kind: FolioActionKind
 
-    init(instanceID: String, requestID: String, kind: FolioActionKind) {
-        self.instanceID = instanceID
-        self.requestID = requestID
-        self.kind = kind
-    }
-
-    init(_ request: FileActionPlan) {
-        instanceID = request.instanceID
-        requestID = request.requestID
-        kind = request.kind
-    }
-
     init(_ summary: FolioJobSummary) {
         instanceID = summary.instanceID
         requestID = summary.requestID

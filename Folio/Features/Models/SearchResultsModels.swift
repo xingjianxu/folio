@@ -46,8 +46,6 @@ struct FolioSearchResult: ModelValue {
         get { _resource ?? FolioResource() }
         set { _resource = newValue }
     }
-    var hasResource: Bool { _resource != nil }
-    mutating func clearResource() { _resource = nil }
     private var _folioID: String?
     var folioID: String {
         get { _folioID ?? String() }
@@ -72,7 +70,6 @@ struct FolioSearchBatch: ModelValue {
         get { _source ?? FolioSourceKey() }
         set { _source = newValue }
     }
-    var hasSource: Bool { _source != nil }
     var results: [FolioSearchResult] = []
     var examined: UInt64 = 0
     var finished: Bool = false

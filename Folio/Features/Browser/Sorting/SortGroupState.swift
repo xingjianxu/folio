@@ -1,4 +1,29 @@
-import Foundation
+import SwiftUI
+
+private extension Array where Element: Identifiable, Element.ID == UUID {
+    func moving(fromOffsets source: IndexSet, toOffset destination: Int) -> Self? {
+        let valid = source.intersection(IndexSet(integersIn: indices))
+        guard !valid.isEmpty else { return nil }
+        var next = self
+        next.move(fromOffsets: valid, toOffset: Swift.max(0, Swift.min(count, destination)))
+        return next
+    }
+
+    func swapping(id: UUID, by delta: Int) -> Self? {
+        guard delta != 0, let index = firstIndex(where: { $0.id == id }),
+              delta >= -index, delta < count - index else { return nil }
+        var next = self
+        next.swapAt(index, index + delta)
+        return next
+    }
+
+    func updating(id: UUID, _ update: (inout Element) -> Void) -> Self? {
+        guard let index = firstIndex(where: { $0.id == id }) else { return nil }
+        var next = self
+        update(&next[index])
+        return next
+    }
+}
 
 extension BrowserState {
     // MARK: - Sort Priority Chain Controls
@@ -51,48 +76,34 @@ extension BrowserState {
     }
 
     func moveSortKeys(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var next = sortSpec
-        let moving = source.sorted().compactMap { next.keys.indices.contains($0) ? next.keys[$0] : nil }
-        guard !moving.isEmpty else { return }
-        let removedBefore = source.filter { $0 < destination }.count
-        for index in source.sorted(by: >) where next.keys.indices.contains(index) {
-            next.keys.remove(at: index)
+        if let next = sortSpec.keys.moving(fromOffsets: source, toOffset: destination) {
+            sortSpec.keys = next
         }
-        let insertAt = max(0, min(next.keys.count, destination - removedBefore))
-        next.keys.insert(contentsOf: moving, at: insertAt)
-        sortSpec = next
     }
 
     @discardableResult
     func moveSortKey(id: UUID, by delta: Int) -> Bool {
-        guard delta != 0, let index = sortSpec.keys.firstIndex(where: { $0.id == id }) else { return false }
-        let target = index + delta
-        guard sortSpec.keys.indices.contains(target) else { return false }
-        var next = sortSpec
-        next.keys.swapAt(index, target)
-        sortSpec = next
+        guard let next = sortSpec.keys.swapping(id: id, by: delta) else { return false }
+        sortSpec.keys = next
         return true
     }
 
     func toggleSortKeyDirection(id: UUID) {
-        guard let index = sortSpec.keys.firstIndex(where: { $0.id == id }) else { return }
-        var next = sortSpec
-        next.keys[index].direction = next.keys[index].direction.reversed
-        sortSpec = next
+        if let next = sortSpec.keys.updating(id: id, { $0.direction = $0.direction.reversed }) {
+            sortSpec.keys = next
+        }
     }
 
     func setSortKeyNullPlacement(id: UUID, nulls: NullPlacement?) {
-        guard let index = sortSpec.keys.firstIndex(where: { $0.id == id }) else { return }
-        var next = sortSpec
-        next.keys[index].nulls = nulls
-        sortSpec = next
+        if let next = sortSpec.keys.updating(id: id, { $0.nulls = nulls }) {
+            sortSpec.keys = next
+        }
     }
 
     func updateSortKey(id: UUID, _ update: (inout SortKey) -> Void) {
-        guard let index = sortSpec.keys.firstIndex(where: { $0.id == id }) else { return }
-        var next = sortSpec
-        update(&next.keys[index].key)
-        sortSpec = next
+        if let next = sortSpec.keys.updating(id: id, { update(&$0.key) }) {
+            sortSpec.keys = next
+        }
     }
 
     func setDirectoryPlacement(_ placement: DirectoryPlacement) {
@@ -153,48 +164,34 @@ extension BrowserState {
     }
 
     func moveGroupLevels(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var next = groupSpec
-        let moving = source.sorted().compactMap { next.levels.indices.contains($0) ? next.levels[$0] : nil }
-        guard !moving.isEmpty else { return }
-        let removedBefore = source.filter { $0 < destination }.count
-        for index in source.sorted(by: >) where next.levels.indices.contains(index) {
-            next.levels.remove(at: index)
+        if let next = groupSpec.levels.moving(fromOffsets: source, toOffset: destination) {
+            groupSpec.levels = next
         }
-        let insertAt = max(0, min(next.levels.count, destination - removedBefore))
-        next.levels.insert(contentsOf: moving, at: insertAt)
-        groupSpec = next
     }
 
     @discardableResult
     func moveGroupLevel(id: UUID, by delta: Int) -> Bool {
-        guard delta != 0, let index = groupSpec.levels.firstIndex(where: { $0.id == id }) else { return false }
-        let target = index + delta
-        guard groupSpec.levels.indices.contains(target) else { return false }
-        var next = groupSpec
-        next.levels.swapAt(index, target)
-        groupSpec = next
+        guard let next = groupSpec.levels.swapping(id: id, by: delta) else { return false }
+        groupSpec.levels = next
         return true
     }
 
     func toggleGroupLevelDirection(id: UUID) {
-        guard let index = groupSpec.levels.firstIndex(where: { $0.id == id }) else { return }
-        var next = groupSpec
-        next.levels[index].direction = next.levels[index].direction.reversed
-        groupSpec = next
+        if let next = groupSpec.levels.updating(id: id, { $0.direction = $0.direction.reversed }) {
+            groupSpec.levels = next
+        }
     }
 
     func setGroupLevelNullPlacement(id: UUID, nulls: NullPlacement?) {
-        guard let index = groupSpec.levels.firstIndex(where: { $0.id == id }) else { return }
-        var next = groupSpec
-        next.levels[index].nulls = nulls
-        groupSpec = next
+        if let next = groupSpec.levels.updating(id: id, { $0.nulls = nulls }) {
+            groupSpec.levels = next
+        }
     }
 
     func updateGroupLevel(id: UUID, _ update: (inout GroupKey) -> Void) {
-        guard let index = groupSpec.levels.firstIndex(where: { $0.id == id }) else { return }
-        var next = groupSpec
-        update(&next.levels[index].key)
-        groupSpec = next
+        if let next = groupSpec.levels.updating(id: id, { update(&$0.key) }) {
+            groupSpec.levels = next
+        }
     }
 
     func setGroupNullPlacement(_ placement: NullPlacement) {
@@ -221,7 +218,7 @@ extension BrowserState {
     }
 
     func collapseAllGroups(in snapshot: GroupedSnapshot? = nil) {
-        let target = snapshot ?? groupedSnapshot(for: visibleItems)
+        let target = snapshot ?? groupedSnapshot(forVisibleItems: visibleItems)
         for path in target.allGroupPaths {
             collapsedGroupPaths.insert(path)
         }
@@ -231,31 +228,19 @@ extension BrowserState {
         collapsedGroupPaths.removeAll()
     }
 
+    /// Filtering and tag enrichment preserve the order of locally sorted rows.
+    func groupedSnapshot(forVisibleItems items: [BrowserItem]) -> GroupedSnapshot {
+        guard sortsItemsLocally, !outlineActive else { return groupedSnapshot(for: items) }
+        return GroupedSnapshot.build(orderedItems: items, groupSpec: groupSpec, sortSpec: sortSpec)
+    }
+
     func groupedSnapshot(for items: [BrowserItem]) -> GroupedSnapshot {
-        GroupedSnapshot.build(
-            items: items,
-            groupSpec: groupSpec,
-            sortSpec: sortSpec,
-            manualOrder: manualOrder
-        )
+        let ordered = sortSpec.apply(to: items, manualOrder: manualOrder)
+        return GroupedSnapshot.build(orderedItems: ordered, groupSpec: groupSpec, sortSpec: sortSpec)
     }
 
     func groupSelectionState(for path: GroupPath, in snapshot: GroupedSnapshot) -> GroupSelectionState {
         snapshot.selectionState(for: path, selectedIDs: selectedIDs)
-    }
-
-    /// Selects every member under `path` (including sub-groups, even when collapsed).
-    func selectGroup(_ path: GroupPath, in snapshot: GroupedSnapshot) {
-        let members = snapshot.memberIDs(for: path)
-        guard !members.isEmpty else { return }
-        select(selectedIDs.union(members), focus: focusedID ?? members.first)
-    }
-
-    /// Deselects every member under `path` (including sub-groups, even when collapsed).
-    func deselectGroup(_ path: GroupPath, in snapshot: GroupedSnapshot) {
-        let members = snapshot.memberIDs(for: path)
-        guard !members.isEmpty else { return }
-        select(selectedIDs.subtracting(members), focus: focusedID)
     }
 
     /// Toggles selection for all members under `path` (even when collapsed):

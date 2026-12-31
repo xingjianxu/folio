@@ -103,8 +103,6 @@ struct FolioRelinkCandidate: ModelValue {
         get { _resource ?? FolioResource() }
         set { _resource = newValue }
     }
-    var hasResource: Bool { _resource != nil }
-    mutating func clearResource() { _resource = nil }
     var hints: FolioRelinkHints = FolioRelinkHints()
     var changedSeconds: Int64 = 0
     var changedNanoseconds: Int64 = 0
@@ -137,7 +135,6 @@ struct FolioTagRuleMatch: ModelValue {
         get { _id ?? FolioResourceID() }
         set { _id = newValue }
     }
-    var hasID: Bool { _id != nil }
     var displayName: String = ""
     var alreadyTagged: Bool = false
 }

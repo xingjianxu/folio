@@ -33,7 +33,7 @@ final class SettingsHistoryUITests: XCTestCase {
         appearance.click()
         captureWindow(window, named: "T244 只导出外观")
         app.buttons["导出…"].click()
-        try go(to: fixture.root, confirm: "导出", in: app)
+        app.selectPath(fixture.root, confirm: "导出")
         let written = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             FileManager.default.fileExists(atPath: exported.path)
         }, object: nil)
@@ -49,7 +49,7 @@ final class SettingsHistoryUITests: XCTestCase {
         open.click()
         app.radioButtons["导入设置"].click()
         app.buttons["选择设置文件…"].click()
-        try go(to: exported, confirm: "选择备份", in: app)
+        app.selectPath(exported, confirm: "选择备份")
         XCTAssertTrue(appearance.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["确认导入"].isEnabled)
         appearance.click()
@@ -130,7 +130,7 @@ final class SettingsHistoryUITests: XCTestCase {
         XCTAssertTrue(load.waitForExistence(timeout: 5), window.debugDescription)
         load.click()
         app.buttons["选择设置文件…"].click()
-        try go(to: source, confirm: "选择备份", in: app)
+        app.selectPath(source, confirm: "选择备份")
         let confirm = app.buttons["确认导入"]
         let appearance = app.descendants(matching: .any)["theme-preview"].firstMatch
         XCTAssertTrue(appearance.waitForExistence(timeout: 5), app.debugDescription)
@@ -163,7 +163,7 @@ final class SettingsHistoryUITests: XCTestCase {
         XCTAssertTrue(appearance.waitForExistence(timeout: 5))
         XCTAssertFalse(app.checkBoxes["transfer-输入"].exists)
         app.buttons["导出…"].click()
-        try go(to: fixture.root, confirm: "导出", in: app)
+        app.selectPath(fixture.root, confirm: "导出")
         XCTAssertTrue(appearance.waitForNonExistence(timeout: 5))
         let exported = try String(contentsOf: fixture.root.appending(path: "Folio 主题.json"), encoding: .utf8)
         XCTAssertTrue(exported.contains("monospaced") && exported.contains("purple"))
@@ -190,21 +190,5 @@ final class SettingsHistoryUITests: XCTestCase {
         app.menuItems["重置列表缩放"].click()
         XCTAssertEqual(row.frame.height, themedHeight)
         XCTAssertTrue(row.isSelected)
-    }
-
-    @MainActor
-    private func go(to url: URL, confirm: String, in app: XCUIApplication) throws {
-        let button = app.buttons[confirm]
-        XCTAssertTrue(button.waitForExistence(timeout: 6), app.debugDescription)
-        app.typeKey("g", modifierFlags: [.command, .shift])
-        let path = app.textFields["PathTextField"].firstMatch
-        XCTAssertTrue(path.waitForExistence(timeout: 5), app.debugDescription)
-        let board = NSPasteboard.general
-        board.clearContents()
-        defer { board.clearContents() }
-        board.setString(url.path, forType: .string)
-        path.typeKey("v", modifierFlags: .command)
-        path.typeKey(.return, modifierFlags: [])
-        button.click()
     }
 }

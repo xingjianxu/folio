@@ -205,7 +205,7 @@ final class ShortcutPresetUITests: XCTestCase {
         let reset = app.buttons["恢复默认键位…"]
         XCTAssertTrue(reset.isEnabled)
         app.buttons["导出…"].click()
-        go(to: fixture.root, confirm: "导出", in: app)
+        app.selectPath(fixture.root, confirm: "导出")
         let url = fixture.root.appending(path: "Folio macOS.json")
         let written = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             FileManager.default.fileExists(atPath: url.path)
@@ -217,7 +217,7 @@ final class ShortcutPresetUITests: XCTestCase {
         XCTAssertFalse(reset.isEnabled)
         for confirm in [false, true] {
             app.buttons["导入…"].click()
-            go(to: url, confirm: "选择备份", in: app)
+            app.selectPath(url, confirm: "选择备份")
             let accept = app.buttons["确认导入"]
             XCTAssertTrue(accept.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertFalse(reset.isEnabled)
@@ -241,20 +241,5 @@ final class ShortcutPresetUITests: XCTestCase {
         settings.selectSettingsPage("快捷键")
         XCTAssertTrue(settings.buttons["add-shortcut"].waitForExistence(timeout: 5), app.debugDescription)
         return settings
-    }
-
-    private func go(to url: URL, confirm: String, in app: XCUIApplication) {
-        let button = app.buttons[confirm]
-        XCTAssertTrue(button.waitForExistence(timeout: 6), app.debugDescription)
-        app.typeKey("g", modifierFlags: [.command, .shift])
-        let path = app.textFields["PathTextField"].firstMatch
-        XCTAssertTrue(path.waitForExistence(timeout: 5), app.debugDescription)
-        let board = NSPasteboard.general
-        board.clearContents()
-        defer { board.clearContents() }
-        board.setString(url.path, forType: .string)
-        path.typeKey("v", modifierFlags: .command)
-        path.typeKey(.return, modifierFlags: [])
-        button.click()
     }
 }

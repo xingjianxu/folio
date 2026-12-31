@@ -35,10 +35,8 @@ struct BrowserFileGrid: View {
     let title: (BrowserItem) -> Text
     @FocusState.Binding var hasFocus: Bool
     @State private var rangeAnchor: BrowserItem.ID?
-    #if os(macOS)
     @Environment(PaneLayout.self) private var layout: PaneLayout?
     @State private var input = BrowserViewport()
-    #endif
 
     var body: some View {
         let window = browser.directory?.window
@@ -185,23 +183,13 @@ struct BrowserFileGrid: View {
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                #if os(macOS)
                 if item.kind == .directory, NSApp.currentEvent?.modifierFlags.opensDirectoryTab == true,
                    layout?.openDirectoryTab(item: item, in: browser) == true { return }
                 choose(item, ordered: ordered, toggle: input.togglingSelection, extend: input.extendingSelection)
-                #else
-                choose(item, ordered: ordered)
-                #endif
             }
             .simultaneousGesture(TapGesture(count: 2).onEnded {
-                #if os(macOS)
                 BrowserOpen.shared.activate(item, in: browser, from: location,
                                             preservingSelection: input.togglingSelection || input.extendingSelection)
-                #else
-                guard browser.currentLocation == location else { return }
-                browser.focusRow(item.id)
-                if let destination = item.destination { browser.navigate(to: destination) }
-                #endif
             })
             .accessibilityElement(children: browser.nameEdit?.item?.id == item.id ? .contain : .ignore)
             .accessibilityLabel(label)
@@ -216,9 +204,7 @@ struct BrowserFileGrid: View {
                         set: { browser.setChecked($0, for: item.id); hasFocus = true }
                     ))
                     .labelsHidden()
-                    #if os(macOS)
                     .toggleStyle(.checkbox)
-                    #endif
                     .padding(5)
                     .accessibilityIdentifier("checkItem." + item.name)
                 } else if browser.selectionMode == .professional {

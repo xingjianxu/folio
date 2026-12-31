@@ -134,43 +134,26 @@ extension FileViewConfiguration {
     }
 }
 
-/// One plan for the header and all rows at a given pane width. Grouped rows
-/// can request a narrower width to account for their indentation.
+/// Initial visible columns. AppKit manages horizontal scrolling and overflow.
 struct BrowserListLayout {
     static let selectionControlWidth: CGFloat = 14
     static let selectionColumnWidth = selectionControlWidth + FolioVisualStyle.Spacing.medium
 
     let width: CGFloat
     let shown: [FileListColumn]
-    let overflow: CGFloat
-    let offset: CGFloat
-    let extra: CGFloat
 
-    init(width: CGFloat, columns: [FileListColumn], split: Bool, automatic: Bool,
-         flat: Bool, separatesFocus: Bool, horizontalOffset: CGFloat) {
+    init(width: CGFloat, columns: [FileListColumn], split: Bool, automatic: Bool, flat: Bool) {
         self.width = width
-        let spacing = FolioVisualStyle.Spacing.medium
-        let reserved: CGFloat = 160 + (separatesFocus ? Self.selectionColumnWidth : 0)
-        func span(_ list: [FileListColumn]) -> CGFloat {
-            list.reduce(0) { $0 + CGFloat($1.width) + spacing }
-        }
-
         if flat {
             shown = FileViewColumn.allCases.filter {
                 ($0 == .size && width >= 520) || ($0 == .modified && width >= 840)
             }.map { FileListColumn(.standard($0)) }
-            overflow = 0
-            offset = 0
-            extra = 0
             return
         }
 
-        let available = width - span(columns.filter { $0.attributeID != nil })
-        let visible = automatic ? columns.filter { $0.fits(available: available, split: split) } : columns
-        let visibleWidth = span(visible)
-        overflow = max(0, span(columns) - min(width - reserved, visibleWidth))
-        offset = min(horizontalOffset, overflow)
-        shown = offset > 0 ? columns : visible
-        extra = offset > 0 ? overflow : max(0, reserved + visibleWidth - width)
+        let available = width - columns.filter { $0.attributeID != nil }.reduce(0) {
+            $0 + CGFloat($1.width) + FolioVisualStyle.Spacing.medium
+        }
+        shown = automatic ? columns.filter { $0.fits(available: available, split: split) } : columns
     }
 }

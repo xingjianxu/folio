@@ -13,6 +13,24 @@ struct SettingsStoreTests {
         try bytes.write(to: url, options: .atomic)
     }
 
+    @Test func editorCannotOverwriteAnUpdatedOrSwitchedProfile() throws {
+        let store = SettingsStore(url: nil)
+        let original = store.active
+        try store.update([.formattingEnabled: .flag(true)], editing: original)
+        let updated = store.active
+        #expect(updated != original)
+        #expect(throws: SettingsError.changedProfile) {
+            try store.update([.formattingEnabled: .flag(false)], editing: original)
+        }
+        #expect(store.active == updated)
+        let id = try store.createProfile(name: "临时")
+        try store.selectProfile(id)
+        #expect(throws: SettingsError.changedProfile) {
+            try store.update([.formattingEnabled: .flag(true)], editing: updated)
+        }
+        #expect(store.active.id == id && store.active.overrides.isEmpty)
+    }
+
     @Test func allGroupsHaveValidNativeDefaults() throws {
         let store = SettingsStore(url: url)
         #expect(store.readError == nil)

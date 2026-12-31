@@ -440,7 +440,6 @@ struct FolioDirectoryEntry: ModelValue {
         set { _resource = newValue }
     }
     var hasResource: Bool { _resource != nil }
-    mutating func clearResource() { _resource = nil }
     var highlights: [FolioHighlight] = .init()
     var matched: Bool = .init()
 }

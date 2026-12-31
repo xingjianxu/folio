@@ -264,16 +264,6 @@ struct SortSpec: Codable, Equatable, Sendable {
             && first.nulls == nil
     }
 
-    /// Compares semantics ignoring row UUID identities.
-    func isSemanticallyEqual(to other: SortSpec) -> Bool {
-        directoryPlacement == other.directoryPlacement
-            && nullPlacement == other.nullPlacement
-            && keys.count == other.keys.count
-            && zip(keys, other.keys).allSatisfy {
-                $0.key == $1.key && $0.direction == $1.direction && $0.nulls == $1.nulls
-            }
-    }
-
     /// Returns items sorted deterministically according to the priority chain.
     /// Ties are always broken by ascending `item.id`.
     func apply(
@@ -908,21 +898,9 @@ struct GroupPath: Codable, Hashable, Sendable {
     static let root = GroupPath()
 
     var isRoot: Bool { segments.isEmpty }
-    var depth: Int { segments.count }
-    var last: GroupKeyValue? { segments.last }
 
     func child(_ segment: GroupKeyValue) -> GroupPath {
         GroupPath(segments: segments + [segment])
-    }
-
-    func parent() -> GroupPath? {
-        guard !segments.isEmpty else { return nil }
-        return GroupPath(segments: Array(segments.dropLast()))
-    }
-
-    func starts(with prefix: GroupPath) -> Bool {
-        segments.count >= prefix.segments.count
-            && Array(segments.prefix(prefix.segments.count)) == prefix.segments
     }
 
     var accessibilityKey: String {
@@ -1082,12 +1060,10 @@ struct GroupedSnapshot: Sendable {
     let orderedItems: [BrowserItem]
 
     static func build(
-        items: [BrowserItem],
+        orderedItems sorted: [BrowserItem],
         groupSpec: GroupSpec,
-        sortSpec: SortSpec,
-        manualOrder: (BrowserItem.ID) -> Int64? = { _ in nil }
+        sortSpec: SortSpec
     ) -> GroupedSnapshot {
-        let sorted = sortSpec.apply(to: items, manualOrder: manualOrder)
         guard groupSpec.isGrouped else {
             var total = GroupSummary()
             for item in sorted { total.merge(.from(item: item)) }

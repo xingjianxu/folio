@@ -61,6 +61,33 @@ final class SidebarFavoritesUITests: XCTestCase {
         XCTAssertEqual(bookmarks.count, 4)
     }
 
+    func testLegacyCommandShowsUnsupportedWithoutChangingFavorites() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try fixture.start()
+        let id = UUID().uuidString
+        let entry: [String: Any] = [
+            "id": id, "name": "旧命令", "target": ["command": ["_0": "legacy-command"]],
+            "placements": ["sidebar", "toolbar"], "isUnavailable": true
+        ]
+        let url = fixture.data.appending(path: "favorites.json")
+        let saved = try JSONSerialization.data(withJSONObject: ["version": 1, "entries": [entry]])
+        try saved.write(to: url)
+
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let row = window.buttons["favorite.row." + id]
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertEqual(row.value as? String, "不支持")
+        XCTAssertEqual(window.toolbars.buttons["favorite.toolbar." + id].value as? String, "不支持")
+        row.click()
+        XCTAssertTrue(app.staticTexts["当前版本不支持打开此类旧版收藏。可以保留或移除此收藏。"].waitForExistence(timeout: 5))
+        app.buttons["好"].click()
+        XCTAssertEqual(try Data(contentsOf: url), saved)
+    }
+
     func testDropRelaunchNavigateAndRetryDeniedDirectory() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
