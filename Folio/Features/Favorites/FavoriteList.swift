@@ -9,8 +9,6 @@ struct FavoriteList: View {
     @Environment(FavoritePresentation.self) private var presentation
     @Environment(CommandPresentation.self) private var commands
 
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var expanded = true
     @State private var collapsed: Set<UUID> = []
     @State private var creatingGroup = false
@@ -211,8 +209,7 @@ struct FavoriteList: View {
 
     private func entryView(_ entry: Favorite) -> some View {
         let group = entry.target == .group
-        let selected = !entry.isUnavailable && isCurrent(entry.target)
-        let status = entry.isUnavailable ? "已失效" : selected ? "已选中" : ""
+        let status = entry.isUnavailable ? "已失效" : ""
         return Button {
             activate(entry)
         } label: {
@@ -228,19 +225,13 @@ struct FavoriteList: View {
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 } else if entry.isUnavailable {
                     Text("已失效").font(.caption).foregroundStyle(.secondary)
-                } else if selected && placement != .sidebar {
-                    Image(systemName: "checkmark").font(.caption.bold())
                 }
             }
             .contentShape(Rectangle())
             .draggable(FavoriteDrag.favorite(entry.id))
         }
         .buttonStyle(.plain)
-        .modifier(FolioSelectionStyle(
-            isSelected: selected, isFocused: false,
-            boundaries: .init(contrast: contrast, reduceTransparency: reduceTransparency)
-        ))
-        .overlay { if selected && placement == .sidebar { SidebarSelectionOutline() } }
+        .modifier(FavoriteHover(placement: placement))
         .accessibilityLabel(entry.name)
         .accessibilityValue(group ? (collapsed.contains(entry.id) ? "已折叠" : "已展开") : status)
         .accessibilityIdentifier("favorite.\(placement == .sidebar ? "row" : placement.rawValue).\(entry.id)")
@@ -248,17 +239,6 @@ struct FavoriteList: View {
         .modifier(FavoriteDropTarget { drag in
             group ? drop(drag, into: entry.id) : drop(drag, into: entry.parentID, before: entry.id)
         })
-    }
-
-    private func isCurrent(_ target: Favorite.Target) -> Bool {
-        if let id = target.viewID, id != browser.namedViewID { return false }
-        switch target {
-        case .directoryView(let reference, _), .location(let reference):
-            return browser.directory?.resource.map(reference.matches) == true
-        case .collection(let location, _):
-            return browser.currentLocation == location
-        default: return false
-        }
     }
 
     private func edit(_ entry: Favorite, _ update: (inout Favorite) -> Void) {
@@ -316,6 +296,29 @@ struct FavoriteList: View {
         Button("从收藏夹移除") {
             do { try store.remove(entry.id) }
             catch { presentation.message = "无法移除此收藏，请重试。" }
+        }
+    }
+}
+
+private struct FavoriteHover: ViewModifier {
+    let placement: Favorite.Placement
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        switch placement {
+        case .sidebar:
+            content
+        case .toolbar, .floating:
+            content
+                .background {
+                    if hovering {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(.primary.opacity(colorScheme == .dark ? 0.135 : 0.085))
+                    }
+                }
+                .onHover { hovering = $0 }
+                .onDisappear { hovering = false }
         }
     }
 }
