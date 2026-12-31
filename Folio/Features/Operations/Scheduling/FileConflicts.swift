@@ -35,6 +35,8 @@ extension FileScheduler {
     /// Return true for a blocking decision. Missing targets are always
     /// published with RENAME_EXCL even when the preflight saw no conflict.
     func collision(_ job: inout Job, _ index: Int) throws -> Bool {
+        // Quick ZIP chooses a free name atomically when the verified archive is published.
+        if job.kind == .createArchive && job.action.archiveOptions.quickZIP == true { return false }
         guard let url = job.targets[index], (try? LocalFiles.metadata(url)) != nil,
               ![.saveEdit, .createSymlink, .addToArchive, .removeFromArchive, .renameArchiveMember].contains(job.kind),
               !(job.kind == .copy && job.action.hasName), job.action.relativePaths.isEmpty,

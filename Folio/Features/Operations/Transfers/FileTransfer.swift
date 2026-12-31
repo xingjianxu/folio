@@ -57,22 +57,32 @@ enum FileTransfer {
     }
 
     static func publish(_ work: URL, to target: URL, replacing expected: String? = nil) throws {
+        guard let expected else {
+            guard try publishIfVacant(work, to: target) else { throw ActionFailure.rejected("目标位置已有同名项目。") }
+            return
+        }
         try Task.checkCancellation()
         if let entry = try NetworkVolumes.check(target, writing: true) {
             return try NetworkFileSafety.publish(work, to: target, expected: expected, volume: entry)
         }
-        if let expected {
-            let incoming = try LocalFiles.metadata(work)
-            let previous = try LocalFiles.metadata(target)
-            guard incoming.st_mode & S_IFMT == S_IFREG, previous.st_mode & S_IFMT == S_IFREG,
-                  LocalFiles.version(previous) == expected else { throw changed }
-            try exchange(work, with: target, incoming: incoming, previous: previous)
-        } else {
-            guard renamex_np(work.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
-                if errno == EEXIST { throw ActionFailure.rejected("目标位置已有同名项目。") }
-                throw LocalFiles.error()
-            }
+        let incoming = try LocalFiles.metadata(work)
+        let previous = try LocalFiles.metadata(target)
+        guard incoming.st_mode & S_IFMT == S_IFREG, previous.st_mode & S_IFMT == S_IFREG,
+              LocalFiles.version(previous) == expected else { throw changed }
+        try exchange(work, with: target, incoming: incoming, previous: previous)
+    }
+
+    /// Only an occupied name is retryable. The caller still owns the complete staged file.
+    static func publishIfVacant(_ work: URL, to target: URL) throws -> Bool {
+        try Task.checkCancellation()
+        if let entry = try NetworkVolumes.check(target, writing: true) {
+            if (try? LocalFiles.metadata(target)) != nil { return false }
+            try NetworkFileSafety.publish(work, to: target, expected: nil, volume: entry)
+        } else if renamex_np(work.path, target.path, UInt32(RENAME_EXCL)) != 0 {
+            if errno == EEXIST { return false }
+            throw LocalFiles.error()
         }
+        return true
     }
 
     static func exchange(_ work: URL, with target: URL, incoming: stat, previous: stat) throws {

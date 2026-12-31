@@ -26,6 +26,7 @@ struct FolioArchiveOptions: ModelValue {
     }
     var method: String?
     var hideNames: Bool?
+    var quickZIP: Bool?
     private var _level: UInt32?
     var level: UInt32 {
         get { _level ?? 0 }

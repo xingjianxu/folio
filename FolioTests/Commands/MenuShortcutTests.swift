@@ -211,7 +211,13 @@ struct MenuShortcutTests {
             ]
             try profile.set(.shortcuts(.init(rows: rows)), for: .shortcuts)
             let selected = try menu(file, in: context, profile: profile)
-            #expect(selected.item(withTitle: "压缩")?.submenu?.item(withTitle: "快速压缩为 ZIP")?.keyEquivalent == "z")
+            #expect(selected.item(withTitle: "压缩")?.keyEquivalent == "")
+            #expect(selected.item(withTitle: "压缩选项")?.submenu?.item(withTitle: "快速压缩为 ZIP")?.keyEquivalent == "z")
+            var disabled = profile
+            try disabled.set(.flag(false), for: .menuShortcuts)
+            let hidden = try menu(file, in: context, profile: disabled)
+            #expect(hidden.item(withTitle: "压缩")?.keyEquivalent == "")
+            #expect(hidden.item(withTitle: "压缩选项")?.submenu?.item(withTitle: "快速压缩为 ZIP")?.keyEquivalent == "")
             #expect(selected.item(withTitle: "打开方式")?.submenu?.item(withTitle: "其他应用…")?.keyEquivalent == "o")
             let copy = try #require(selected.item(withTitle: "复制为")?.submenu)
             #expect(copy.item(withTitle: "文件名")?.keyEquivalent == "n")

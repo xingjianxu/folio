@@ -76,6 +76,11 @@ extension FileScheduler {
                     if let url = result.url {
                         let output = try LocalFiles.resource(at: url, source: source)
                         job.record.job.items[index].output = output
+                        if job.action.archiveOptions.quickZIP == true {
+                            job.targets[index] = url
+                            job.record.targets[UInt64(index)] = output.address.local.path
+                            job.record.job.items[index].archiveNamesAdjusted = result.adjustedNames
+                        }
                         if job.kind == .trash {
                             job.record.job.items[index].recoveryLocation = .with {
                                 $0.source = source
@@ -164,6 +169,7 @@ extension FileScheduler {
         let url: URL?
         var preserved = true
         var failure: String?
+        var adjustedNames = false
     }
 
     private func perform(_ job: Job, index: Int) async throws -> Output {
@@ -199,7 +205,7 @@ extension FileScheduler {
             return Output(url: nil)
         case .createArchive, .addToArchive, .renameArchiveMember, .removeFromArchive:
             let output = try await archives.perform(job.action, index: index, target: target, password: passwords[job.id] ?? "")
-            return Output(url: output)
+            return Output(url: output.url, adjustedNames: output.adjustedNames)
         default: break
         }
         guard let target else { throw stale }

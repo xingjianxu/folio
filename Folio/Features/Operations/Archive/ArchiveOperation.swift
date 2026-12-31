@@ -31,6 +31,7 @@ struct ArchiveSettings {
     var format: ArchiveFormat = .zip
     var method: String?
     var hideNames = false
+    var quickZIP = false
 
     mutating func select(_ newFormat: ArchiveFormat) {
         guard newFormat != format else { return }
@@ -111,6 +112,7 @@ struct ArchivePlan: Identifiable {
     let browser: BrowserState
     let localFiles: LocalDirectorySource
     let origin: FolioResource
+    private let virtualOrigin: BrowserLocation?
     let layout: PaneLayout?
     let target: BrowserState?
     let fixed: FolioResource?
@@ -119,8 +121,12 @@ struct ArchivePlan: Identifiable {
 
     init(_ operation: ArchiveOperation, browser: BrowserState, layout: PaneLayout? = nil,
          shelf: ShelfSession? = nil, drop: FolioResource? = nil) throws {
-        guard let localFiles = browser.localFiles, let origin = browser.directory?.resource,
+        // Collections and recent files have real rows but no enclosing directory.
+        // A fixed creation destination supplies the local context in those views.
+        guard let localFiles = browser.localFiles, let directory = browser.directory,
+              let origin = directory.resource ?? (operation.creates ? drop : nil),
               localFiles.context.source == origin.id.source else { throw DirectoryFailure(.stale) }
+        virtualOrigin = directory.resource == nil ? directory.location : nil
         self.operation = operation
         self.browser = browser
         self.localFiles = localFiles
@@ -134,8 +140,9 @@ struct ArchivePlan: Identifiable {
     }
 
     private func validate() throws {
-        guard localFiles.context.source == origin.id.source,
-              browser.directory?.resource?.id == origin.id, browser.archive === session else {
+        let sameLocation = virtualOrigin.map { browser.currentLocation == $0 && browser.directory?.resource == nil }
+            ?? (browser.directory?.resource?.id == origin.id)
+        guard localFiles.context.source == origin.id.source, sameLocation, browser.archive === session else {
             throw DirectoryFailure(.stale)
         }
         if case .shelf(let saved) = operation {
@@ -168,6 +175,7 @@ struct ArchivePlan: Identifiable {
             request.archiveOptions.format = settings.format
             request.archiveOptions.method = settings.method
             request.archiveOptions.hideNames = settings.hideNames
+            if settings.quickZIP { request.archiveOptions.quickZIP = true }
             if settings.encrypt && settings.format == .zip &&
                 (password.utf8.count > 99 || !password.utf8.allSatisfy({ (32...126).contains($0) })) {
                 throw ActionFailure.rejected("ZIP 密码请使用 99 个以内的可打印 ASCII 字符。中文密码可使用 7z 格式。")

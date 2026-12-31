@@ -109,6 +109,7 @@ struct FolioJobItemResult: ModelValue {
     }
     var hasRecoveryLocation: Bool { _recoveryLocation != nil }
     var permissionsNotPreserved: Bool = .init()
+    var archiveNamesAdjusted: Bool?
 }
 
 struct FolioJobConflict: ModelValue {

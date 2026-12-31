@@ -24,6 +24,8 @@ final class ArchiveWriter {
     private let file: FileHandle
     private let options: FolioArchiveOptions
     private var layout = ArchiveLayout()
+    private var names = WindowsZIPNames()
+    var adjustedNames: Bool { names.adjusted }
     private var sources: [Source?] = []
     private var original: ArchiveReader?
     private var tar: FileHandle?
@@ -45,14 +47,33 @@ final class ArchiveWriter {
         let info = try LocalFiles.metadata(url)
         let folder = info.st_mode & S_IFMT == S_IFDIR
         guard folder || info.st_mode & S_IFMT == S_IFREG else { throw DirectoryFailure(.unsupported) }
+        let path = options.quickZIP == true ? names.allocate(path) : path
         try layout.insert(path, folder: folder)
         guard fa_add(handle, path, folder, folder ? 0 : UInt64(info.st_size), .max) else { throw ArchiveReader.invalid }
         sources.append(Source(url: url, version: LocalFiles.version(info)))
         if folder {
-            for child in try LocalFiles.children(of: url) {
+            for child in try LocalFiles.children(of: url, includeDotUnderscore: options.quickZIP == true) {
+                if options.quickZIP == true, try Self.isMacMetadata(child) { continue }
                 try append(child, path: path + "/" + child.lastPathComponent)
             }
         }
+    }
+
+    private static func isMacMetadata(_ child: URL) throws -> Bool {
+        let name = child.lastPathComponent
+        guard name == ".DS_Store" || name == "__MACOSX" || name.hasPrefix("._") else { return false }
+        let kind = try LocalFiles.metadata(child).st_mode & S_IFMT
+        if name == ".DS_Store" { return kind == S_IFREG }
+        if name == "__MACOSX" { return kind == S_IFDIR }
+        // A project file may legitimately start with "._". Check the AppleDouble magic.
+        guard kind == S_IFREG else { return false }
+        let fd = open(child.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { throw LocalFiles.error() }
+        defer { close(fd) }
+        var magic = [UInt8](repeating: 0, count: 4)
+        let count = read(fd, &magic, 4)
+        guard count >= 0 else { throw LocalFiles.error() }
+        return count == 4 && magic == [0, 5, 0x16, 7]
     }
 
     func append(_ entry: ArchiveReader.Entry, from reader: ArchiveReader, path: String) throws {

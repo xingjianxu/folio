@@ -38,7 +38,12 @@ struct ContextMenuLayoutTests {
             #expect(!menu.allowsContextMenuPlugIns)
             #expect(menu.items.prefix(3).map(\.title) == ["Note.txt", "快速查看", "打开"])
             #expect(menu.item(withTitle: "打开方式") == nil)
-            #expect(menu.item(withTitle: "压缩")?.submenu?.items.map(\.title) == ["快速压缩为 ZIP", "快速压缩为 7z", "自定义压缩…"])
+            let quick = try #require(menu.item(withTitle: "压缩"))
+            #expect(quick.isEnabled && quick.submenu == nil && quick.keyEquivalent.isEmpty)
+            #expect(menu.item(withTitle: "压缩选项")?.submenu?.items.map(\.title) == ["快速压缩为 ZIP", "快速压缩为 7z", "自定义压缩…"])
+            try change(.file, .quickZIP, display: .hidden)
+            let customized = FileMenu(target: file, preview: nil).makeMenu(settings: settings)
+            #expect(customized.item(withTitle: "压缩") == nil && customized.item(withTitle: "压缩选项") != nil)
             #expect(menu.item(withTitle: "更多操作") == nil)
             #expect(menu.item(withTitle: file.deletionTitle)?.isEnabled == true)
             let submenu = try #require(menu.item(withTitle: "整理")?.submenu)
@@ -56,6 +61,7 @@ struct ContextMenuLayoutTests {
             #expect(background.item(withTitle: "后退") == nil)
             #expect(background.item(withTitle: "前进")?.isEnabled == false)
             #expect(background.item(withTitle: "重命名…") == nil)
+            #expect(background.item(withTitle: "压缩") == nil)
             #expect(background.item(withTitle: "复制完整路径")?.isEnabled == true)
             browser.select([file.items[0].id, folder.items[0].id])
             submenu.performActionForItem(at: 0)
@@ -173,6 +179,23 @@ struct ContextMenuLayoutTests {
         let restored = try #require(ContextMenuSettings(fields: settings.fields))
         #expect(restored[.multiple].rows.first?.display == .hidden)
         #expect(restored[.multiple].rows.filter { $0.action == .compressFiles }.count == 1)
+    }
+
+    @Test func oldFileMenusGainQuickZIPOnceAndKeepExistingSubmenuSettings() throws {
+        for scope in [MenuScope.file, .image, .directory, .archive, .multiple] {
+            var settings = ContextMenuSettings()
+            var layout = ContextMenuLayout(scope)
+            layout.rows.removeAll { $0.action == .quickZIP }
+            layout.rows.reverse()
+            let slot = try #require(layout.rows.firstIndex { $0.action == .compressFiles })
+            layout.rows[slot].display = .hidden
+            layout.rows[slot].group = .more
+            settings[scope] = layout
+            let migrated = try #require(ContextMenuSettings(fields: settings.fields))
+            layout.rows.insert(.init(action: .quickZIP), at: slot)
+            #expect(migrated[scope] == layout)
+            #expect(ContextMenuSettings(fields: migrated.fields) == migrated)
+        }
     }
 
     @Test func legacyFileLayoutsGainPinWithoutResettingCustomization() throws {

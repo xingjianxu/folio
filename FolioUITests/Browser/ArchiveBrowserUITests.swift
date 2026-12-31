@@ -346,6 +346,58 @@ final class ArchiveBrowserUITests: XCTestCase {
 }
 
 extension ArchiveBrowserUITests {
+    func testQuickZIPCopiesTheClickedFileAndTheSelectionWithoutNavigating() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try fixture.start()
+        let downloads = fixture.data.appending(path: "Downloads")
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: false)
+        let target = fixture.directory.appending(path: "Output")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        for name in ["A.txt", "B.txt", "报告.pdf"] {
+            try Data(name.utf8).write(to: fixture.directory.appending(path: name))
+        }
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows
+        let output = rows.staticTexts["Output"]
+        XCTAssertTrue(output.waitForExistence(timeout: 8))
+        output.doubleClick()
+        XCTAssertTrue(window.staticTexts["此文件夹为空"].waitForExistence(timeout: 5))
+        window.buttons["toggleSplitPane"].click()
+        let first = rows.containing(.staticText, identifier: "A.txt").firstMatch
+        let second = rows.containing(.staticText, identifier: "B.txt").firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        first.click()
+        XCUIElement.perform(withKeyModifiers: .command) { second.click() }
+        XCTAssertTrue(first.isSelected && second.isSelected)
+
+        for (row, name) in [("报告.pdf", "报告.pdf.zip"), ("B.txt", "Archive.zip")] {
+            rows.staticTexts[row].rightClick()
+            XCTAssertTrue(window.menuItems["压缩选项"].exists)
+            window.menuItems["压缩"].click()
+            XCTAssertTrue(window.staticTexts["已压缩并复制“\(name)”"].waitForExistence(timeout: 8), app.debugDescription)
+            XCTAssertTrue(first.isSelected && second.isSelected)
+            XCTAssertFalse(rows.staticTexts[name].exists)
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: target.path).isEmpty)
+            let saved = downloads.appending(path: name)
+            let copied = try XCTUnwrap(NSPasteboard.general.readObjects(forClasses: [NSURL.self]) as? [URL])
+            XCTAssertEqual(copied.map(\.path), [saved.path])
+            XCTAssertTrue(FileManager.default.fileExists(atPath: saved.path))
+        }
+        app.typeKey("v", modifierFlags: .command)
+        XCTAssertTrue(rows.staticTexts["Archive.zip"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(try Data(contentsOf: fixture.directory.appending(path: "Archive.zip")),
+                       try Data(contentsOf: downloads.appending(path: "Archive.zip")))
+        rows.staticTexts["Archive.zip"].doubleClick()
+        let members = window.outlines["压缩包成员"].staticTexts
+        XCTAssertTrue(members["A.txt"].waitForExistence(timeout: 5))
+        XCTAssertTrue(members["B.txt"].exists)
+        XCTAssertFalse(members["报告.pdf"].exists)
+    }
+
     func testCreateSevenZipFromContextMenuAndChangeZIPEncoding() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
@@ -360,7 +412,7 @@ extension ArchiveBrowserUITests {
         let input = rows["资料.txt"]
         XCTAssertTrue(input.waitForExistence(timeout: 8))
         input.rightClick()
-        window.menuItems["压缩"].hover()
+        window.menuItems["压缩选项"].hover()
         window.menuItems["自定义压缩…"].click()
         let format = app.popUpButtons["archiveFormat"]
         XCTAssertTrue(format.waitForExistence(timeout: 5), app.debugDescription)
