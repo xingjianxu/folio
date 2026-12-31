@@ -37,7 +37,7 @@ status=0
 if [[ "$2" == host ]]; then
   [[ ! -e "$shared/Folio.xcodeproj" ]] || { echo 'Unexpected source share' >&2; exit 66; }
   cd "$stage"
-  /usr/bin/tar -xf "$shared/products/$1.tar"
+  /usr/bin/tar -xf "$3/folio-ui.$1.tar"
   action=(test-without-building -testProductsPath "$stage/Folio.xctestproducts")
 else
   test -d "$shared/Folio.xcodeproj"
@@ -45,7 +45,7 @@ else
   rsync -ac --delete --exclude=.DS_Store --exclude=xcuserdata "$shared/" project/
   action=(test -project project/Folio.xcodeproj -scheme Folio -configuration Debug -derivedDataPath "$work/DerivedData")
 fi
-shift 2  # run ID and build mode, followed by the validated -only-testing flags
+shift 3  # run ID, build mode and product share, followed by the validated -only-testing flags
 (( $# > 0 )) || exit 64
 xcodebuild "${action[@]}" -destination 'platform=macOS' \
   -parallel-testing-enabled NO -collect-test-diagnostics never -quiet "$@" \
