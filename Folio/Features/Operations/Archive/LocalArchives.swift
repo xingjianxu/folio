@@ -262,26 +262,47 @@ actor LocalArchives {
         return catalog.input
     }
 
-    func perform(_ action: FileActionPlan, index: Int, target: URL?, password: String) throws -> URL {
+    func perform(_ action: FileActionPlan, index: Int, target: URL?, password: String) throws
+        -> (url: URL, adjustedNames: Bool) {
         if action.kind == .createArchive {
             guard let target else { throw ArchiveReader.invalid }
             let sources = action.archiveOptions.perDirectory ? [action.sources[index]] : action.sources
+            let quick = action.archiveOptions.quickZIP == true
+            let destination = target.deletingLastPathComponent()
+            if quick {
+                for input in sources where input.address.local.kind == .directory {
+                    var relation = FileManager.URLRelationship.other
+                    try FileManager.default.getRelationship(&relation, ofDirectoryAt: LocalFiles.resolve(input), toItemAt: destination)
+                    guard relation == .other else { throw ActionFailure.rejected("不能将文件夹压缩到自身或其子目录。") }
+                }
+            }
             let temp = FileTransfer.staging(at: target)
             let writer = try ArchiveWriter(temp, options: action.archiveOptions, password: password)
             let stage = try FileTransfer.StagingEntry(temp)
             defer { stage.cleanUp() }
             for input in sources {
                 let url = try LocalFiles.resolve(input)
-                guard !target.resolvingSymlinksInPath().path.hasPrefix(url.resolvingSymlinksInPath().path + "/") else {
+                guard quick || !target.resolvingSymlinksInPath().path.hasPrefix(url.resolvingSymlinksInPath().path + "/") else {
                     throw ArchiveReader.invalid
                 }
                 try writer.append(url, path: url.lastPathComponent)
             }
             try writer.closeAndVerify(temp, password: password)
+            if quick {
+                var number = 1
+                while true {
+                    let name = WindowsZIPNames.numbered(target.lastPathComponent, number)
+                    let output = destination.appending(component: name, directoryHint: .notDirectory)
+                    if try FileTransfer.publishIfVacant(temp, to: output) {
+                        return (output, writer.adjustedNames)
+                    }
+                    number += 1
+                }
+            }
             if action.archiveOptions.volumeBytes > 0 {
                 try Self.split(temp, into: target, volumeBytes: action.archiveOptions.volumeBytes)
             } else { try FileTransfer.publish(temp, to: target) }
-            return target
+            return (target, false)
         }
 
         let (catalog, first) = try member(action.sources[0])
@@ -319,6 +340,6 @@ actor LocalArchives {
         try writer.closeAndVerify(temp, password: "")
         try FileTransfer.publish(temp, to: catalog.input, replacing: version)
         catalogs[catalog.id] = nil
-        return catalog.input
+        return (catalog.input, false)
     }
 }

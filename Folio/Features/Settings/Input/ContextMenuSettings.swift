@@ -63,6 +63,10 @@ struct ContextMenuSettings: Equatable {
                let index = layout.rows.firstIndex(where: { $0.action == .collect }) {
                 layout.rows.insert(.init(action: .compressFiles), at: index + 1)
             }
+            if scope.actions.contains(.quickZIP), !layout.rows.contains(where: { $0.action == .quickZIP }),
+               let index = layout.rows.firstIndex(where: { $0.action == .compressFiles }) {
+                layout.rows.insert(.init(action: .quickZIP), at: index)
+            }
             if scope.actions.contains(.favorite), !layout.rows.contains(where: { $0.action == .favorite }) {
                 let anchor: ContextAction = scope == .tab ? .pin : scope == .background ? .newFile : .toggleItemPin
                 guard let index = layout.rows.firstIndex(where: { $0.action == anchor }) else { return nil }

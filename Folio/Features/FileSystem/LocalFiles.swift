@@ -50,8 +50,18 @@ enum LocalFiles {
     /// Foundation URL enumeration resolves aliases such as /var to /private/var.
     /// Build child paths from the displayed folder so saved addresses, PTY working
     /// directories and file operations all refer to the same spelling.
-    static func children(of directory: URL) throws -> [URL] {
-        try names(in: directory).map {
+    static func children(of directory: URL, includeDotUnderscore: Bool = false) throws -> [URL] {
+        let entries: [String]
+        if includeDotUnderscore {
+            // FileManager filters even ordinary files named "._…". Let the archiver
+            // inspect the actual header before dropping an AppleDouble sidecar.
+            let mount = try NetworkVolumes.check(directory)
+            entries = try NetworkVolumes.readNames(in: directory)
+            guard try NetworkVolumes.check(directory) == mount else { throw MountFailure.offline }
+        } else {
+            entries = try names(in: directory)
+        }
+        return entries.map {
             directory.appending(component: $0, directoryHint: .notDirectory)
         }
     }

@@ -34,6 +34,19 @@ struct BrowserView: View {
                 }
             }
             .modifier(RenamePresentation(browser: browser.archive?.list ?? browser))
+            .overlay(alignment: .bottom) {
+                if let notice = browser.archiveNotice {
+                    Text(notice)
+                        .padding(10)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                        .padding()
+                        .allowsHitTesting(false)
+                        .task(id: notice) {
+                            try? await Task.sleep(for: .seconds(4))
+                            if !Task.isCancelled, browser.archiveNotice == notice { browser.archiveNotice = nil }
+                        }
+                }
+            }
             .sheet(item: $browser.archiveSheet) { plan in
                 ArchiveSheet(plan: plan)
             }

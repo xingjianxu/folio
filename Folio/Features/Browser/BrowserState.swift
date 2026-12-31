@@ -60,6 +60,7 @@ final class BrowserState {
     var archiveForward: ArchiveSession.Bookmark?
     var archivePlan: ArchivePlan?
     var archiveError: String?
+    var archiveNotice: String?
     var isOpening = false
     var openFailures: OpenFailures?
     var nameEdit: BrowserNameEdit?

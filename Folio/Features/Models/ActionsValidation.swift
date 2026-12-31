@@ -82,6 +82,8 @@ extension FileActionPlan {
               && !(1..<65536).contains(archiveOptions.volumeBytes) && !(archiveOptions.perDirectory && hasName)
               && (archiveOptions.format.supportsEncryption || (!archiveOptions.encrypted && archiveOptions.volumeBytes == 0))
               && (archiveOptions.hideNames != true || (archiveOptions.encrypted && archiveOptions.format == .seven))
+              && (archiveOptions.quickZIP != true || (archiveOptions.format == .zip && !archiveOptions.encrypted
+                  && archiveOptions.volumeBytes == 0 && !archiveOptions.perDirectory && archiveOptions.method == "Deflate"))
               && (archiveOptions.method.map(archiveOptions.format.methods.contains) ?? true))
         else { throw InvalidAction.archiveOptions }
         if archive {

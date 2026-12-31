@@ -45,7 +45,7 @@ struct ScheduledFileJob: Codable {
 
     var snapshot: FolioJobSnapshot {
         var job = record.job
-        if job.summary.selectedCount > 1 {
+        if job.summary.selectedCount > 1 && action.archiveOptions.quickZIP != true {
             var failures = 0
             var warnings = 0
             job.items = job.items.filter {

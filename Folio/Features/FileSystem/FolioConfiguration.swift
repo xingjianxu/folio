@@ -1,6 +1,13 @@
 import Foundation
 
 enum FolioConfiguration {
+    static var downloadsDirectory: URL {
+        #if DEBUG
+        if isTesting { return dataDirectory.appending(component: "Downloads", directoryHint: .isDirectory) }
+        #endif
+        return .downloadsDirectory
+    }
+
     static var dataDirectory: URL {
         #if DEBUG
         if let path = ProcessInfo.processInfo.environment["FOLIO_TEST_DATA_DIR"] {

@@ -31,6 +31,7 @@ struct ArchiveSettings {
     var format: ArchiveFormat = .zip
     var method: String?
     var hideNames = false
+    var quickZIP = false
 
     mutating func select(_ newFormat: ArchiveFormat) {
         guard newFormat != format else { return }
@@ -168,6 +169,7 @@ struct ArchivePlan: Identifiable {
             request.archiveOptions.format = settings.format
             request.archiveOptions.method = settings.method
             request.archiveOptions.hideNames = settings.hideNames
+            if settings.quickZIP { request.archiveOptions.quickZIP = true }
             if settings.encrypt && settings.format == .zip &&
                 (password.utf8.count > 99 || !password.utf8.allSatisfy({ (32...126).contains($0) })) {
                 throw ActionFailure.rejected("ZIP 密码请使用 99 个以内的可打印 ASCII 字符。中文密码可使用 7z 格式。")

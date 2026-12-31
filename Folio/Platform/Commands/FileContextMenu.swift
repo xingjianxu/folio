@@ -277,8 +277,18 @@ struct FileMenu {
             item.image = NSImage(systemSymbolName: "star", accessibilityDescription: nil)
             return [item]
         case .openWith: return [openWithMenu()]
-        case .compressFiles:
+        case .quickZIP, .compressFiles:
             guard target.isSource, browser.localFiles != nil, target.urls != nil else { return [] }
+            if action == .quickZIP {
+                // The existing ZIP shortcut uses the pane destination and never copies.
+                let item = ActionItem(action.title, enabled: true) {
+                    guard target.isCurrent else { return }
+                    QuickZIP.shared.start(target.items, in: browser)
+                }
+                item.image = NSImage(systemSymbolName: "doc.zipper", accessibilityDescription: nil)
+                item.toolTip = "将 ZIP 存到下载文件夹并复制到剪贴板"
+                return [item]
+            }
             let menu = NSMenu()
             menu.autoenablesItems = false
             for format in [ArchiveFormat.zip, .seven] {
