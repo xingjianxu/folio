@@ -200,6 +200,42 @@ struct CommandNavigationTests {
         }
     }
 
+    @Test func filteredCommandSelectionSurvivesReopeningWithoutMovingTheOriginalList() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["Original.md", "Report.txt"]) { browser, _ in
+            let ctx = try context(browser)
+            let pane = try #require(ctx.layout?.activePane)
+            let space = try #require(ctx.window?.session.space.id)
+            let history = try #require(browser.localFiles?.context.directoryHistory)
+            let original = try #require(browser.visibleItems.first { $0.name == "Original.md" })
+            let target = try #require(browser.visibleItems.first { $0.name == "Report.txt" })
+            browser.select([original.id], focus: original.id)
+            browser.scrollAnchor = original.id
+            browser.updateFilter("txt")
+            await browser.loadPending(historySpace: space)
+            let session = CommandSession(context: ctx) { $0?() }
+            session.update("Report")
+            session.run(.enter)
+            try await wait { browser.revealID == target.id }
+            #expect(browser.visibleScrollAnchor == target.id)
+            #expect(browser.scrollAnchor == original.id)
+            session.cancel()
+
+            let closed = pane.selectedTab
+            pane.addTab()
+            pane.closeTab(closed.id)
+            pane.reopenClosedTab()
+            let restored = pane.browser
+            await restored.loadPending(historySpace: space)
+            #expect(restored.visibleScrollAnchor == target.id)
+            #expect(restored.selectedIDs == [target.id])
+            restored.updateFilter("")
+            await restored.loadPending(historySpace: space)
+            #expect(restored.visibleScrollAnchor == original.id)
+            #expect(restored.selectedIDs == [original.id])
+            #expect(history.visits(in: space).isEmpty)
+        }
+    }
+
     @Test func revealExpandsOnlyTheSelectedFilesGroups() async throws {
         try await LocalBrowserFixture.withBrowser(files: ["Report.txt", "Other.md"]) { browser, _ in
             let ctx = try context(browser)

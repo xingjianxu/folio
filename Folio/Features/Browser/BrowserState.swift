@@ -892,7 +892,7 @@ final class BrowserState {
             collapsedGroupPaths = collapsedGroupPaths.filter { !snapshot.memberIDs(for: $0).contains(item.id) }
         }
         select([item.id], focus: item.id)
-        scrollAnchor = item.id
+        visibleScrollAnchor = item.id
         revealID = item.id
     }
 
