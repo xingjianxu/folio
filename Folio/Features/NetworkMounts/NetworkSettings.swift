@@ -26,7 +26,7 @@ struct NetworkSettings: View {
             } header: {
                 Text("我的连接 · \(settings.active.name)")
             } footer: {
-                Text("点击连接后，Finder 和终端也可使用挂载目录。退出 Folio 会保留卷。请在断开网络前卸载。")
+                Text("连接后在 Folio 中打开。退出 Folio 会保留网络卷，请在断开网络前卸载。")
             }
             Section("挂载组件") {
                 dependency("SMB · macOS", installed: true)
@@ -34,6 +34,10 @@ struct NetworkSettings: View {
                 dependency("SFTP · sshfs-mac", installed: mounts.tools.sshfs != nil)
                 dependency("FTP · gromgit/fuse/rclone-mac", installed: mounts.tools.rclone != nil)
                 Button("重新检测") { mounts.refresh() }
+                if #available(macOS 26, *), mounts.tools.fuse {
+                    Text("首次挂载 SFTP 或 FTP 时，请在「系统设置 → 通用 → 登录项与扩展 → 文件系统扩展」中启用 macFUSE。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 if !mounts.tools.fuse || mounts.tools.rclone == nil || mounts.tools.sshfs == nil {
                     Text("请用 Homebrew 安装缺少的组件，并在系统设置中启用 macFUSE 文件系统扩展。")
                         .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
@@ -42,6 +46,13 @@ struct NetworkSettings: View {
         }
         .formStyle(.grouped)
         .onAppear { mounts.refresh() }
+        .onChange(of: mounts.addRequested, initial: true) {
+            guard mounts.addRequested else { return }
+            mounts.addRequested = false
+            if !mounts.unreadable, settings.readError == nil, editing == nil {
+                editing = NetworkConnection(profile: settings.active.id)
+            }
+        }
         .sheet(item: $editing) { draft in ConnectionEditor(mounts: mounts, draft: draft) }
         .confirmationDialog("删除这个连接及其已存密码？", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
@@ -55,7 +66,7 @@ struct NetworkSettings: View {
 
     private func dependency(_ name: String, installed: Bool) -> some View {
         LabeledContent(name) {
-            Label(installed ? "可用" : "未安装", systemImage: installed ? "checkmark.circle" : "exclamationmark.triangle")
+            Label(installed ? "已安装" : "未安装", systemImage: installed ? "checkmark.circle" : "exclamationmark.triangle")
                 .foregroundStyle(installed ? Color.secondary : .orange)
         }
     }
@@ -87,7 +98,7 @@ struct NetworkSettings: View {
                         Button("取消") { mounts.cancel(id) }
                     }
                 } else if volume != nil {
-                    Button("打开") { mounts.open(spec) }
+                    Button("打开") { mounts.open(id) }
                     Button("卸载") { mounts.disconnect(spec) }
                 } else {
                     Button(mounts.messages[id] == nil ? "连接" : "重试") { mounts.connect(spec) }
@@ -137,7 +148,7 @@ private struct ConnectionEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("网络连接").font(.headline).padding()
+            Text(mounts.connections.contains { $0.id == draft.id } ? "编辑连接" : "添加远程存储").font(.headline).padding()
             Form {
                 Section {
                     Picker("协议", selection: $draft.kind) {
@@ -145,7 +156,7 @@ private struct ConnectionEditor: View {
                     }.pickerStyle(.segmented)
                     TextField("名称", text: $draft.name, prompt: Text("默认使用主机名"))
                         .accessibilityIdentifier("network-name")
-                    TextField("主机", text: $draft.host, prompt: Text("域名或 IP 地址"))
+                    TextField("主机", text: $draft.host, prompt: Text("域名、IP 或 \(draft.kind.rawValue.lowercased()):// 地址"))
                         .accessibilityIdentifier("network-host")
                     if draft.kind == .smb { discoveryPicker }
                     if draft.kind == .sftp { sshPicker }
@@ -182,7 +193,10 @@ private struct ConnectionEditor: View {
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存") { save() }.keyboardShortcut(.defaultAction).accessibilityIdentifier("network-save")
+                Button("保存") { save(connect: false) }
+                    .keyboardShortcut(.defaultAction).accessibilityIdentifier("network-save")
+                Button("保存并连接") { save(connect: true) }
+                    .accessibilityIdentifier("network-save-connect")
             }.padding()
         }
         .frame(width: 520, height: 610)
@@ -194,6 +208,7 @@ private struct ConnectionEditor: View {
         .onChange(of: draft.host) { password = "" }
         .onChange(of: port) { password = "" }
         .onChange(of: draft.user) { password = "" }
+        .onChange(of: draft.guest) { password = "" }
         .onChange(of: draft.transport) { password = "" }
     }
 
@@ -232,13 +247,16 @@ private struct ConnectionEditor: View {
         }.task { hosts = await Task.detached { SSHHosts.read() }.value }
     }
 
-    private func save() {
+    private func save(connect: Bool) {
         guard port.isEmpty || Int(port) != nil else { failure = "请输入有效端口。"; return }
         draft.port = Int(port)
         saving = true
         Task {
-            do { try await mounts.save(draft, password: password); dismiss() }
-            catch { failure = error.localizedDescription; saving = false }
+            do {
+                let connection = try await mounts.save(draft, password: password)
+                dismiss()
+                if connect { mounts.connect(connection) }
+            } catch { failure = error.localizedDescription; saving = false }
         }
     }
 }

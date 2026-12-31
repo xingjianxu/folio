@@ -78,16 +78,44 @@ struct NetworkConnection: Identifiable, Codable, Equatable {
             host.allSatisfy { $0.isLetter || $0.isNumber || "._-".contains($0) }
     }
 
+    /// Accept a pasted server URL without silently changing protocol, TLS policy
+    /// or a separately entered field. Credentials never belong in the address.
+    private mutating func unpackAddress() throws {
+        guard let prefix = host.range(of: "://") else { return }
+        // Decode the original path once. URLComponents re-escapes existing %20
+        // sequences when the same path also contains unescaped Unicode.
+        let pathStart = host[prefix.upperBound...].firstIndex(of: "/") ?? host.endIndex
+        guard let parts = URLComponents(string: host), let scheme = parts.scheme?.lowercased(),
+              scheme == kind.rawValue.lowercased() || (kind == .ftp && scheme == "ftps" && transport != .plain),
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              var server = parts.host, !server.isEmpty,
+              let path = String(host[pathStart...]).removingPercentEncoding else {
+            throw MountFailure("请检查协议和地址。请在身份验证中填写账号，不要在地址中包含用户名或密码。")
+        }
+        if server.hasPrefix("["), server.hasSuffix("]") { server = String(server.dropFirst().dropLast()) }
+        if let number = parts.port {
+            guard port == nil || port == number else { throw MountFailure("地址中的端口与填写的端口不一致。") }
+            port = number
+        }
+        if !path.isEmpty {
+            let share = kind == .smb ? path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) : path
+            guard directory.isEmpty || directory == share else { throw MountFailure("地址中的路径与填写的共享或目录不一致。") }
+            directory = share
+        }
+        host = server
+    }
+
     func validated() throws -> Self {
         var value = self
         value.host = host.trimmingCharacters(in: .whitespaces)
         value.name = name.trimmingCharacters(in: .whitespaces)
         value.user = user.trimmingCharacters(in: .whitespaces)
+        try value.unpackAddress()
         if value.name.isEmpty { value.name = value.host }
-        guard Self.validHost(value.host), (1...65535).contains(port ?? defaultPort),
-              [name, host, user, directory].allSatisfy({ $0.rangeOfCharacter(from: .controlCharacters) == nil }),
+        guard Self.validHost(value.host), (1...65535).contains(value.port ?? value.defaultPort),
+              [name, host, user, value.host, value.directory].allSatisfy({ $0.rangeOfCharacter(from: .controlCharacters) == nil }),
               !value.name.contains("/"), !value.name.contains(","), value.name.utf8.count <= 100,
-              !directory.split(separator: "/").contains("..") else {
+              !value.directory.split(separator: "/").contains("..") else {
             throw MountFailure("请检查名称、主机、端口和远程路径。主机只填写域名、IP 或 SSH 别名。")
         }
         if kind != .ftp { value.transport = .explicit }
@@ -102,7 +130,7 @@ struct NetworkConnection: Identifiable, Codable, Equatable {
         if kind != .sftp && value.user.contains(":") { throw MountFailure("用户名中不能包含密码。") }
         if kind == .ftp && !value.guest && value.user.isEmpty { throw MountFailure("请填写 FTP 用户名或选择匿名登录。") }
         if kind == .smb {
-            value.directory = directory.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            value.directory = value.directory.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             guard !value.directory.contains("/"), value.smbURL != nil else {
                 throw MountFailure("请输入一个共享名称，或留空以便连接时选择。")
             }

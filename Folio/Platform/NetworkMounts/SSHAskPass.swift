@@ -13,6 +13,7 @@ enum FolioEntry {
             let notice = env["SSH_ASKPASS_PROMPT"] == "none"
             let application = NSApplication.shared
             application.setActivationPolicy(.accessory)
+            application.finishLaunching()
             let alert = NSAlert()
             alert.messageText = confirm ? "确认 SSH 主机指纹" : "SSH 身份验证"
             alert.informativeText = prompt

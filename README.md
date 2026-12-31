@@ -26,13 +26,13 @@ Folio 是用 Swift、SwiftUI 和 AppKit 开发的 macOS 原生文件管理应用
 
 ### 网络连接
 
-从「浏览 → 网络连接…」或「设置 → 网络连接」配置 SMB、FTP/FTPS 和 SFTP。连接成功后，Folio、Finder 和终端使用同一个挂载目录。详见[网络连接与卸载](docs/product-design.md#网络连接与卸载)。
+在侧边栏「位置」点「添加远程存储…」，选择 SMB、SFTP 或 FTP/FTPS，输入主机名或粘贴不含账号和密码的地址，点「保存并连接」。挂载成功后，Folio 直接打开远程目录。也可以从「浏览 → 网络连接…」或「设置 → 网络连接」管理连接。详见[网络连接与卸载](docs/product-design.md#网络连接与卸载)。
 
 SMB 使用 macOS 自带的 NetFS。SFTP 需要 macFUSE 和 SSHFS，FTP 需要 macFUSE 和支持 cmount 的 rclone。按需用 Homebrew 安装，Folio 只检测组件。
 
 ```sh
 brew install --cask macfuse
-brew install --cask sshfs-mac
+brew install gromgit/fuse/sshfs-mac
 brew install gromgit/fuse/rclone-mac
 ```
 

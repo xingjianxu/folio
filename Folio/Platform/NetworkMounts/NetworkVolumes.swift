@@ -68,8 +68,17 @@ enum NetworkVolumes {
         return UUID(uuidString: String(name)) != nil
     }
 
-    static func known(_ url: URL) -> Entry? {
-        let path = url.path
+    private static let mountPrefix = Data((NetworkConnection.mountRoot.path + "/").utf8)
+
+    static func ftpVolume(for path: Data) -> VolumeReceipt? {
+        guard path.starts(with: mountPrefix),
+              let entry = known(String(decoding: path, as: UTF8.self)), entry.connection.kind == .ftp else { return nil }
+        return entry.volume
+    }
+
+    static func known(_ url: URL) -> Entry? { known(url.path) }
+
+    private static func known(_ path: String) -> Entry? {
         let prefix = path.hasPrefix("/Volumes/") ? "/Volumes/" : NetworkConnection.mountRoot.path + "/"
         guard path.hasPrefix(prefix) else { return nil }
         let root = prefix + path.dropFirst(prefix.count).prefix(while: { $0 != "/" })

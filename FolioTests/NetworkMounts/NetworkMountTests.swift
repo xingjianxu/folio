@@ -212,7 +212,7 @@ struct NetworkMountTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let provider = Provider()
         let mounts = NetworkMounts(directory: root, settings: settings, provider: provider,
-                                   volumes: { provider.volumes })
+                                   volumes: { provider.volumes }, route: { _ in })
         let spec = try NetworkConnection(profile: settings.active.id, kind: .sftp, host: "work").validated()
         try await mounts.save(spec, password: nil)
         try Data("changed".utf8).write(to: root.appending(path: "network-connections.json"))
@@ -233,7 +233,7 @@ struct NetworkMountTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let provider = Provider()
         func manager() -> NetworkMounts {
-            NetworkMounts(directory: root, settings: settings, provider: provider, volumes: { provider.volumes })
+            NetworkMounts(directory: root, settings: settings, provider: provider, volumes: { provider.volumes }, route: { _ in })
         }
         let mounts = manager()
         let spec = try NetworkConnection(profile: settings.active.id, kind: .sftp, host: "dev").validated()
@@ -262,5 +262,77 @@ struct NetworkMountTests {
         #expect(NetworkVolumes.known(URL(filePath: spec.mountPath + "-other/doc")) == nil)
         reopened.disconnect(spec)
         #expect(provider.volumes[spec.mountPath] != nil)
+    }
+
+    @Test func savingAloneDoesNotMountAndConnectingRoutesOnlyLiveVolumesToFolio() async throws {
+        let settings = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let provider = Provider()
+        let policy = MainWindowPolicy(defaults: nil)
+        let mounts = NetworkMounts(directory: root, settings: settings, provider: provider,
+                                   volumes: { provider.volumes }, route: { policy.route(.networkVolume($0)) })
+        let connection = try await mounts.save(NetworkConnection(profile: settings.active.id, kind: .sftp, host: " work "),
+                                               password: nil)
+        #expect(connection.name == "work")
+        #expect(provider.count == 0 && policy.pendingMenu == nil)
+        mounts.connect(connection)
+        while mounts.busy(connection.id) { await Task.yield() }
+        let window = try #require(policy.menuWindowRequest)
+        #expect(policy.takeRequest(in: window) == .networkVolume(connection.id))
+        policy.opened(window)
+        mounts.connect(connection)
+        #expect(provider.count == 1)
+        #expect(policy.takeRequest(in: window) == .networkVolume(connection.id))
+        let original = settings.active.id
+        let other = try settings.createProfile(name: "Other")
+        try settings.selectProfile(other)
+        mounts.open(connection.id)
+        #expect(policy.pendingMenu == nil)
+        try settings.selectProfile(original)
+        provider.volumes.removeAll()
+        mounts.open(connection.id)
+        #expect(policy.pendingMenu == nil)
+    }
+
+    @Test func ftpDirectoryIdentityTracksMountAndInodeInsteadOfSyntheticBirthTime() throws {
+        let spec = NetworkConnection(profile: UUID(), kind: .ftp, host: "test", guest: true)
+        let volume = VolumeReceipt(path: spec.mountPath, identity: "one")
+        NetworkVolumes.register(.init(connection: spec, volume: volume))
+        let path = Data((spec.mountPath + "/folder").utf8)
+        var info = stat()
+        info.st_mode = S_IFDIR
+        info.st_ino = 4
+        let original = LocalFiles.identity(info, path: path)
+        let local = Data("/tmp/local".utf8)
+        let localID = LocalFiles.identity(info, path: local)
+        info.st_birthtimespec.tv_sec += 1
+        #expect(LocalFiles.identity(info, path: path) == original)
+        #expect(LocalFiles.identity(info, path: local) != localID)
+        info.st_ino += 1
+        #expect(LocalFiles.identity(info, path: path) != original)
+        info.st_ino -= 1
+        NetworkVolumes.register(.init(connection: spec, volume: .init(path: spec.mountPath, identity: "two")))
+        #expect(LocalFiles.identity(info, path: path) != original)
+    }
+
+    @Test func pastedAddressesKeepProtocolAndRejectCredentialsAndAmbiguousFields() throws {
+        let profile = UUID()
+        let smb = try NetworkConnection(profile: profile, host: "smb://nas.local:1445/共享%20A").validated()
+        #expect(smb.name == "nas.local" && smb.port == 1445 && smb.directory == "共享 A")
+        #expect(try smb.validated() == smb)
+        let sftp = try NetworkConnection(profile: profile, kind: .sftp, host: "sftp://[::1]:22/home").validated()
+        #expect(sftp.host == "::1" && sftp.directory == "/home")
+        let ftp = try NetworkConnection(profile: profile, kind: .ftp, host: "ftps://store/files", user: "me").validated()
+        #expect(ftp.transport == .explicit && ftp.directory == "/files")
+        for address in ["smb://me:secret@nas", "smb://nas/%2e%2e", "smb://nas/dir%00", "sftp://host",
+                        "smb://nas:99999", "smb://nas/share?token=x", "smb://nas/folder/file"] {
+            #expect(throws: MountFailure.self) { try NetworkConnection(profile: profile, host: address).validated() }
+        }
+        #expect(throws: MountFailure.self) {
+            try NetworkConnection(profile: profile, host: "smb://nas:445", port: 999).validated()
+        }
+        #expect(throws: MountFailure.self) {
+            try NetworkConnection(profile: profile, kind: .ftp, host: "ftps://store", guest: true, transport: .plain).validated()
+        }
     }
 }

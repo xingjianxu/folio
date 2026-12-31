@@ -109,6 +109,11 @@ enum LocalFiles {
     }
 
     static func identity(_ info: stat, path: Data) -> String {
+        // rclone synthesizes directory birth time from mtime. Creating a staging
+        // file changes it, even though the parent inode and mount are unchanged.
+        if info.st_mode & S_IFMT == S_IFDIR, let volume = NetworkVolumes.ftpVolume(for: path) {
+            return "\(info.st_dev):\(info.st_ino):\(volume.identity)"
+        }
         let birth = info.st_birthtimespec
         var id = "\(info.st_dev):\(info.st_ino):\(birth.tv_sec * 1_000_000_000 + birth.tv_nsec)"
         if info.st_mode & S_IFMT != S_IFDIR, info.st_nlink > 1 {

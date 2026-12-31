@@ -16,7 +16,7 @@ struct MountTools: Equatable {
         return []
     }
 
-    static let mountError = MountFailure("无法挂载。请检查 macFUSE 和系统设置中的文件系统扩展权限。")
+    static let mountError = MountFailure("无法挂载。请在「系统设置 → 通用 → 登录项与扩展 → 文件系统扩展」中启用 macFUSE，再重试。")
 
     func executable(for kind: NetworkProtocol) throws -> String {
         guard fuse else { throw MountFailure("请安装 macFUSE 并启用文件系统扩展。") }
@@ -88,8 +88,8 @@ struct MountTools: Equatable {
             for _ in 0..<1200 {
                 if VolumeReceipt.current()[path] != nil { return [path] }
                 try Task.checkCancellation()
-                if !process.isRunning && process.terminationStatus != 0 {
-                    throw MountFailure("挂载失败。请检查 SSH 配置、主机指纹、登录信息及 macFUSE 扩展权限。")
+                if !process.isRunning {
+                    throw MountFailure("SFTP 挂载失败。请检查 SSH 配置、主机指纹和登录信息，并确认已在系统设置中启用 macFUSE 文件系统扩展。")
                 }
                 try await Task.sleep(for: .milliseconds(100))
             }

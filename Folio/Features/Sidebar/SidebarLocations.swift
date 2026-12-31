@@ -3,6 +3,7 @@ import SwiftUI
 struct SidebarLocations: View {
     let browser: BrowserState
     @Environment(CommandPresentation.self) private var commands
+    @Environment(\.openSettings) private var openSettings
     @State private var storage = SidebarStorage()
     @State private var revision = 0
     @State private var failure: String?
@@ -32,6 +33,17 @@ struct SidebarLocations: View {
                     action(place) { commands.showsRecent = true }
                 case .internalDisks, .externalDisks, .network, .diskImages, .iCloud, .cloudStorage:
                     if place == .network {
+                        row(place) {
+                            Button {
+                                mounts.addRequested = true
+                                mounts.showSettings = true
+                                openSettings()
+                            } label: {
+                                SidebarPlaceLabel(place: place, title: "添加远程存储…")
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("network-sidebar-add")
+                        }
                         ForEach(mounts.connections) { spec in
                             row(place) {
                                 HStack(spacing: 4) {

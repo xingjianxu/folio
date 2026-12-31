@@ -82,7 +82,9 @@ struct FTPControl {
             try Task.checkCancellation()
             let status = try queue()
             if status.idle { return }
-            guard status.errors == 0 else { throw MountFailure.pending }
+            // rclone keeps a failed upload in the queue while it retries.
+            // Never confirm the write before both the retry and the remote check succeed.
+            guard status.uploads > 0 else { throw MountFailure.pending }
             Thread.sleep(forTimeInterval: 0.2)
         }
         throw MountFailure.pending

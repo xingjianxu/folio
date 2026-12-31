@@ -40,14 +40,17 @@ final class NetworkMounts {
     private(set) var queues = [UUID: FTPControl.Queue]()
     private(set) var tools = MountTools()
     var showSettings = false
-    weak var browser: BrowserState?
+    var addRequested = false
+    private let route: (UUID) -> Void
     var unreadable: Bool { catalog.unreadable }
     var canTerminate: Bool {
         tasks.isEmpty && saving.isEmpty && unsaved.keys.allSatisfy { mounted[$0] == nil }
     }
 
     init(directory: URL, settings: SettingsStore, provider: any NetworkMountProvider = SystemMountProvider(),
-         volumes: @escaping () -> [String: VolumeReceipt] = VolumeReceipt.current) {
+         volumes: @escaping () -> [String: VolumeReceipt] = VolumeReceipt.current,
+         route: @escaping (UUID) -> Void = { MainWindowPolicy.shared.route(.networkVolume($0)) }) {
+        self.route = route
         self.settings = settings
         self.provider = provider
         self.volumes = volumes
@@ -95,7 +98,8 @@ final class NetworkMounts {
         }
     }
 
-    func save(_ draft: NetworkConnection, password: String?) async throws {
+    @discardableResult
+    func save(_ draft: NetworkConnection, password: String?) async throws -> NetworkConnection {
         var spec = try draft.validated()
         try checkEditable(spec)
         guard !connections.contains(where: { $0.id != spec.id && $0.name == spec.name }) else {
@@ -118,6 +122,7 @@ final class NetworkMounts {
         if spec.usesPassword, let password, !password.isEmpty {
             try await ProfileCredentials.shared.save(Data(password.utf8), for: spec.account)
         }
+        return spec
     }
 
     func remove(_ spec: NetworkConnection, passwordOnly: Bool = false) async throws {
@@ -130,19 +135,27 @@ final class NetworkMounts {
         messages[spec.id] = nil
     }
 
-    func open(_ spec: NetworkConnection, in target: BrowserState? = nil) {
+    /// Settings can outlive every browser window. Route only the connection ID,
+    /// then recheck its profile and mounted volume in the receiving window.
+    func open(_ id: UUID, in browser: BrowserState? = nil) {
         refresh()
-        guard let url = mounted[spec.id]?.url else { return }
-        if let browser = target ?? browser, let destination = browser.initialLocation?.replacingPath(LocalFiles.path(of: url)) {
-            _ = browser.navigate(to: destination)
-        } else { NSWorkspace.shared.open(url) }
+        guard connections.contains(where: { $0.id == id }), let volume = mounted[id] else { return }
+        guard let browser else {
+            route(id)
+            return
+        }
+        let root = browser.initialLocation ?? BrowserLocation(FolioContext.shared.initialLocation)
+        if let destination = root.replacingPath(LocalFiles.path(of: volume.url)) {
+            browser.navigate(to: destination)
+        }
     }
 
     func connect(_ spec: NetworkConnection, in target: BrowserState? = nil) {
         refresh()
         guard !busy(spec.id), connections.contains(spec) else { return }
-        if mounted[spec.id] != nil { open(spec, in: target); return }
+        if mounted[spec.id] != nil { open(spec.id, in: target); return }
         messages[spec.id] = nil
+        let fromSettings = target == nil
         tasks[spec.id] = Task { [weak target] in
             defer { tasks[spec.id] = nil }
             do {
@@ -168,7 +181,7 @@ final class NetworkMounts {
                     messages[spec.id] = "已连接，但未能保存卷信息。请在退出 Folio 前卸载并检查连接文件。"
                 }
                 refresh()
-                if let target, connections.contains(spec) { open(spec, in: target) }
+                if !Task.isCancelled, fromSettings || target != nil { open(spec.id, in: target) }
             } catch is CancellationError {
             } catch { messages[spec.id] = error.localizedDescription }
         }

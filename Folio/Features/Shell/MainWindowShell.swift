@@ -301,7 +301,6 @@ struct MainWindowShell: View {
                 openWindow(id: MainWindowScene.id, value: MainWindowPolicy.shared.windowToOpen())
             case .closeWindow: NSApp.keyWindow?.performClose(nil)
             case .networkConnections:
-                FolioContext.shared.network.browser = workspace.browser
                 FolioContext.shared.network.showSettings = true
                 openSettings()
             case .settings: openSettings()
