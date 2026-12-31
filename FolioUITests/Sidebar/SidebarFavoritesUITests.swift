@@ -100,7 +100,8 @@ final class SidebarFavoritesUITests: XCTestCase {
         favorite.click()
         let draft = window.outlineRows.staticTexts["Draft.txt"]
         XCTAssertTrue(draft.waitForExistence(timeout: 5), window.debugDescription)
-        XCTAssertEqual(favorite.value as? String, "已选中")
+        XCTAssertFalse(favorite.isSelected)
+        XCTAssertEqual(favorite.value as? String ?? "", "")
         captureWindow(window, named: "T084 重启并恢复权限后一键打开目录")
         favorite.rightClick()
         app.menuItems["从收藏夹移除"].click()

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @MainActor
@@ -16,6 +17,86 @@ final class FavoriteViewsUITests: XCTestCase {
         field.typeText(name)
         app.buttons["保存"].click()
         XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+    }
+
+    func testOnlyToolbarAndQuickFavoritesHighlightOnHover() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.directory.appending(path: "Artwork")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data().write(to: folder.appending(path: "Draft.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let artwork = window.outlineRows.staticTexts["Artwork"]
+        XCTAssertTrue(artwork.waitForExistence(timeout: 8))
+        window.menuButtons["favorite.add"].click()
+        app.menuItems["收藏当前目录"].click()
+        artwork.rightClick()
+        app.menuItems["收藏"].click()
+        for name in ["Fixture", "Artwork"] {
+            let favorite = row(name, in: window)
+            XCTAssertTrue(favorite.waitForExistence(timeout: 3))
+            for action in ["显示在标题栏", "显示在快速收藏"] {
+                favorite.rightClick()
+                app.menuItems[action].click()
+            }
+        }
+
+        // Sample the background above the label, away from icons and rounded corners.
+        func brightness(_ item: XCUIElement) throws -> CGFloat {
+            let image = try XCTUnwrap(NSBitmapImageRep(data: item.screenshot().pngRepresentation))
+            let color = image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 10)
+            return try XCTUnwrap(color?.usingColorSpace(.sRGB)).brightnessComponent
+        }
+
+        func checkHover(at surface: String, highlights: Bool) throws {
+            let current = row("Fixture", at: surface, in: window)
+            let other = row("Artwork", at: surface, in: window)
+            XCTAssertTrue(current.waitForExistence(timeout: 3))
+            XCTAssertFalse(current.isSelected)
+            XCTAssertEqual(current.value as? String ?? "", "")
+            func hover(_ item: XCUIElement, from normal: CGFloat) throws {
+                item.hover()
+                let change = abs(try brightness(item) - normal)
+                if highlights {
+                    XCTAssertGreaterThan(change, 0.03, surface)
+                } else {
+                    XCTAssertLessThan(change, 0.02, surface)
+                }
+                XCTAssertFalse(item.isSelected)
+            }
+            let normal = try brightness(current)
+            let otherNormal = try brightness(other)
+            try hover(current, from: normal)
+            try hover(other, from: otherNormal)
+            XCTAssertEqual(try brightness(current), normal, accuracy: 0.02, surface)
+        }
+
+        artwork.hover()
+        try checkHover(at: "row", highlights: false)
+        try checkHover(at: "toolbar", highlights: true)
+        let quick = row("Artwork", at: "floating", in: window)
+        func openQuickFavorites() {
+            window.toolbars.descendants(matching: .any)["viewOptions"].firstMatch.click()
+            app.menuItems["快速收藏"].click()
+            XCTAssertTrue(quick.waitForExistence(timeout: 3))
+        }
+        openQuickFavorites()
+        let before = try brightness(quick)
+        try checkHover(at: "floating", highlights: true)
+        quick.click()
+        XCTAssertTrue(window.outlineRows.staticTexts["Draft.txt"].waitForExistence(timeout: 4))
+        XCTAssertFalse(quick.exists)
+        openQuickFavorites()
+        XCTAssertEqual(try brightness(quick), before, accuracy: 0.02)
+        XCTAssertEqual(quick.value as? String ?? "", "")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(quick.waitForNonExistence(timeout: 3))
+        row("Fixture", in: window).click()
+        XCTAssertTrue(artwork.waitForExistence(timeout: 4))
     }
 
     func testGroupProjectionsReorderAndOpenCollection() throws {
@@ -104,7 +185,8 @@ final class FavoriteViewsUITests: XCTestCase {
         quickAlbum.click()
         XCTAssertTrue(rule.waitForExistence(timeout: 5), window.debugDescription)
         XCTAssertFalse(quick.exists)
-        XCTAssertEqual(album.value as? String, "已选中")
+        XCTAssertFalse(album.isSelected)
+        XCTAssertEqual(album.value as? String ?? "", "")
     }
 
     func testDirectoryViewRestoresFilterAndRejectsSameNameReplacement() throws {
@@ -135,7 +217,8 @@ final class FavoriteViewsUITests: XCTestCase {
         favorite.click()
         XCTAssertTrue(notes.waitForNonExistence(timeout: 5))
         XCTAssertTrue(report.exists)
-        XCTAssertEqual(favorite.value as? String, "已选中")
+        XCTAssertFalse(favorite.isSelected)
+        XCTAssertEqual(favorite.value as? String ?? "", "")
         captureWindow(window, named: "T254 收藏恢复目录命名视图的筛选")
         window.menuButtons["browserViewMenu"].click()
         app.menuItems["删除视图…"].click()
