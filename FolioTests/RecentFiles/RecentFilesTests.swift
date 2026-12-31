@@ -142,6 +142,7 @@ struct RecentFilesTests {
             #expect(browser.tabTitle == "最近使用")
             #expect(!BrowserNameCommand.newFolder.isAvailable(in: browser))
             #expect(!BrowserNameCommand.newFile.isAvailable(in: browser))
+            #expect(!BrowserNameCommand.newClipboardFile.isAvailable(in: browser))
             #expect(browser.currentLocation?.nativeDirectoryPath == nil)
             let item = try #require(browser.visibleItems.last)
             let target = try #require(item.resource)

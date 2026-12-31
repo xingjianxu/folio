@@ -28,7 +28,7 @@ struct StaticTemplate: Codable, Identifiable, Equatable {
         switch command {
         case .newFile: return source.location.address.local.kind == .file
         case .newFolder: return source.location.address.local.kind == .directory
-        case .rename: return false
+        case .rename, .newClipboardFile: return false
         }
     }
 }

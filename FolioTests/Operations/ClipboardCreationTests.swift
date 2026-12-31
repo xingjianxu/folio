@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import Testing
+import UniformTypeIdentifiers
 @testable import Folio
 
 @MainActor
@@ -55,6 +56,8 @@ struct ClipboardCreationTests {
         #expect(board.writeObjects([item]))
         var clipboard = try CreationPasteboard.read(board)
         #expect(clipboard.formats == [.text, .markdown, .png])
+        #expect(clipboard.format == .png)
+        clipboard.select(.text)
         #expect(clipboard.bytes == Data("alternative".utf8))
         clipboard.select(.png)
         let draft = CreationDraft(name: "Color", clipboard: clipboard)
@@ -66,6 +69,107 @@ struct ClipboardCreationTests {
         var actual = [Int](repeating: 0, count: decoded.samplesPerPixel)
         decoded.getPixel(&actual, atX: 0, y: 0)
         #expect(actual == pixel)
+    }
+
+    @Test func recognizesStructuredTextAndKeepsOriginalBytesAndUserNames() throws {
+        for text in [##"{"title":"# not a heading,]", "items": [1,2]}"##, " \r\n[1, 2, 3]\n"] {
+            let file = try ClipboardFile(text: text, png: nil)
+            #expect(file.format == .json && file.formats.contains(.text))
+            var draft = CreationDraft()
+            draft.useClipboard(file)
+            #expect(!draft.name.isEmpty)
+            let request = try draft.action(for: .newClipboardFile, in: folder).request(in: "fixture")
+            #expect(request.name == file.suggestedName + ".json")
+            #expect(request.initialContent == Data(text.utf8))
+            draft.useClipboard(nil)
+            #expect(draft.name.isEmpty)
+            #expect(throws: ActionFailure.self) { try draft.action(for: .newClipboardFile, in: folder) }
+        }
+        let source = "## ../项目/计划:第一期\r\n- [x] 完成"
+        let file = try ClipboardFile(text: source, png: nil)
+        #expect(file.format == .markdown && file.bytes == Data(source.utf8))
+        #expect(file.suggestedName == "-项目-计划-第一期")
+        var draft = CreationDraft(name: "Custom")
+        draft.useClipboard(file)
+        #expect(try draft.paths() == ["Custom.md"])
+        draft.clipboard?.select(.text)
+        #expect(try draft.paths() == ["Custom.txt"])
+        draft.useClipboard(nil)
+        #expect(draft.name == "Custom")
+        for text in ["- 项目", "正文 **强调**", "[链接](https://example.com)", "```swift\nlet a = 1\n```",
+                     "| Name | Age |\n| --- | --- |\n| Ann | 3 |"] {
+            #expect(try ClipboardFile(text: text, png: nil).format == .markdown)
+        }
+    }
+
+    @Test func tablesPreserveCSVAndConvertQuotedTabularDataWithoutTruncation() throws {
+        let csv = "名字,备注,数量\r\n甲,\"a,\"\"b\"\"\n新行\",2\r\n"
+        let original = try ClipboardFile(text: csv, png: nil)
+        #expect(original.format == .csv && original.bytes == Data(csv.utf8))
+        let tsv = "名字\t备注\t数量\r\n甲\ta,\"b\"\t2\r\n乙\t\"多行\n含\t制表符\"\t\r\n"
+        let converted = "名字,备注,数量\r\n甲,\"a,\"\"b\"\"\",2\r\n乙,\"多行\n含\t制表符\",\r\n"
+        var file = try ClipboardFile(text: tsv, png: nil)
+        #expect(file.format == .csv && file.bytes == Data(converted.utf8))
+        file.select(.text)
+        #expect(file.bytes == Data(tsv.utf8))
+        let many = String(repeating: "a\tb\n", count: 5000)
+        #expect(try ClipboardFile(text: many, png: nil).bytes == Data(many.replacingOccurrences(of: "\t", with: ",").utf8))
+    }
+
+    @Test func webLinksUsePropertyListsAndTextAlternativesStayFrozen() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let link = "https://example.com/a?x=1&y=2#part"
+        for type in [NSPasteboard.PasteboardType.URL, .string] {
+            board.clearContents()
+            #expect(board.setString(link, forType: type))
+            #expect(CreationPasteboard.supports(board))
+            var draft = CreationDraft()
+            draft.useClipboard(try CreationPasteboard.read(board))
+            board.clearContents()
+            let request = try draft.action(for: .newClipboardFile, in: folder).request(in: "fixture")
+            #expect(request.name == "example.com.webloc")
+            let plist = try PropertyListSerialization.propertyList(from: request.initialContent, format: nil)
+            #expect(plist as? [String: String] == ["URL": link])
+            draft.clipboard?.select(.text)
+            #expect(draft.clipboard?.bytes == Data(link.utf8))
+        }
+    }
+
+    @Test func nativeTextTypesAndMultipleItemsRespectPasteboardBoundaries() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let examples: [(String, String, ClipboardFile.Format)] = [
+            (UTType.json.identifier, "{\"count\": 1}", .json),
+            (UTType.commaSeparatedText.identifier, "Name,Count\nA,1", .csv),
+            (UTType.tabSeparatedText.identifier, "Name\tCount\nA\t1", .csv),
+            ("net.daringfireball.markdown", "没有标记的段落", .markdown)
+        ]
+        for (id, text, format) in examples {
+            board.clearContents()
+            #expect(board.setData(Data(text.utf8), forType: .init(id)))
+            #expect(try CreationPasteboard.read(board).format == format)
+        }
+        let items = ["A", "B"].map { value in
+            let item = NSPasteboardItem()
+            item.setString(value, forType: .string)
+            return item
+        }
+        board.clearContents()
+        #expect(board.writeObjects(items))
+        #expect(!CreationPasteboard.supports(board))
+        #expect(throws: ActionFailure.self) { try CreationPasteboard.read(board) }
+    }
+
+    @Test func ambiguousOrInvalidInputStaysPlainText() throws {
+        for text in ["普通文本", "file:///tmp/name", "https://", "javascript:alert(0)", "https://a.com more",
+                     "https://a.com\nhttps://b.com", "{bad}", "[1, ]", "https://.", "https://a%20b.com", "2026", "hello, world", "a,b\n1,2,3",
+                     "x,y\n\"open,1", "a\tb\nmissing"] {
+            let file = try ClipboardFile(text: text, png: nil)
+            #expect(file.format == .text, "\(text)")
+            #expect(file.bytes == Data(text.utf8))
+            #expect(file.formats == [.text, .markdown])
+        }
     }
 
     @Test func emptyUnsupportedOrFileRepresentationsDoNotSupplyContent() throws {

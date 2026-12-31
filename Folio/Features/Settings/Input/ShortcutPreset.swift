@@ -21,7 +21,8 @@ enum ShortcutPreset {
         .init(.window(.favoriteSelection), [.init("d", modifiers: [.shift, .command])])
     ]
 
-    static let migrated = [rename] + terminal + [itemPin] + favorites
+    static let newClipboardFile = ShortcutBinding(.name(.newClipboardFile), ShortcutNotation.parse("⌃⌘N")!)
+    static let migrated = [rename] + terminal + [itemPin] + favorites + [newClipboardFile]
 
     static let defaults: [ShortcutBinding] = {
         let table: [(BrowserCommand, String)] = [

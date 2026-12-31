@@ -50,6 +50,7 @@ struct BrowserCommands: Commands {
             Divider()
             button(.name(.newFolder))
             button(.name(.newFile))
+            button(.name(.newClipboardFile))
             button(.name(.rename))
             button(.delete)
             Divider()
