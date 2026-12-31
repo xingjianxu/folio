@@ -8,6 +8,19 @@ struct BrowserNameSheet: View {
     var body: some View {
         if let report = edit.moveReport {
             GroupMoveReport(job: report) { browser.nameEdit = nil }
+        } else if edit.command == .newClipboardFile && edit.draft.clipboard == nil {
+            VStack(alignment: .leading, spacing: FolioVisualStyle.Spacing.large) {
+                Label(edit.command.title, systemImage: edit.command.symbol).font(.headline)
+                Text(edit.message ?? "请先复制文本、网页链接或图片。")
+                    .accessibilityIdentifier("clipboardError")
+                HStack {
+                    Spacer()
+                    Button("取消") { browser.nameEdit = nil }.keyboardShortcut(.cancelAction)
+                    Button("重新读取") { edit.readClipboard() }.keyboardShortcut(.defaultAction)
+                }
+            }
+            .frame(width: 360)
+            .padding(20)
         } else {
             form
         }
@@ -22,10 +35,12 @@ struct BrowserNameSheet: View {
                 Label(edit.command.title, systemImage: edit.command.symbol)
                     .font(.headline)
                 Spacer()
-                Toggle("多级 / 批量", isOn: $edit.draft.isBatch)
-                    .accessibilityIdentifier("batchCreation")
-                    .disabled(edit.isSubmitting || recovering || copying || edit.draft.moveSelection ||
-                              edit.draft.clipboard != nil || edit.draft.lines.count > 1)
+                if edit.command != .newClipboardFile {
+                    Toggle("多级 / 批量", isOn: $edit.draft.isBatch)
+                        .accessibilityIdentifier("batchCreation")
+                        .disabled(edit.isSubmitting || recovering || copying || edit.draft.moveSelection ||
+                                  edit.draft.clipboard != nil || edit.draft.lines.count > 1)
+                }
             }
             VStack(alignment: .leading, spacing: FolioVisualStyle.Spacing.medium) {
                 if batch {
@@ -54,9 +69,11 @@ struct BrowserNameSheet: View {
                         .disabled(problem != nil)
                         .help(problem ?? selection.items.map(\.name).joined(separator: "\n"))
                 }
-                if edit.command == .newFile && !copying {
+                if (edit.command == .newFile || edit.command == .newClipboardFile) && !copying {
                     #if os(macOS)
-                    if !batch { ClipboardCreationOptions(draft: $edit.draft) }
+                    if !batch {
+                        ClipboardCreationOptions(draft: $edit.draft, required: edit.command == .newClipboardFile)
+                    }
                     #endif
                     if edit.draft.clipboard == nil {
                         TextField("扩展名（可选，例如 txt）", text: $edit.draft.fileExtension)

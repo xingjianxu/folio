@@ -25,6 +25,36 @@ struct MenuShortcutTests {
                         listHasFocus: focused).makeMenu(settings: .init())
     }
 
+    @Test func clipboardCreationHintsFollowWritableDirectoryAndCurrentBinding() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, _ in
+            let context = context(browser)
+            let command = BrowserCommand.name(.newClipboardFile)
+            let title = "从剪贴板新建文件…"
+            let item = try #require(browser.visibleItems.first { $0.name == "A.txt" })
+            browser.select([item.id])
+            #expect(CommandResult.search(">剪贴板", in: context).contains { $0.id == command })
+            let blank = try #require(menu(nil, in: context).item(withTitle: title))
+            #expect(blank.isEnabled && blank.keyEquivalent == "n")
+            #expect(blank.keyEquivalentModifierMask == [.control, .command])
+            #expect(try menu(item, in: context).item(withTitle: title) == nil)
+            var profile = SettingsProfile()
+            let changed = ShortcutBinding(command, [.init("j")])
+            try profile.set(.shortcuts(.init(rows: [changed])), for: .shortcuts)
+            #expect(try menu(nil, in: context, profile: profile).item(withTitle: title)?.keyEquivalent == "j")
+            try profile.set(.flag(false), for: .menuShortcuts)
+            #expect(try menu(nil, in: context, profile: profile).item(withTitle: title)?.keyEquivalent == "")
+            #expect(profile.shortcut(for: command) == changed.keys.first)
+            let layout = try #require(context.layout)
+            layout.toggleSplit()
+            try #require(layout.activePane.browser !== browser)
+            let active = CommandContext(layout: layout, presentation: CommandPresentation())
+            let target = try #require(ContextMenuTarget(browser: browser, item: nil, layout: layout, presentation: nil))
+            let inactive = FileMenu(target: target, preview: nil, shortcuts: MenuShortcuts(context: active, profile: .init()))
+            #expect(inactive.makeMenu(settings: .init()).item(withTitle: title)?.keyEquivalent == "")
+            #expect(browser.nameEdit == nil)
+        }
+    }
+
     @Test func selectedAndUnselectedRowsReflectTheKeyboardSelection() async throws {
         try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.txt"]) { browser, _ in
             let context = context(browser)

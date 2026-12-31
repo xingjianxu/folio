@@ -2,12 +2,13 @@ import Foundation
 import Observation
 
 enum BrowserNameCommand: CaseIterable {
-    case newFolder, newFile, rename
+    case newFolder, newFile, newClipboardFile, rename
 
     var title: String {
         switch self {
         case .newFolder: "新建文件夹"
         case .newFile: "新建文件"
+        case .newClipboardFile: "从剪贴板新建文件"
         case .rename: "重命名"
         }
     }
@@ -16,6 +17,7 @@ enum BrowserNameCommand: CaseIterable {
         switch self {
         case .newFolder: "folder.badge.plus"
         case .newFile: "doc.badge.plus"
+        case .newClipboardFile: "doc.on.clipboard"
         case .rename: "pencil"
         }
     }
@@ -30,15 +32,18 @@ enum BrowserNameCommand: CaseIterable {
             item.resource?.capabilities.delete == true
     }
 
+    @MainActor
     func begin(in browser: BrowserState, includeSelection: Bool = true) {
         guard isAvailable(in: browser), let directory = browser.directory else { return }
         let selection = self == .newFolder && includeSelection && browser.selectionIsCurrent && !browser.selectedIDs.isEmpty
             ? directory.resource.map { TransferSelection.capture(in: browser, origin: $0) } : nil
-        let single = self == .rename || (includeSelection && browser.selectedIDs.count == 1)
+        let single = self == .rename || (includeSelection && self != .newClipboardFile && browser.selectedIDs.count == 1)
         let item = single ? browser.selectedItems.first : nil
         let parent = self == .rename && browser.outlineActive ? item.flatMap { browser.parentDirectory(of: $0) } : nil
-        browser.nameEdit = BrowserNameEdit(command: self, directory: directory, selection: selection,
-                                           item: item, parent: parent)
+        let edit = BrowserNameEdit(command: self, directory: directory, selection: selection,
+                                   item: item, parent: parent)
+        if self == .newClipboardFile { edit.readClipboard() }
+        browser.nameEdit = edit
         if self == .rename { browser.revealID = item?.id }
     }
 }
@@ -83,6 +88,12 @@ final class BrowserNameEdit: Identifiable {
         self.item = command == .rename ? item : nil
         templateCandidate = command == .rename ? nil : item.flatMap(StaticTemplate.init)
         name = self.item?.fileName ?? ""
+    }
+
+    @MainActor
+    func readClipboard() {
+        do { draft.useClipboard(try CreationPasteboard.read(.general)) }
+        catch { message = error.localizedDescription }
     }
 
     @MainActor
@@ -138,7 +149,7 @@ final class BrowserNameEdit: Identifiable {
             return .moveToNewDirectory(selection.items, name: name, in: location)
         }
         switch command {
-        case .newFolder, .newFile: return try draft.action(for: command, in: location)
+        case .newFolder, .newFile, .newClipboardFile: return try draft.action(for: command, in: location)
         case .rename:
             guard let item, browser.selectionIsCurrent, browser.selectedIDs == [item.id],
                   parent == nil || browser.parentDirectory(of: item)?.id == parent?.id,

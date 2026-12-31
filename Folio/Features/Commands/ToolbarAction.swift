@@ -5,7 +5,7 @@ enum ToolbarAction: String, Codable, CaseIterable {
     case back, forward, parent, commandCenter, fullSearch
     case reverseSort, sortGroup, hiddenItems, quickFind, resetSort
     case split, switchPane, inspector
-    case open, newFolder, newFile, rename, delete
+    case open, newFolder, newFile, newClipboardFile, rename, delete
     case selectAll, clearSelection, invert
     case copy, move, link, collect, shelf, shelfPanel, history, undo
 
@@ -27,6 +27,7 @@ enum ToolbarAction: String, Codable, CaseIterable {
         case .open: .open
         case .newFolder: .name(.newFolder)
         case .newFile: .name(.newFile)
+        case .newClipboardFile: .name(.newClipboardFile)
         case .rename: .name(.rename)
         case .delete: .delete
         case .selectAll: .selectAll
