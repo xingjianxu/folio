@@ -12,6 +12,7 @@ final class FolioApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        CommandLineInstaller.checkAtLaunch()
         MacInbox.shared.start()
         MenuBarConfiguration.startIfEnabled()
         if !FolioConfiguration.usesSamples {
