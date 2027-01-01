@@ -10,7 +10,43 @@ extension BrowserState {
     }
 }
 
-/// Keep partial chords local to their window. Native menu equivalents still go to AppKit.
+extension NSEvent {
+    // AppKit may interpret a different physical key as ⌘W on another layout.
+    // Consult its character only to prevent performClose: after an unhandled event.
+    var wouldCloseBrowserWindow: Bool {
+        let flags = modifierFlags.intersection([.command, .option, .control, .function])
+        return flags == .command && (keyCode == kVK_ANSI_W || charactersIgnoringModifiers?.lowercased() == "w")
+    }
+}
+
+extension CommandContext {
+    // These menu bindings are reserved, so they never participate in configurable sequences.
+    func handleMenuShortcut(_ key: KeyboardShortcut, repeated: Bool) -> Bool {
+        guard focus == .browser, allowsShortcutInput else { return false }
+        if let binding = ShortcutPreset.native.first(where: { $0.keys == [key] }),
+           case let .window(action, _) = binding.command {
+            if repeated { return true }
+            if action == .settings {
+                guard let window else { return false }
+                window.present(.settings)
+                return true
+            }
+            return action.sendClipboardAction()
+        }
+        if key.modifiers == [.control, .command], acceptsCommands, let spaces {
+            let title = ShortcutNotation.title(key)
+            guard SpaceConfiguration.shortcuts.contains(title),
+                  let space = spaces.store.spaces.first(where: { $0.effectiveShortcut == title }) else { return false }
+            if !repeated, space.id != spaces.session.space.id {
+                BrowserCommand.activateSpace(space.id).perform(in: self)
+            }
+            return true
+        }
+        return false
+    }
+}
+
+/// Keep partial chords local to their window. Leave editing and marked text to the first responder.
 struct ShortcutInput: NSViewRepresentable {
     let commands: CommandContext
     let profile: SettingsProfile
@@ -40,19 +76,12 @@ struct ShortcutInput: NSViewRepresentable {
                 host.cancel()
                 return event
             }
-            let key = event.shortcut
-            let terminalDefaultKey = event.terminalDefaultShortcut
-            guard key != nil || terminalDefaultKey != nil else {
+            if let key = event.shortcut {
+                if host.receive(key, repeated: event.isARepeat) { return nil }
+            } else {
                 host.cancel()
-                return event
             }
-            if host.receive(key, terminalDefaultKey: terminalDefaultKey, repeated: event.isARepeat) { return nil }
-            // Even when the tab command is disabled or unbound, never let
-            // AppKit reinterpret the browser's ⌘W as performClose:.
-            if key == KeyboardShortcut("w") || key == KeyboardShortcut("w", modifiers: [.command, .shift]) {
-                return nil
-            }
-            return event
+            return event.wouldCloseBrowserWindow ? nil : event
         }
         let center = NotificationCenter.default
         center.addObserver(host, selector: #selector(Host.resigning), name: NSApplication.willResignActiveNotification,
@@ -105,28 +134,26 @@ struct ShortcutInput: NSViewRepresentable {
             return MenuShortcuts(context: source.commands, profile: source.profile)
         }
 
-        func receive(_ key: KeyboardShortcut?, terminalDefaultKey: KeyboardShortcut? = nil, repeated: Bool = false) -> Bool {
+        func receive(_ key: KeyboardShortcut, repeated: Bool = false) -> Bool {
             if let window, let source, window.attachedSheet == nil, !window.isSheet,
                let terminal = window.firstResponder as? TerminalScreen {
                 var context = source.commands
                 context.focus = .terminal
-                return resolver?.handle(key, terminalDefaultKey: terminalDefaultKey, in: context,
-                                        composing: terminal.hasMarkedText(), repeated: repeated) == true
+                return resolver?.handle(key, in: context, composing: terminal.hasMarkedText(), repeated: repeated) == true
             }
             guard acceptsKeys, let source else {
                 cancel()
                 return false
             }
-            if let key, source.commands.browser.reservesSpace(key) {
+            if source.commands.browser.reservesSpace(key) {
                 cancel()
                 return false
             }
-            if repeated && resolver?.bindings.contains(where: {
-                $0.matchesSingle(key, terminalDefaultKey: terminalDefaultKey) && $0.matches(source.commands)
-            }) == true {
+            if repeated && resolver?.bindings.contains(where: { $0.keys == [key] && $0.matches(source.commands) }) == true {
                 return true
             }
-            return resolver?.handle(key, terminalDefaultKey: terminalDefaultKey, in: source.commands, repeated: repeated) == true
+            if resolver?.handle(key, in: source.commands, repeated: repeated) == true { return true }
+            return source.commands.handleMenuShortcut(key, repeated: repeated)
         }
 
         // Only the last key browser window can own the opt-in system shortcut.
@@ -174,47 +201,4 @@ struct ShortcutInput: NSViewRepresentable {
     }
 }
 
-extension NSEvent {
-    // Layout translation strips function-key identities. Resolve them before unshifting punctuation.
-    private static let specialKeys: [Int: KeyEquivalent] = {
-        var result: [Int: KeyEquivalent] = [
-            kVK_Return: .return, kVK_Tab: .tab, kVK_Space: .space, kVK_Delete: .delete, kVK_ForwardDelete: .deleteForward, kVK_LeftArrow: .leftArrow,
-            kVK_RightArrow: .rightArrow, kVK_DownArrow: .downArrow, kVK_UpArrow: .upArrow
-        ]
-        let functionKeys = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
-                            kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20]
-        for (index, code) in functionKeys.enumerated() {
-            result[code] = KeyEquivalent(Character(UnicodeScalar(0xF704 + index)!))
-        }
-        return result
-    }()
-
-    var terminalDefaultShortcut: KeyboardShortcut? {
-        guard keyCode == kVK_ANSI_Grave, !modifierFlags.contains(.function) else { return nil }
-        let key = KeyboardShortcut("`", modifiers: shortcutModifiers)
-        return ShortcutPreset.terminal.contains { $0.keys.first == key } ? key : nil
-    }
-
-    var shortcut: KeyboardShortcut? {
-        let key: Character
-        if let special = Self.specialKeys[Int(keyCode)] {
-            key = special.character
-        } else if modifierFlags.contains(.function) {
-            return nil
-        } else if let c = characters(byApplyingModifiers: [])?.lowercased().first ??
-                    charactersIgnoringModifiers?.lowercased().first {
-            key = c
-        } else { return nil }
-        return KeyboardShortcut(KeyEquivalent(key), modifiers: shortcutModifiers)
-    }
-
-    private var shortcutModifiers: SwiftUI.EventModifiers {
-        var modifiers: SwiftUI.EventModifiers = []
-        if modifierFlags.contains(.command) { modifiers.insert(.command) }
-        if modifierFlags.contains(.control) { modifiers.insert(.control) }
-        if modifierFlags.contains(.option) { modifiers.insert(.option) }
-        if modifierFlags.contains(.shift) { modifiers.insert(.shift) }
-        return modifiers
-    }
-}
 #endif

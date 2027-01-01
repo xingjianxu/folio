@@ -35,7 +35,7 @@ struct ShortcutSettingsView: View {
         guard let id = command.targetID else { return nil }
         return targets(for: command).first { $0.id == id }?.title
     }
-    private var rows: [ShortcutBinding] { store.active.shortcuts }
+    private var rows: [ShortcutBinding] { store.active.shortcutOverrides.rows }
     private var draft: ShortcutBinding? {
         guard let keys = ShortcutNotation.parse(text), let command = action.targeting(targetID) else { return nil }
         return .init(command, keys, scope: scope)
@@ -57,6 +57,7 @@ struct ShortcutSettingsView: View {
         if text.isEmpty { return nil }
         guard let draft else { return "请输入 1–4 个按键，用空格分隔。例如 cmd+k 或 opt+cmd+j r。" }
         if draft.command.targetID != nil && targetName(draft.command) == nil { return "目标失效，请重新选择。" }
+        if draft.needsRecording { return "无法确定符号对应的物理键。请录制按键，或写出 Shift 和美式键名。" }
         if let key = draft.keys.first(where: occupied.contains) {
             return "系统已占用“\(ShortcutNotation.title(key))”，请换一个键位。"
         }
@@ -156,6 +157,8 @@ struct ShortcutSettingsView: View {
             lines.append("重新分配 \(replacements.count) 个键位，包括 " + replacements.prefix(4).map(\.keyTitle).joined(separator: "、"))
         }
         if !missing.isEmpty { lines.append("当前有 \(missing.count) 个目标不可用，对应键位将停用。") }
+        let legacy = archive.rows.filter(\.needsRecording)
+        if !legacy.isEmpty { lines.append("有 \(legacy.count) 个旧键位需重新录制，原绑定将保留。") }
         return lines.joined(separator: "\n")
     }
 
@@ -230,8 +233,10 @@ struct ShortcutSettingsView: View {
                     } else if !row.keyTitle.localizedStandardContains(search) { continue }
                 }
                 let managed = row?.scope == .system || SpaceConfiguration.shortcuts.contains(row?.keyTitle ?? "")
-                result.append(Item(command: command, binding: row, title: title + (conflict ? " · 系统冲突" : ""), changed: changed,
-                                   unavailable: missing || conflict, managed: managed))
+                let needsRecording = row?.needsRecording == true
+                let status = needsRecording ? " · 需重新录制" : (conflict ? " · 系统冲突" : "")
+                result.append(Item(command: command, binding: row, title: title + status, changed: changed,
+                                   unavailable: missing || conflict || needsRecording, managed: managed))
             }
         }
         return result

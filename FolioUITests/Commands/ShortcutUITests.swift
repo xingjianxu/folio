@@ -2,6 +2,33 @@ import XCTest
 
 @MainActor
 final class ShortcutUITests: XCTestCase {
+    func testBracketModifiersChooseHistoryTabOrPane() {
+        continueAfterFailure = false
+        let app = launchFolio()
+        let window = app.windows.firstMatch
+        let notes = window.outlineRows.staticTexts["Notes.md"]
+        let cover = window.outlineRows.staticTexts["封面草稿.pdf"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        app.typeKey("t", modifierFlags: .command)
+        window.buttons["sidebar.cover"].click()
+        XCTAssertTrue(cover.waitForExistence(timeout: 4))
+        app.typeKey("[", modifierFlags: .command)
+        XCTAssertTrue(notes.waitForExistence(timeout: 4))
+        app.typeKey("]", modifierFlags: .command)
+        XCTAssertTrue(cover.waitForExistence(timeout: 4))
+        app.typeKey("[", modifierFlags: [.shift, .command])
+        XCTAssertTrue(notes.waitForExistence(timeout: 4))
+        XCTAssertFalse(window.buttons["goForward"].isEnabled)
+        app.typeKey("]", modifierFlags: [.shift, .command])
+        XCTAssertTrue(cover.waitForExistence(timeout: 4))
+        window.buttons["toggleSplitPane"].click()
+        let marker = window.descendants(matching: .any)["activePaneMarker"]
+        XCTAssertTrue(marker.waitForExistence(timeout: 4))
+        XCTAssertEqual(marker.label, "当前浏览面板：右栏")
+        app.typeKey("]", modifierFlags: [.option, .command])
+        XCTAssertEqual(marker.label, "当前浏览面板：左栏")
+    }
+
     func testSettingsToggleTakesEffectInExistingWindow() {
         let app = launchFolio()
         let notes = app.windows.firstMatch.outlineRows.staticTexts["Notes.md"]

@@ -36,12 +36,12 @@ struct SheetKeyInput: NSViewRepresentable {
     // Keep Select All and Space in the active naming sheet's field editor.
     static var naming: Self {
         Self { window, event, modifiers in
-            guard let editor = window.firstResponder as? NSTextView, editor.isEditable else { return event }
-            if modifiers == .command, event.charactersIgnoringModifiers == "a" {
+            guard let editor = window.firstResponder as? NSTextView, editor.isEditable, !editor.hasMarkedText() else { return event }
+            if modifiers == .command, event.shortcut?.key == "a" {
                 editor.selectAll(nil)
                 return nil
             }
-            if modifiers.isEmpty, event.charactersIgnoringModifiers == " " {
+            if modifiers.isEmpty, event.shortcut?.key == .space {
                 editor.keyDown(with: event)
                 return nil
             }
@@ -53,7 +53,7 @@ struct SheetKeyInput: NSViewRepresentable {
     static func image(_ activity: ImageEditActivity) -> Self {
         Self { _, event, modifiers in
             guard modifiers == .command,
-                  event.charactersIgnoringModifiers == "q" || event.charactersIgnoringModifiers == "w",
+                  event.shortcut?.key == "q" || event.shortcut?.key == "w",
                   activity.crop.changed || activity.saving else { return event }
             if !activity.saving { activity.confirmClose = true }
             return nil

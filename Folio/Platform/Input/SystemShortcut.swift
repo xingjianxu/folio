@@ -20,7 +20,7 @@ enum SystemShortcut {
         return true
     }
 
-    /// Decode enabled symbolic shortcuts against the current keyboard layout. No event is posted.
+    /// Decode enabled symbolic shortcuts using the same key codes as the recorder.
     static func occupied() -> [KeyboardShortcut] {
         var array: Unmanaged<CFArray>?
         guard CopySymbolicHotKeys(&array) == noErr,
@@ -36,9 +36,7 @@ enum SystemShortcut {
             if mask & optionKey != 0 { flags.insert(.option) }
             if mask & controlKey != 0 { flags.insert(.control) }
             if mask & shiftKey != 0 { flags.insert(.shift) }
-            return NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-                                    windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
-                                    isARepeat: false, keyCode: code)?.shortcut
+            return PhysicalShortcut.decode(code: code, flags: flags)
         }
     }
 }
