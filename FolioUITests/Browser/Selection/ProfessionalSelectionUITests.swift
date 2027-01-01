@@ -23,6 +23,10 @@ final class ProfessionalSelectionUITests: XCTestCase {
             rows.images["selectionMark." + file]
         }
         XCTAssertTrue(rows.staticTexts["A.txt"].waitForExistence(timeout: 8))
+        // Quick Look can change access times. Keep the drag endpoints in name order.
+        let names = window.fileHeader("名称")
+        names.click()
+        XCTAssertEqual(names.value as? String, "升序")
         app.menuBars.menuBarItems["浏览"].click()
         app.menuBars.menuItems.matching(identifier: "选择模式").firstMatch.hover()
         app.menuBars.menuItems["专业选择"].click()

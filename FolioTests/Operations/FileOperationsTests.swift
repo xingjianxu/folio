@@ -58,6 +58,72 @@ struct FileOperationsTests {
         }
     }
 
+    @Test func batchCopyPublishesAllTargetsAndClearsThemOnCancel() async throws {
+        try await withFiles { source, directory, root in
+            let first = try #require(directory.items.first { $0.name == "source.txt" })
+            let folder = try #require(directory.items.first { $0.name == "out" }?.destination)
+            let secondURL = root.appending(path: "second.txt")
+            try Data("second".utf8).write(to: secondURL)
+            let resource = try LocalFiles.resource(at: secondURL, source: source.context.source)
+            let second = LocalDirectorySource.item(.with { $0.resource = resource })
+            let queue = try await source.actions.queue()
+            _ = try await source.actions.queue(.with {
+                $0.instanceID = queue.instanceID
+                $0.version = queue.version
+                $0.edit = .manual(true)
+            })
+            let submitted = try await source.actions.submit(.copy([first, second], to: folder))
+            let rows = try #require(submitted.copyTargets)
+            #expect(rows.map(\.name) == ["source.txt", "second.txt"])
+            #expect(rows.allSatisfy { $0.status == .waiting })
+            #expect(rows.allSatisfy { LocalFiles.path(of: $0.url.deletingLastPathComponent()) == folder.fileLocation?.address.local.path })
+
+            let cancelled = try await source.actions.control(.cancel, in: submitted)
+            #expect(cancelled.summary.state == .cancelled)
+            #expect(cancelled.copyTargets == nil)
+            #expect(rows.allSatisfy { !FileManager.default.fileExists(atPath: $0.url.path) })
+        }
+    }
+
+    @Test func copyFailurePlaceholderSurvivesRefreshAndExpiresWhenLeavingDirectory() async throws {
+        try await withFiles { source, directory, root in
+            let input = try #require(directory.items.first { $0.name == "source.txt" })
+            let destination = try #require(directory.items.first { $0.name == "out" }?.destination)
+            let folder = try #require(destination.fileLocation)
+            let entered = Date.now
+            let queue = try await source.actions.queue()
+            let paused = try await source.actions.queue(.with {
+                $0.instanceID = queue.instanceID
+                $0.version = queue.version
+                $0.edit = .manual(true)
+            })
+            let submitted = try await source.actions.submit(.copy([input], to: destination))
+            try FileManager.default.removeItem(at: root.appending(path: "source.txt"))
+            let current = try await source.actions.queue()
+            _ = try await source.actions.queue(.with {
+                $0.instanceID = paused.instanceID
+                $0.version = current.version
+                $0.edit = .manual(false)
+            })
+            let job = try await source.actions.watch(submitted.summary)
+            #expect(job.summary.state == .failed)
+            let failure = try #require(job.copyTargets?.first)
+            guard case .failed(let date, let reason) = failure.status else {
+                Issue.record("预期取得复制失败的占位")
+                return
+            }
+            #expect(!reason.isEmpty)
+            #expect(failure.name == "source.txt")
+
+            var visit = CopyPlaceholderVisit()
+            #expect(visit.rows(in: folder, enteredAt: entered, jobs: [job]) == [failure])
+            #expect(visit.rows(in: folder, enteredAt: entered, jobs: []) == [failure])
+            #expect(visit.rows(in: directory.location.fileLocation,
+                               enteredAt: date.addingTimeInterval(1), jobs: [job]).isEmpty)
+            #expect(visit.rows(in: folder, enteredAt: date.addingTimeInterval(2), jobs: [job]).isEmpty)
+        }
+    }
+
     @Test(arguments: [true, false])
     func conflictRemainsObservableUntilDecision(keepBoth: Bool) async throws {
         try await withFiles { source, directory, root in

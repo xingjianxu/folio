@@ -161,8 +161,9 @@ actor FileScheduler {
 
     func publish(_ job: Job) {
         guard let subscribers = watches[job.id] else { return }
+        let snapshot = job.snapshot
         for subscription in subscribers.values {
-            subscription.yield(job.snapshot)
+            subscription.yield(snapshot)
             if !job.record.job.isTracking { subscription.finish() }
         }
         if !job.record.job.isTracking { watches[job.id] = nil }

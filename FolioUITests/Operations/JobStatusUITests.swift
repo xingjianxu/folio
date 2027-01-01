@@ -2,6 +2,26 @@ import XCTest
 
 @MainActor
 final class JobStatusUITests: XCTestCase {
+    func testCopyPlaceholderAppearsInDestinationAndBecomesARealFile() throws {
+        let contents = Data(repeating: 42, count: 1_600_000)
+        try withWaitingCopy(contents: contents) { app, fixture, state in
+            let window = app.windows.firstMatch
+            window.showJobHistory()
+            changeLimit(in: app, prefix: "256")
+            XCTAssertFalse(window.outlineRows.descendants(matching: .any)["copyPlaceholder.Draft.txt"].exists)
+            app.buttons["keepBoth.0"].click()
+            let placeholder = window.outlineRows.descendants(matching: .any)["copyPlaceholder.Draft 2.txt"].firstMatch
+            XCTAssertTrue(placeholder.waitForExistence(timeout: 5), window.debugDescription)
+            let progress = window.outlineRows.descendants(matching: .any)["copyStatus.Draft 2.txt"].firstMatch
+            XCTAssertTrue(progress.wait(for: \.label, toEqual: "正在复制", timeout: 5), window.debugDescription)
+            XCTAssertTrue(window.outlineRows.staticTexts["Draft.txt"].firstMatch.exists)
+            XCTAssertTrue(waitForState("已完成", in: state, timeout: 15))
+            XCTAssertTrue(placeholder.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(window.outlineRows.staticTexts["Draft 2.txt"].waitForExistence(timeout: 5))
+            XCTAssertEqual(try Data(contentsOf: fixture.directory.appending(path: "Archive/Draft 2.txt")), contents)
+        }
+    }
+
     func testManualQueueAndLimitedTransfer() throws {
         let bytes = Data(repeating: 42, count: 1_600_000)
         try withWaitingCopy(contents: bytes) { app, fixture, state in

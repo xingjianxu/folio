@@ -99,7 +99,8 @@ final class BrowserViewport: NSObject {
         guard selectingAll else { return }
         defer { selectingAll = false }
         guard let table, let browser else { return }
-        table.selectRowIndexes(IndexSet(browser.selectedPositions), byExtendingSelection: false)
+        let selection = (table as? BrowserOutline)?.source?.selection ?? IndexSet(browser.selectedPositions)
+        table.selectRowIndexes(selection, byExtendingSelection: false)
         BrowserCommand.selectAll.perform(in: CommandContext(browser: browser))
     }
 
@@ -116,8 +117,12 @@ final class BrowserViewport: NSObject {
             rowCount = table.numberOfRows
             guard range.length > 0 else { return icons.reset() }
             let rows = range.location..<NSMaxRange(range)
+            let source = (table as? BrowserOutline)?.source
+            let offset = source?.copyRows.count ?? 0
+            let fileRows = max(0, rows.lowerBound - offset)..<max(0, rows.upperBound - offset)
             let now = ProcessInfo.processInfo.systemUptime
-            icons.update(rows, now: now)
+            if fileRows.isEmpty { icons.reset() }
+            else { icons.update(fileRows, now: now) }
             // Preserve the first fully visible row, even when its parent
             // belongs to a different local directory page.
             @MainActor func rememberAnchor(_ item: (Int) -> BrowserItem?) {
@@ -132,12 +137,14 @@ final class BrowserViewport: NSObject {
                 }
             }
             if browser.outlineActive {
-                guard table.numberOfRows == browser.outlineCount else { return }
-                browser.showRows(rows, now: now)
-                rememberAnchor { browser.item(at: $0) }
+                let count = source?.fileCount ?? table.numberOfRows
+                guard count == browser.outlineCount, !fileRows.isEmpty, fileRows.lowerBound < count else { return }
+                browser.showRows(fileRows.clamped(to: 0..<count), now: now)
+                rememberAnchor { $0 >= offset ? browser.item(at: $0 - offset) : nil }
             } else if let window = browser.directory?.window {
-                guard table.numberOfRows == window.total else { return }
-                browser.showRows(rows, now: now)
+                let count = source?.fileCount ?? table.numberOfRows
+                guard count == window.total, !fileRows.isEmpty, fileRows.lowerBound < count else { return }
+                browser.showRows(fileRows.clamped(to: 0..<count), now: now)
             } else if let source = (table as? BrowserOutline)?.source,
                       source.browser === browser, source.listing === browser.listing,
                       table.numberOfRows == source.count {

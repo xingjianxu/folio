@@ -45,6 +45,29 @@ struct ScheduledFileJob: Codable {
 
     var snapshot: FolioJobSnapshot {
         var job = record.job
+        if kind == .copy && state != .cancelled && state != .succeeded {
+            let copies: [CopyTarget] = job.items.compactMap { item in
+                let index = Int(item.index)
+                guard let target = targets[index], !item.hasOutput, existing[index] == nil else { return nil }
+                let status: CopyTarget.Status
+                switch item.state {
+                case .failed:
+                    guard let date = item.copyFailedAt else { return nil }
+                    status = .failed(date, item.failure)
+                case .pending, .waiting:
+                    guard job.isActive else { return nil }
+                    status = .waiting
+                case .running where job.isActive:
+                    let progress = item.bytesTotal > 0 ? min(1, Double(item.bytesDone) / Double(item.bytesTotal)) : nil
+                    status = state == .running ? .copying(progress) : .waiting
+                default:
+                    return nil
+                }
+                return CopyTarget(url: target, isDirectory: sources[index]?.address.local.kind == .directory,
+                                  status: status)
+            }
+            job.copyTargets = copies.isEmpty ? nil : copies
+        }
         if job.summary.selectedCount > 1 && action.archiveOptions.quickZIP != true {
             var failures = 0
             var warnings = 0

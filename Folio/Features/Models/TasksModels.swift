@@ -15,6 +15,22 @@ struct FolioJobSnapshot: ModelValue {
     var hasFailure: Bool { _failure != nil }
     var controls: [FolioJobControl] = []
     var recoveryPending: Bool = false
+    // Live list presentation is independent of the task panel's item limit.
+    var copyTargets: [CopyTarget]?
+}
+
+struct CopyTarget: Codable, Hashable, Sendable {
+    enum Status: Codable, Hashable, Sendable {
+        case waiting
+        case copying(Double?)
+        case failed(Date, String)
+    }
+
+    let url: URL
+    let isDirectory: Bool
+    let status: Status
+
+    var name: String { url.lastPathComponent }
 }
 
 struct FolioRecoveryQuery: ModelValue {
@@ -74,6 +90,7 @@ struct FolioJobItemResult: ModelValue {
     }
     var hasSource: Bool { _source != nil }
     var state: FolioItemState = .init()
+    var copyFailedAt: Date?
     var bytesDone: UInt64 = .init()
     private var _bytesTotal: UInt64?
     var bytesTotal: UInt64 {

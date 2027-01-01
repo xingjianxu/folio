@@ -53,11 +53,17 @@ final class BrowserFilterInput: NSTextView {
             }
         }
         if let table = responder as? NSTableView, browser.filterQuery.isEmpty {
-            var topRow = table.rows(in: table.visibleRect).location
-            if browser.item(at: topRow) != nil, table.rect(ofRow: topRow).minY < table.visibleRect.minY {
-                topRow += 1
+            let visible = table.rows(in: table.visibleRect)
+            var first = visible.location
+            if let display = (table as? BrowserOutline)?.source, display.browser === browser, !display.copyRows.isEmpty {
+                if visible.length > 1, table.rect(ofRow: first).minY < table.visibleRect.minY { first += 1 }
+                browser.scrollAnchor = (first..<NSMaxRange(visible)).lazy.compactMap { display.item(at: $0)?.id }.first
+            } else {
+                if browser.item(at: first) != nil, table.rect(ofRow: first).minY < table.visibleRect.minY {
+                    first += 1
+                }
+                browser.scrollAnchor = browser.item(at: first)?.id
             }
-            browser.scrollAnchor = browser.item(at: topRow)?.id
         }
         compose = { composition.wrappedValue = $0 }
         commit = { [weak browser] text in

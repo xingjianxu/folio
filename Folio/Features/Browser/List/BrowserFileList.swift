@@ -12,6 +12,7 @@ struct BrowserAttributeColumn: Identifiable {
 struct BrowserFileList: View {
     let browser: BrowserState
     let items: [BrowserItem]
+    var copyRows: [CopyTarget] = []
     var attributes: AttributeSession?
     var attributeSelection: LiveInspectorAttributes.Selection?
 
@@ -126,6 +127,8 @@ struct BrowserFileList: View {
                         if !browser.isArchiveListing, grid == nil, SettingsStore.shared.active[.hoverPreview] == .flag(true) {
                             let listing = browser.listing
                             HoverPreviewOverlay(session: hover, localFiles: browser.localFiles) { row in
+                                let row = row - copyRows.count
+                                guard row >= 0 else { return nil }
                                 if let groups {
                                     guard groups.indices.contains(row), case .item(let item, _, _) = groups[row]
                                     else { return nil }
@@ -599,7 +602,7 @@ struct BrowserFileList: View {
         let layout = inColumns ? nil : FileTableLayout(browser: browser, plan: plan, enabled: listColumns, fields: fields)
         return NativeFileTable(
             browser: browser, viewport: viewport, listing: listing, items: items,
-            groups: grouped, outline: outline, label: listLabel, metrics: metrics,
+            groups: grouped, outline: outline, label: listLabel, metrics: metrics, copyRows: copyRows,
             columns: layout, columnError: { columnError = $0 },
             detail: { item, field in
                 AnyView(FormattedBrowserRow(item: item, browser: browser, registersGit: false) { style in
