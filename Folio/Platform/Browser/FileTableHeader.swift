@@ -22,7 +22,30 @@ private extension FolioTheme {
 }
 
 private final class FileHeaderCell: NSTableHeaderCell {
+    static let ascendingIndicator = makeSortIndicator(.asc)
+    static let descendingIndicator = makeSortIndicator(.desc)
+
     var leading: CGFloat = 0
+
+    private static func makeSortIndicator(_ direction: SortDirection) -> NSImage {
+        // AppKit fits indicator images into a square. Include vertical padding
+        // in the image so the chevron keeps its shallow angle in the header.
+        let rise: CGFloat = direction == .asc ? 2.25 : -2.25
+        let image = NSImage(size: NSSize(width: 10, height: 10), flipped: false) { rect in
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: rect.midX - 3.25, y: rect.midY - rise))
+            path.line(to: NSPoint(x: rect.midX, y: rect.midY + rise))
+            path.line(to: NSPoint(x: rect.midX + 3.25, y: rect.midY - rise))
+            path.lineWidth = 0.85
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            NSColor.labelColor.withAlphaComponent(0.68).setStroke()
+            path.stroke()
+            return true
+        }
+        image.accessibilityDescription = direction.title
+        return image
+    }
 
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         var rect = cellFrame
@@ -138,8 +161,8 @@ extension BrowserOutline {
             cell.setAccessibilityLabel(title)
             cell.setAccessibilityValue(direction?.title ?? "")
             column.headerToolTip = locked ? title + "（只读）" : title + (direction?.title ?? "")
-            let image = direction.flatMap {
-                NSImage(systemSymbolName: $0 == .asc ? "chevron.up" : "chevron.down", accessibilityDescription: $0.title)
+            let image = direction.map {
+                $0 == .asc ? FileHeaderCell.ascendingIndicator : FileHeaderCell.descendingIndicator
             }
             setIndicatorImage(image, in: column)
         }
