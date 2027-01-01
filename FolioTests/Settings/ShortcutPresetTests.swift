@@ -4,6 +4,25 @@ import Testing
 
 @MainActor
 struct ShortcutPresetTests {
+    @Test func globalWindowShortcutDefaultsToOnAndPreservesCustomKeys() throws {
+        var profile = SettingsProfile()
+        #expect(WindowVisibilityShortcut.isRequested(in: profile))
+        try profile.set(.flag(false), for: .systemWindowVisibility)
+        #expect(!WindowVisibilityShortcut.isRequested(in: profile))
+        try profile.set(.flag(true), for: .systemWindowVisibility)
+
+        for input in ["opt+f1", "opt+f1 r", "cmd+j opt+f1"] {
+            let keys = try #require(ShortcutNotation.parse(input))
+            let existing = ShortcutBinding(.reverseSort, keys)
+            let decoded = try #require(ShortcutOverrides(fields: ["added": [existing.fields], "removed": []]))
+            try profile.set(.shortcuts(decoded), for: .shortcuts)
+            #expect(profile.shortcuts.contains(existing))
+            #expect(!WindowVisibilityShortcut.isRequested(in: profile))
+        }
+        try profile.set(.shortcuts(.init()), for: .shortcuts)
+        #expect(WindowVisibilityShortcut.isRequested(in: profile))
+    }
+
     @Test func reopenTabPreservesOccupiedKeysAndExplicitUnbinding() throws {
         let binding = ShortcutPreset.reopenClosedTab
         #expect(binding.keyTitle == "⇧⌘T")

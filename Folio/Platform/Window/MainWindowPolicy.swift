@@ -26,6 +26,27 @@ extension EnvironmentValues {
     @Entry var tabWindow: TabWindow?
 }
 
+struct MainWindowAnchor: NSViewRepresentable {
+    let id: UUID
+    let policy: MainWindowPolicy
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+
+    func updateNSView(_ view: Anchor, context: Context) {
+        view.register = { [id, policy] window in policy.attach(window, to: id) }
+        if let window = view.window { view.register?(window) }
+    }
+
+    final class Anchor: NSView {
+        var register: ((NSWindow) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { register?(window) }
+        }
+    }
+}
+
 /// Only browser scenes register here. Panels and sheets never affect window mode.
 @MainActor @Observable
 final class MainWindowPolicy {
@@ -34,6 +55,11 @@ final class MainWindowPolicy {
     private let defaults: UserDefaults?
     private var windows: Set<UUID> = []
     private(set) var allowsMultiple: Bool
+
+    private struct WindowReference {
+        weak var window: NSWindow?
+    }
+    @ObservationIgnored private var nativeWindows: [UUID: WindowReference] = [:]
 
     // Only IDs travel via the pasteboard. Track the visible source strips
     // weakly so cancelling a drag never changes state or retains a pane.
@@ -54,8 +80,32 @@ final class MainWindowPolicy {
 
     func closed(_ id: UUID) {
         windows.remove(id)
+        nativeWindows.removeValue(forKey: id)
         if pendingMenu?.window == id { pendingMenu = nil }
         strips = strips.filter { $0.value.window != id }
+    }
+
+    func attach(_ window: NSWindow, to id: UUID) {
+        nativeWindows[id] = WindowReference(window: window)
+    }
+
+    func toggleVisibility() {
+        let browsers = windows.compactMap { nativeWindows[$0]?.window }
+        if NSApp.isActive && browsers.contains(where: { $0.isVisible && !$0.isMiniaturized }) {
+            NSApp.hide(nil)
+            return
+        }
+        NSApp.unhide(nil)
+        NSApp.activate()
+        let target = activeWindow.flatMap { windows.contains($0) ? nativeWindows[$0]?.window : nil }
+            ?? NSApp.orderedWindows.first { browsers.contains($0) }
+            ?? browsers.first
+        if let target {
+            if target.isMiniaturized { target.deminiaturize(nil) }
+            target.makeKeyAndOrderFront(nil)
+        } else {
+            route(.main)
+        }
     }
 
     func register(_ strip: UUID, list: PaneState, in window: UUID) {

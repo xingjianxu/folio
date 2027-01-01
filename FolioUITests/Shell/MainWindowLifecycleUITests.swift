@@ -3,6 +3,82 @@ import XCTest
 
 final class MainWindowLifecycleUITests: XCTestCase {
     @MainActor
+    func testSystemWindowShortcutHidesReusesAndReopensMainWindow() throws {
+        let app = launchBrowser()
+        let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+        let windows = mainWindows(in: app)
+        let window = windows.firstMatch
+        let notes = window.staticTexts["Notes.md"]
+        let report = window.staticTexts["Report.pdf"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        reverseNameSort(in: app)
+        XCTAssertGreaterThan(notes.frame.midY, report.frame.midY)
+        let processID = try runningFolioProcessID()
+
+        finder.activate()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        pressWindowShortcut(in: finder)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5), "Finder 中按下 ⌥F1 应唤起后台的 Folio")
+
+        pressWindowShortcut(in: app)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5), "前台按下 ⌥F1 应隐藏 Folio")
+        finder.activate()
+        pressWindowShortcut(in: finder)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5), "Finder 中按下 ⌥F1 应唤起隐藏的 Folio")
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertGreaterThan(notes.frame.midY, report.frame.midY)
+
+        window.buttons["_XCUI:MinimizeWindow"].click()
+        finder.activate()
+        pressWindowShortcut(in: finder)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5), "最小化后按下 ⌥F1 应激活 Folio")
+        XCTAssertTrue(notes.wait(for: \.isHittable, toEqual: true, timeout: 5), "应恢复最小化窗口中的浏览内容")
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertGreaterThan(notes.frame.midY, report.frame.midY)
+
+        app.menuBars.menuBarItems["Folio"].click()
+        app.menuBars.menuItems["About Folio"].click()
+        let about = app.dialogs.firstMatch
+        XCTAssertTrue(about.waitForExistence(timeout: 5))
+        window.buttons["_XCUI:CloseWindow"].click()
+        XCTAssertTrue(window.waitForNonExistence(timeout: 5), "关闭最后一个主窗口后应只剩关于面板")
+        XCTAssertTrue(about.exists)
+        finder.activate()
+        pressWindowShortcut(in: finder)
+        XCTAssertTrue(notes.waitForExistence(timeout: 5), "没有主窗口时按下 ⌥F1 应打开新的主窗口")
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertEqual(try runningFolioProcessID(), processID)
+    }
+
+    @MainActor
+    func testSystemWindowShortcutFollowsSettingsWhileRunning() {
+        let app = launchBrowser()
+        XCTAssertTrue(mainWindows(in: app).firstMatch.waitForExistence(timeout: 5))
+        app.typeKey(",", modifierFlags: .command)
+        let settings = app.settingsWindow
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.selectSettingsPage("快捷键")
+        let toggle = settings.checkBoxes["input.systemWindowVisibility"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? Int, 1)
+        XCTAssertFalse(settings.staticTexts["⌥F1 已被占用"].exists, "默认键位应成功注册")
+        toggle.click()
+        XCTAssertEqual(toggle.value as? Int, 0)
+        pressWindowShortcut(in: app)
+        XCTAssertFalse(app.wait(for: .runningBackground, timeout: 1), "关闭设置后 ⌥F1 应保留前台窗口")
+        toggle.click()
+        XCTAssertEqual(toggle.value as? Int, 1)
+        pressWindowShortcut(in: app)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5), "重新启用后 ⌥F1 应当场生效")
+    }
+
+    @MainActor
+    private func pressWindowShortcut(in app: XCUIApplication) {
+        app.typeKey(XCUIKeyboardKey.F1, modifierFlags: [.option, .function])
+    }
+
+    @MainActor
     func testReactivationAndNewWindowCommandReuseMainWindow() throws {
         let app = launchBrowser()
         let windows = mainWindows(in: app)
