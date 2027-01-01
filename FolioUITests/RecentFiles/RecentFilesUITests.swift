@@ -150,7 +150,8 @@ final class RecentFilesUITests: XCTestCase {
         XCTAssertTrue(firstRow.wait(for: \.isSelected, toEqual: true, timeout: 5))
         app.typeKey("[", modifierFlags: .command)
         XCTAssertTrue(today.waitForExistence(timeout: 5))
-        XCTAssertTrue(firstRow.staticTexts["Other"].waitForExistence(timeout: 4))
+        XCTAssertTrue(window.fileHeader("访问时间").waitForExistence(timeout: 4), window.debugDescription)
+        XCTAssertFalse(window.fileHeader("所在文件夹").exists)
         app.typeKey("[", modifierFlags: .command)
         XCTAssertTrue(rows.staticTexts["Start.txt"].waitForExistence(timeout: 5))
     }
