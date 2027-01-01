@@ -203,7 +203,7 @@ enum BrowserCommand: Hashable {
     case activateSpace(UUID)
     case navigateTag(TagID)
     case navigateCollection(String)
-    case name(BrowserNameCommand), delete, open
+    case name(BrowserNameCommand), delete, permanentDelete, open
     case openDirectory(DirectoryOpen.Destination)
     case transfer(TransferKind)
     case select(BrowserItem.ID), clearSelection, selection(SelectionTool)
@@ -291,7 +291,7 @@ enum BrowserCommand: Hashable {
         case .parent: return context.parent != nil
         case .reverseSort: return !browser.showsRecentFiles
         case let .name(command): return command.isAvailable(in: browser, items: items)
-        case .delete: return DeleteConfirmation.isAvailable(in: browser, items: items)
+        case .delete, .permanentDelete: return DeleteConfirmation.isAvailable(in: browser, items: items)
         case let .transfer(kind):
             return context.presentation != nil &&
                 PaneTransfer.problem(kind, source: browser, target: context.target,
@@ -366,7 +366,7 @@ enum BrowserCommand: Hashable {
             } else if let parent = context.parent { browser.navigate(to: parent) }
         case .reverseSort: browser.reverseSortOrder()
         case let .name(command): command.begin(in: browser)
-        case .delete: DeleteConfirmation.begin(in: browser)
+        case .delete, .permanentDelete: DeleteConfirmation.begin(in: browser, permanently: self == .permanentDelete)
         case .open:
             #if os(macOS)
             BrowserOpen.shared.begin(in: browser, focusedOnly: browser.selectionMode.separatesFocus)

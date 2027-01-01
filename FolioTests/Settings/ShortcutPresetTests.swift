@@ -23,6 +23,32 @@ struct ShortcutPresetTests {
         #expect(WindowVisibilityShortcut.isRequested(in: profile))
     }
 
+    @Test func permanentDeleteFollowsEffectiveDeleteBindingAndYieldsToExplicitShortcuts() throws {
+        func keys(_ text: String) throws -> [KeyboardShortcut] {
+            try #require(ShortcutNotation.parse(text))
+        }
+        var profile = SettingsProfile()
+        let shiftedDefault = try keys("⇧⌘⌫")
+        #expect(profile.automaticPermanentDeleteShortcuts(occupied: []).map(\.keys) == [shiftedDefault])
+        #expect(profile.automaticPermanentDeleteShortcuts(occupied: shiftedDefault).isEmpty)
+
+        let delete = ShortcutBinding(.delete, try keys("⌘J D"), scope: .file)
+        let automatic = ShortcutBinding(.permanentDelete, try keys("⌘J ⇧D"), scope: .file)
+        let custom = ShortcutBinding(.permanentDelete, try keys("⌃⌘⌫"))
+        let collision = ShortcutBinding(.reverseSort, automatic.keys + [.init("g", modifiers: [])])
+        let shifted = ShortcutBinding(.delete, try keys("⌘J ⇧D"))
+        for rows in [[delete], [delete, collision], [delete, custom], [shifted], []] {
+            try profile.set(.shortcuts(.init(rows: rows)), for: .shortcuts)
+            let effective = ShortcutResolver(profile: profile, occupied: []).bindings
+            #expect(effective == (rows == [delete] ? rows + [automatic] : rows))
+            #expect(try ShortcutArchive(json: ShortcutArchive.export(profile)).rows == rows)
+        }
+
+        try profile.set(.shortcuts(.init(rows: [delete, custom])), for: .shortcuts)
+        try profile.set(.shortcuts(.init(rows: profile.shortcuts.filter { $0.command != .permanentDelete })), for: .shortcuts)
+        #expect(profile.automaticPermanentDeleteShortcuts(occupied: []) == [automatic])
+    }
+
     @Test func reopenTabPreservesOccupiedKeysAndExplicitUnbinding() throws {
         let binding = ShortcutPreset.reopenClosedTab
         #expect(binding.keyTitle == "⇧⌘T")

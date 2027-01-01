@@ -66,8 +66,10 @@ struct MenuShortcutTests {
             #expect(rename.keyEquivalent == "\u{F705}" && rename.keyEquivalentModifierMask.isEmpty)
             #expect(selected.item(withTitle: "快速查看")?.keyEquivalent == " ")
             #expect(selected.item(withTitle: "打开")?.keyEquivalent == "o")
-            let deletion = try #require(selected.items.first { $0.keyEquivalent == "\u{8}" })
-            #expect(deletion.keyEquivalentModifierMask == .command)
+            let deletion = try #require(selected.items.first { $0.title.hasSuffix("（⌘⌫）") })
+            #expect(deletion.keyEquivalent.isEmpty && deletion.keyEquivalentModifierMask.isEmpty)
+            let permanent = try #require(selected.item(withTitle: "永久删除…（⇧⌘⌫）"))
+            #expect(permanent.isAlternate && permanent.keyEquivalentModifierMask == .shift)
             let path = try #require(selected.item(withTitle: "复制为")?.submenu?.item(withTitle: "完整路径"))
             #expect(path.keyEquivalent == "c" && path.keyEquivalentModifierMask == [.option, .command])
             let alternate = try #require(selected.items.first(where: { $0.isAlternate }))
@@ -87,6 +89,38 @@ struct MenuShortcutTests {
             let blank = try menu(nil, in: context)
             #expect(blank.item(withTitle: "新建文件夹…")?.keyEquivalent == "n")
             #expect(blank.item(withTitle: "复制完整路径")?.keyEquivalent == "")
+        }
+    }
+
+    @Test func permanentDeleteHintFollowsCustomShortcutTargetAndSettings() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.txt"]) { browser, _ in
+            let context = context(browser)
+            let a = try #require(browser.visibleItems.first { $0.name == "A.txt" })
+            let b = try #require(browser.visibleItems.first { $0.name == "B.txt" })
+            browser.select([a.id])
+            var profile = SettingsProfile()
+            let keys = try #require(ShortcutNotation.parse("⌃⌘⌫"))
+            let shortcut = ShortcutBinding(.permanentDelete, keys)
+            let collision = ShortcutBinding(.reverseSort, try #require(ShortcutNotation.parse("⇧⌘⌫")))
+
+            try profile.set(.shortcuts(.init(rows: ShortcutPreset.defaults + [collision])), for: .shortcuts)
+            let occupied = try menu(a, in: context, profile: profile).items.first { $0.isAlternate && $0.title.hasPrefix("永久删除") }
+            #expect(occupied?.title == "永久删除…")
+            try profile.set(.shortcuts(.init(rows: ShortcutPreset.defaults + [shortcut])), for: .shortcuts)
+            #expect(try menu(a, in: context, profile: profile).item(withTitle: "永久删除…（⌃⌘⌫）")?.isAlternate == true)
+            #expect(try menu(b, in: context, profile: profile).item(withTitle: "永久删除…（⌃⌘⌫）") == nil)
+            try profile.set(.flag(false), for: .menuShortcuts)
+            #expect(try menu(a, in: context, profile: profile).item(withTitle: "永久删除…（⌃⌘⌫）") == nil)
+            #expect(try menu(a, in: context, profile: profile).items.contains { $0.isAlternate && $0.title == "永久删除…" })
+
+            try profile.set(.flag(true), for: .menuShortcuts)
+            let layout = try #require(context.layout)
+            layout.toggleSplit()
+            try #require(layout.activePane.browser !== browser)
+            let active = CommandContext(layout: layout, presentation: CommandPresentation())
+            let target = try #require(ContextMenuTarget(browser: browser, item: a, layout: layout, presentation: nil))
+            let inactive = FileMenu(target: target, preview: nil, shortcuts: MenuShortcuts(context: active, profile: profile))
+            #expect(inactive.makeMenu(settings: .init()).item(withTitle: "永久删除…（⌃⌘⌫）") == nil)
         }
     }
 

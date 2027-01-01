@@ -73,12 +73,12 @@ final class ShortcutResolver {
     private var selection: Set<BrowserItem.ID> = []
     private weak var target: BrowserState?
 
-    init(profile: SettingsProfile) {
+    init(profile: SettingsProfile, occupied: [KeyboardShortcut] = SystemShortcut.occupied()) {
         guard case let .integer(milliseconds) = profile[.chordTimeout] else {
             preconditionFailure("Invalid shortcut timeout")
         }
         timeout = .milliseconds(milliseconds)
-        bindings = profile.shortcuts
+        bindings = profile.effectiveShortcuts(occupied: occupied)
         if profile[.systemCommandCenter] == .flag(true) { bindings.append(.systemCenter) }
     }
 
