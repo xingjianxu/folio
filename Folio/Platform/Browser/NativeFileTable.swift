@@ -23,6 +23,7 @@ struct NativeFileTable: NSViewRepresentable {
     let outline: BrowserOutlineState.Rows?
     let label: String
     let metrics: FolioRowMetrics
+    var copyRows: [CopyTarget] = []
     var columns: FileTableLayout?
     var columnError: ((String) -> Void)?
     var detail: ((BrowserItem, FileTableColumn.Field) -> AnyView)?
@@ -42,7 +43,14 @@ struct NativeFileTable: NSViewRepresentable {
 
     var instanceID: String { tags?.instanceID ?? "local" }
 
-    var count: Int { groups?.count ?? outline?.count ?? listing.total ?? items.count }
+    var fileCount: Int { groups?.count ?? outline?.count ?? listing.total ?? items.count }
+    var count: Int { fileCount + copyRows.count }
+
+    func copyTarget(at row: Int) -> CopyTarget? {
+        copyRows.indices.contains(row) ? copyRows[row] : nil
+    }
+
+    func filePosition(at row: Int) -> Int { row - copyRows.count }
 
     static func sameGroupRows(_ old: [GroupedBrowserRow]?, _ new: [GroupedBrowserRow]?) -> Bool {
         switch (old, new) {
@@ -53,7 +61,8 @@ struct NativeFileTable: NSViewRepresentable {
     }
 
     func item(at row: Int) -> BrowserItem? {
-        guard row >= 0, row < count else { return nil }
+        let row = filePosition(at: row)
+        guard row >= 0, row < fileCount else { return nil }
         if let groups {
             guard case .item(let item, _, _) = groups[row] else { return nil }
             return item
@@ -80,6 +89,10 @@ struct NativeFileTable: NSViewRepresentable {
     }
 
     func index(of key: BrowserFileList.Row) -> Int? {
+        fileIndex(of: key).map { $0 + copyRows.count }
+    }
+
+    private func fileIndex(of key: BrowserFileList.Row) -> Int? {
         switch key {
         case .position(let row): return row
         case .resource(let id):
@@ -93,7 +106,8 @@ struct NativeFileTable: NSViewRepresentable {
     /// Only animate a single newly visible branch. Page arrivals, directory
     /// refreshes and tab switches must not look like disclosure clicks.
     func insertedBranch(over smaller: Self) -> Range<Int>? {
-        guard browser === smaller.browser, listing === smaller.listing, let outline,
+        guard copyRows.isEmpty, smaller.copyRows.isEmpty,
+              browser === smaller.browser, listing === smaller.listing, let outline,
               count > smaller.count, browser.outlineProgress == nil else { return nil }
         for (id, range) in outline.descendants where range.count == count - smaller.count {
             if smaller.outline?.descendants[id] == nil, smaller.item(at: range.lowerBound - 1)?.id == id {
@@ -106,28 +120,33 @@ struct NativeFileTable: NSViewRepresentable {
     var selection: IndexSet {
         if browser.selectionMode.separatesFocus {
             let row = outline != nil || listing.version == nil
-                ? browser.focusedID.flatMap { index(of: .resource($0)) } : browser.focusedRow
+                ? browser.focusedID.flatMap { index(of: .resource($0)) }
+                : browser.focusedRow.map { $0 + copyRows.count }
             return row.map { IndexSet(integer: $0) } ?? []
         }
-        if outline != nil || listing.version != nil { return IndexSet(browser.selectedPositions) }
+        if outline != nil || listing.version != nil {
+            return IndexSet(browser.selectedPositions.map { $0 + copyRows.count })
+        }
         let ids = browser.selectedIDs
         guard !ids.isEmpty else { return [] }
-        return IndexSet((0..<count).filter { row in item(at: row).map { ids.contains($0.id) } == true })
+        return IndexSet((copyRows.count..<count).filter { row in item(at: row).map { ids.contains($0.id) } == true })
     }
 
     func select(_ rows: IndexSet) {
-        guard !viewport.selectingAll, browser.listing === listing else { return }
+        guard !viewport.selectingAll, browser.listing === listing,
+              rows.first.map({ $0 >= copyRows.count }) ?? true else { return }
         if browser.selectionMode.separatesFocus {
             browser.focusRow(rows.first.flatMap { item(at: $0)?.id })
             return
         }
         if browser.resultSelection != nil, viewport.togglingSelection {
-            let changed = browser.selectedPositions.symmetricDifference(Set(rows))
+            let positions = Set(rows.map { filePosition(at: $0) })
+            let changed = browser.selectedPositions.symmetricDifference(positions)
             guard changed.count == 1, let row = changed.first else { return }
-            browser.updateResult(changed, selected: rows.contains(row), focus: item(at: row)?.id)
+            browser.updateResult(changed, selected: positions.contains(row), focus: item(at: row + copyRows.count)?.id)
             return
         }
-        let ids = rows.compactMap { item(at: $0)?.id ?? browser.selectedRows[$0]?.id }
+        let ids = rows.compactMap { item(at: $0)?.id ?? browser.selectedRows[filePosition(at: $0)]?.id }
         if ids.count == rows.count { browser.select(Set(ids)) }
     }
 
@@ -315,7 +334,8 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         let previous = source
         let oldCount = previous?.count ?? 0
         let switching = previous != nil && previous?.browser !== next.browser
-        if switching || previous?.listing.location != next.listing.location {
+        if switching || previous?.listing.location != next.listing.location ||
+            previous?.copyRows.map(\.url) != next.copyRows.map(\.url) {
             cancelSingleClick()
             contextClick = nil
         }
@@ -324,6 +344,8 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         let reuse = previous?.groups == nil && next.groups == nil
             && ((switching && delta <= 512) || (projecting && delta <= Self.animatedRowLimit))
         let reload = (!reuse && (previous?.listing !== next.listing || oldCount != next.count))
+            || previous?.copyRows.count != next.copyRows.count
+            || (previous?.fileCount != next.fileCount && (previous?.copyRows.isEmpty == false || !next.copyRows.isEmpty))
             || !NativeFileTable.sameGroupRows(previous?.groups, next.groups)
             || previous?.columns?.columns.map(\.field) != next.columns?.columns.map(\.field)
             || previous?.usesPlainMetadata != next.usesPlainMetadata
@@ -478,7 +500,13 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     private func root(at index: Int, field: FileTableColumn.Field) -> AnyView {
         guard let source, index >= 0, index < source.count else { return AnyView(EmptyView()) }
         let name = field == .name
-        let cell = name ? source.content(index) : AnyView(Detail(source: source, index: index, field: field))
+        let cell: AnyView
+        if let target = source.copyTarget(at: index) {
+            cell = AnyView(CopyPlaceholderCell(target: target, field: field, browser: source.browser,
+                                               metrics: source.metrics))
+        } else {
+            cell = name ? source.content(source.filePosition(at: index)) : AnyView(Detail(source: source, index: index, field: field))
+        }
         return AnyView(cell
             .padding(.leading, name ? NativeFileTable.leadingInset(outlineEnabled: source.browser.outlineEnabled) : 6)
             .padding(.trailing, source.columns == nil ? NativeFileTable.horizontalInset : 6)
@@ -502,7 +530,9 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     }
 
     func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
-        guard let groups = source?.groups, let row = position(of: item), groups.indices.contains(row),
+        guard let source, let groups = source.groups, let index = position(of: item) else { return false }
+        let row = source.filePosition(at: index)
+        guard groups.indices.contains(row),
               case .header = groups[row] else { return false }
         return true
     }
@@ -520,7 +550,9 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
                 self.observePages(listing)
                 let changed = blocks.symmetricDifference(listing.residentBlocks)
                 self.enumerateAvailableRowViews { row, index in
-                    guard changed.contains(DirectoryWindow.start(index)) else { return }
+                    guard let source = self.source else { return }
+                    let position = source.filePosition(at: index)
+                    guard position >= 0, changed.contains(DirectoryWindow.start(position)) else { return }
                     for column in 0..<min(row.numberOfColumns, self.numberOfColumns) {
                         guard let cell = row.view(atColumn: column) as? FileTextCell,
                               let field = (self.tableColumns[column] as? FileColumn)?.field else { continue }
@@ -534,7 +566,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     private func updateText(_ cell: FileTextCell, field: FileTableColumn.Field, index: Int) {
         guard let source else { return }
         let paged = source.listing.version != nil && source.outline == nil && source.groups == nil
-        let item = paged ? source.listing.residentItem(at: index) : source.item(at: index)
+        let item = paged ? source.listing.residentItem(at: source.filePosition(at: index)) : source.item(at: index)
         cell.display(item.flatMap(field.label) ?? "", field: field, metrics: source.metrics)
     }
 
@@ -542,7 +574,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         guard let index = position(of: item), let source else { return nil }
         let field = (tableColumn as? FileColumn)?.field ?? .name
         if case let .file(id) = field, FileListColumn(id).attributeID == nil,
-           source.usesPlainMetadata {
+           source.usesPlainMetadata, source.copyTarget(at: index) == nil {
             let identifier = NSUserInterfaceItemIdentifier("metadata")
             let cell = makeView(withIdentifier: identifier, owner: self) as? FileTextCell ?? FileTextCell()
             cell.identifier = identifier
@@ -561,8 +593,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     }
 
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-        if let groups = source?.groups, let row = position(of: item), groups.indices.contains(row),
-           case .header = groups[row] { return max(26, rowHeight) }
+        if self.outlineView(outlineView, isGroupItem: item) { return max(26, rowHeight) }
         return rowHeight
     }
 

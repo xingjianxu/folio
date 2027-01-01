@@ -41,7 +41,7 @@ struct FileMenuRows {
             guard let item = table.item(at: index) else { return false }
             // Whole-result selections use absolute positions in a paged
             // listing, which cannot also be grouped or expanded.
-            if let result { return !result.excluded.contains(index) }
+            if let result { return !result.excluded.contains(table.filePosition(at: index)) }
             return ids.contains(item.id)
         }
         guard includes(row) else { return nil }

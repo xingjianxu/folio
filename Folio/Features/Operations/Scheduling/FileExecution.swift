@@ -120,6 +120,7 @@ extension FileScheduler {
                     }
                     guard job.active else { return }
                     job.record.job.items[index].state = .failed
+                    if job.kind == .copy { job.record.job.items[index].copyFailedAt = .now }
                     var message = error.localizedDescription
                     if let copy = job.safety[index], NetworkVolumes.known(copy.file) != nil {
                         message += " 本机备份位于 \(copy.contents.path)"

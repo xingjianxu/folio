@@ -21,10 +21,27 @@ struct BrowserView: View {
     @Environment(SpaceSwitcher.self) private var spaces: SpaceSwitcher?
     @Environment(PaneState.self) private var pane: PaneState?
     @Environment(TagSession.self) private var tags: TagSession?
+    @Environment(JobMonitor.self) private var jobs: JobMonitor?
+    @State private var copyVisit = CopyPlaceholderVisit()
+    @State private var copyRows: [CopyTarget] = []
+
+    private struct CopyInput: Equatable {
+        let location: FolioLocation?
+        let enteredAt: Date
+        let jobs: [FolioJobSnapshot]
+    }
+
+    private var copyInput: CopyInput {
+        CopyInput(location: browser.currentLocation?.fileLocation, enteredAt: browser.directoryEnteredAt,
+                  jobs: jobs?.jobs.filter { $0.summary.kind == .copy } ?? [])
+    }
 
     var body: some View {
         @Bindable var browser = browser
         content
+            .onChange(of: copyInput, initial: true) { _, input in
+                copyRows = copyVisit.rows(in: input.location, enteredAt: input.enteredAt, jobs: input.jobs)
+            }
             .environment(\.folioRowMetrics, theme.listRows.zoom(by: browser.rowZoom))
             .onChange(of: theme.listRows.rowHeight) { browser.rowZoom = 0 }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -164,6 +181,7 @@ struct BrowserView: View {
                     .padding(8)
                 }
                 let items = enrichItemsWithTagsIfNeeded(browser.visibleItems)
+                let placeholders = visibleCopyRows(among: items)
                 if let tags, tags.activeFilter != nil {
                     TagNavigationBar(tags: tags, matchCount: items.count)
                     Divider()
@@ -183,7 +201,7 @@ struct BrowserView: View {
                         BrowserCanvasView(browser: browser, items: rows)
                     }
                     .id(browser.currentLocation)
-                } else if items.isEmpty && browser.filterQuery.isEmpty && browser.directory?.warning == nil {
+                } else if items.isEmpty && placeholders.isEmpty && browser.filterQuery.isEmpty && browser.directory?.warning == nil {
                     if browser.presentedKind == .list && browser.requestID == nil && browser.errorMessage == nil {
                         BrowserFileList(browser: browser, items: [])
                             .overlay {
@@ -213,7 +231,7 @@ struct BrowserView: View {
                     // A paged list looks up each row in its live block. Supplying
                     // the flattened resident pages here would rebuild it on every arrival.
                     let pagedList = browser.presentedKind == .list && browser.listing.version != nil
-                    let list = BrowserFileList(browser: browser, items: pagedList ? [] : items)
+                    let list = BrowserFileList(browser: browser, items: pagedList ? [] : items, copyRows: placeholders)
                     if BrowserAttributeView.isNeeded(in: browser), !items.isEmpty {
                         BrowserAttributeView(browser: browser, items: items)
                             .id(browser.currentLocation)
@@ -229,6 +247,32 @@ struct BrowserView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func visibleCopyRows(among items: [BrowserItem]) -> [CopyTarget] {
+        guard !copyRows.isEmpty, browser.presentedKind == .list, browser.viewKind != .columns,
+              browser.flatOptions == nil, tags?.activeFilter == nil,
+              let location = browser.currentLocation?.fileLocation,
+              case let .local(directory)? = location.address.value else { return [] }
+        let query = DirectoryQuery(location: browser.currentLocation, ascending: browser.isAscending,
+                                   text: browser.filterQuery, locate: browser.isQuickFind,
+                                   excludeHidden: !browser.showsHiddenItems, options: browser.filterOptions,
+                                   visibility: browser.visibility)
+        guard let filter = try? DirectoryFilter(query.request(at: location, offset: 0, limit: 1), at: nil)
+        else { return [] }
+        let existing = Set(items.compactMap { $0.resource?.address.local.path })
+        return copyRows.filter { row in
+            guard LocalFiles.path(of: row.url.deletingLastPathComponent()) == directory.path,
+                  browser.showsHiddenItems || !row.name.hasPrefix(".") else { return false }
+            let path = LocalFiles.path(of: row.url)
+            guard !existing.contains(path) else { return false }
+            let entry = FolioResource.with {
+                $0.displayName = row.name
+                $0.address.local.path = path
+                $0.address.local.kind = row.isDirectory ? .directory : .file
+            }
+            return (browser.showsHiddenItems || !filter.hidden(entry)) && filter.match(entry) != nil
         }
     }
 

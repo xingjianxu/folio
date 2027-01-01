@@ -93,7 +93,7 @@ struct FileContextMenu: NSViewRepresentable {
                 if !secondary, source.browser.selectionMode == .professional,
                    display.hitsSelectionControl(at: point),
                    display.listing === source.browser.listing, let item,
-                   let stroke = SelectionStroke(browser: source.browser, row: index, item: item) {
+                   let stroke = SelectionStroke(browser: source.browser, row: display.filePosition(at: index), item: item) {
                     outline?.cancelSingleClick()
                     if let layout = source.layout, let pane = layout.pane(showing: source.browser.archiveOwner ?? source.browser) {
                         layout.activate(pane)
@@ -157,7 +157,8 @@ struct FileContextMenu: NSViewRepresentable {
                   let display = table.source, display.browser === source.browser,
                   display.listing === source.browser.listing else { return }
             let row = table.row(at: table.convert(event.locationInWindow, from: nil))
-            stroke?.extend(to: row, in: source.browser, itemAtRow: display.item(at:),
+            stroke?.extend(to: display.filePosition(at: row), in: source.browser,
+                           itemAtRow: { display.item(at: $0 + display.copyRows.count) },
                            skipsGroupHeaders: display.groups != nil)
         }
 

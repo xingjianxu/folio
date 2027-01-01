@@ -74,6 +74,7 @@ final class BrowserState {
 
     private var pending: Request?
     private(set) var listing = DirectoryListing()
+    private(set) var directoryEnteredAt = Date.now
     private(set) var directory: BrowserDirectory? {
         get { listing.snapshot }
         set { replaceDirectory(newValue) }
@@ -84,6 +85,7 @@ final class BrowserState {
         let previous = listing.location
         listing = DirectoryListing(next)
         if previous != next?.location {
+            directoryEnteredAt = .now
             if next?.location.collectionID == nil, sortSpec.keys.contains(where: { $0.key == .manual }) {
                 sortSpec = sortSpec.forDirectory
             }
