@@ -192,6 +192,77 @@ extension TerminalPanelUITests {
 }
 
 extension TerminalPanelUITests {
+    func testDockFillsTheWindowThroughoutHeightDrags() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try Data().write(to: fixture.directory.appending(path: "Keep.txt"))
+        try fixture.start()
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes", "-FolioTestDockDrag"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let jobs = window.buttons["jobStatus"]
+        let terminal = window.buttons["toggleTerminal"]
+        let screen = window.descendants(matching: .any)["terminalScreen"]
+        let result = fixture.data.appending(path: "dock-drag.json")
+
+        struct Edges: Decodable {
+            let filesTop: CGFloat
+            let dockBottom: CGFloat
+            let divider: CGFloat
+        }
+
+        func drag(_ distance: CGFloat, mode: String, capture: Bool = false) throws {
+            let divider = try XCTUnwrap(window.splitters.allElementsBoundByIndex.first { $0.frame.width > $0.frame.height })
+            let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5))
+            let statusY = jobs.frame.midY
+            try? FileManager.default.removeItem(at: result)
+            let timer = capture ? Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                    shot.name = "后台任务 Dock 调高，鼠标尚未松开"
+                    shot.lifetime = .keepAlways
+                    XCTContext.runActivity(named: "拖动过程") { $0.add(shot) }
+                }
+            } : nil
+            defer { timer?.invalidate() }
+            start.click(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
+                        withVelocity: .slow, thenHoldForDuration: 0.9)
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                FileManager.default.fileExists(atPath: result.path)
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 3), .completed, mode)
+            let samples = try JSONDecoder().decode([Edges].self, from: Data(contentsOf: result))
+            let before = try XCTUnwrap(samples.first)
+            let after = try XCTUnwrap(samples.last)
+            let held = samples.dropFirst().dropLast()
+            let direction: CGFloat = distance > 0 ? 1 : -1
+            let traveled = held.map { ($0.divider - before.divider) * direction }.max() ?? 0
+            XCTAssertGreaterThan(traveled, 20, "\(mode) 按住时分隔线应移动")
+            let topDrift = samples.map { abs($0.filesTop - before.filesTop) }.max() ?? 0
+            let bottomDrift = samples.map { abs($0.dockBottom - before.dockBottom) }.max() ?? 0
+            XCTAssertLessThanOrEqual(topDrift, 2, "\(mode) 文件区顶部应保持原位")
+            XCTAssertLessThanOrEqual(bottomDrift, 2, "\(mode) Dock 底部应保持原位")
+            XCTAssertEqual(jobs.frame.midY, statusY, accuracy: 2, "\(mode) 状态栏位置应保持原位")
+            XCTAssertEqual(after.divider, try XCTUnwrap(held.last).divider, accuracy: 2, "\(mode) 松手后保留高度")
+        }
+
+        XCTAssertTrue(window.outlineRows.staticTexts["Keep.txt"].waitForExistence(timeout: 8))
+        app.menuBars.menuBarItems["测试窗口宽度"].click()
+        app.menuItems["重置窗口大小"].click()
+        jobs.click()
+        XCTAssertTrue(window.jobDock.waitForExistence(timeout: 5))
+        try drag(60, mode: "仅后台任务，向上", capture: true)
+        try drag(-60, mode: "仅后台任务，向下")
+
+        terminal.click()
+        XCTAssertTrue(screen.waitForExistence(timeout: 5))
+        try drag(60, mode: "终端与后台任务")
+        jobs.click()
+        XCTAssertTrue(window.jobDock.waitForNonExistence(timeout: 5))
+        try drag(-60, mode: "仅终端")
+    }
+
     func testJobsShareTheDockAndRememberTheDraggedSplit() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
