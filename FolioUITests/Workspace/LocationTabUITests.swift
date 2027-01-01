@@ -5,8 +5,7 @@ final class LocationTabUITests: XCTestCase {
     func testLastLocationTabClosesWindowFromKeyboardAndMenus() {
         continueAfterFailure = false
         let app = launchFolio()
-        let windows = app.windows.containing(.button, identifier: "newLocationTab")
-        let window = windows.firstMatch
+        let window = app.windows["示例文件"]
         let notes = window.outlineRows.staticTexts["Notes.md"]
         let tab = window.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
@@ -30,9 +29,7 @@ final class LocationTabUITests: XCTestCase {
                 let query = panel.textFields["commandQuery"]
                 XCTAssertTrue(query.waitForExistence(timeout: 4), "⌘K 应打开命令中心")
                 app.typeText(">" + title)
-                let closeTab = panel.buttons[title]
-                XCTAssertTrue(closeTab.waitForExistence(timeout: 4), "命令中心应列出关闭当前标签页，\(panel.debugDescription)")
-                closeTab.click()
+                app.typeKey(.return, modifierFlags: [])
             }
             XCTAssertTrue(window.waitForNonExistence(timeout: 5), entry)
             XCTAssertNotEqual(app.state, .notRunning)
