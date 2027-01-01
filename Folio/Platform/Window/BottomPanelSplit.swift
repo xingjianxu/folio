@@ -21,6 +21,15 @@ struct BottomPanelSplit<Browser: View>: NSViewControllerRepresentable {
             .environment(\.scenePhase, context.environment.scenePhase))
     }
 
+    // The window owns the available space. Fitting to the split's temporary
+    // subview sizes during divider tracking can shrink the whole content column.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: BottomSplitController,
+                      context: Context) -> CGSize? {
+        guard let width = proposal.width, let height = proposal.height,
+              width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
     func updateNSViewController(_ controller: BottomSplitController, context: Context) {
         controller.browser.rootView = hosted(context)
         controller.bottom.rootView = BottomPanelContent(panel: panel, layout: layout, jobs: jobs)
@@ -33,6 +42,9 @@ final class BottomSplitController: NSSplitViewController {
     let bottom: NSHostingController<BottomPanelContent>
     private let item: NSSplitViewItem
     private let panel: BottomPanel
+    #if DEBUG
+    private var dragProbe: BottomPanelDragProbe?
+    #endif
     private var transition = 0
     private var needsExpansion = false
     private static let minimumHeight: CGFloat = 110
@@ -45,7 +57,11 @@ final class BottomSplitController: NSSplitViewController {
         bottom = NSHostingController(rootView: content)
         item = NSSplitViewItem(viewController: bottom)
         super.init(nibName: nil, bundle: nil)
-        splitView.isVertical = false
+        let dockSplit = DockSplitView()
+        dockSplit.dividerStyle = .thin
+        dockSplit.isVertical = false
+        dockSplit.didFinishTracking = { [weak self] in self?.rememberHeight() }
+        splitView = dockSplit
         self.browser.sizingOptions = []
         bottom.sizingOptions = []
         let files = NSSplitViewItem(viewController: self.browser)
@@ -63,6 +79,9 @@ final class BottomSplitController: NSSplitViewController {
     override func viewDidLayout() {
         super.viewDidLayout()
         if needsExpansion { setVisible(panel.isVisible, reduceMotion: true) }
+        #if DEBUG
+        if dragProbe == nil { dragProbe = BottomPanelDragProbe.start(self) }
+        #endif
     }
 
     func setVisible(_ visible: Bool, reduceMotion: Bool) {
@@ -103,11 +122,90 @@ final class BottomSplitController: NSSplitViewController {
 
     override func splitViewDidResizeSubviews(_ notification: Notification) {
         super.splitViewDidResizeSubviews(notification)
-        // The native tracking loop also reports the final size after mouse-up.
-        // Ignore intermediate animation frames and automatic window resizes.
+        // The native tracking loop may stop delivering resize notifications
+        // before mouse-up. Persist its final size separately.
+        guard (splitView as? DockSplitView)?.isTrackingDivider != true else { return }
+        rememberHeight()
+    }
+
+    private func rememberHeight() {
         guard !item.isCollapsed, item.maximumThickness == NSSplitViewItem.unspecifiedDimension,
               !splitView.inLiveResize, bottom.view.bounds.height >= Self.minimumHeight,
               panel.height != bottom.view.bounds.height else { return }
         panel.height = bottom.view.bounds.height
     }
 }
+
+private final class DockSplitView: NSSplitView {
+    var didFinishTracking: (() -> Void)?
+    private(set) var isTrackingDivider = false
+
+    override func mouseDown(with event: NSEvent) {
+        isTrackingDivider = true
+        super.mouseDown(with: event)
+        isTrackingDivider = false
+        didFinishTracking?()
+    }
+}
+
+#if DEBUG
+/// Records window-relative pane edges during AppKit's mouse tracking loop for UI tests.
+@MainActor
+private final class BottomPanelDragProbe: NSObject {
+    private static let output: URL? = {
+        let process = ProcessInfo.processInfo
+        guard process.arguments.contains("-FolioTestDockDrag"),
+              let directory = process.environment["FOLIO_TEST_DATA_DIR"], directory.hasPrefix("/") else { return nil }
+        return URL(filePath: directory).appending(path: "dock-drag.json")
+    }()
+
+    private struct Edges: Encodable {
+        let filesTop: CGFloat
+        let dockBottom: CGFloat
+        let divider: CGFloat
+    }
+
+    private weak var controller: BottomSplitController?
+    private var baseline: Edges?
+    private var samples: [Edges] = []
+
+    private init(_ controller: BottomSplitController) {
+        self.controller = controller
+    }
+
+    static func start(_ controller: BottomSplitController) -> BottomPanelDragProbe? {
+        guard output != nil, controller.splitView.window != nil else { return nil }
+        let probe = BottomPanelDragProbe(controller)
+        let timer = Timer(timeInterval: 1.0 / 60, target: probe, selector: #selector(tick(_:)),
+                          userInfo: nil, repeats: true)
+        // The native divider runs in event-tracking mode while the button is held.
+        RunLoop.main.add(timer, forMode: .default)
+        RunLoop.main.add(timer, forMode: .eventTracking)
+        return probe
+    }
+
+    @objc private func tick(_ timer: Timer) {
+        guard let controller, controller.splitView.window != nil, let output = Self.output else {
+            timer.invalidate()
+            return
+        }
+        guard controller.bottom.view.window != nil else {
+            baseline = nil
+            samples.removeAll()
+            return
+        }
+        let files = controller.browser.view.convert(controller.browser.view.bounds, to: nil)
+        let dock = controller.bottom.view.convert(controller.bottom.view.bounds, to: nil)
+        let edges = Edges(filesTop: files.maxY, dockBottom: dock.minY, divider: files.minY)
+        if NSEvent.pressedMouseButtons & 1 != 0 {
+            samples.append(edges)
+        } else {
+            if let baseline, !samples.isEmpty {
+                try? JSONEncoder().encode([baseline] + samples + [edges]).write(to: output, options: .atomic)
+            }
+            baseline = edges
+            samples.removeAll(keepingCapacity: true)
+        }
+    }
+}
+#endif
