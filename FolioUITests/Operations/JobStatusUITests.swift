@@ -178,7 +178,11 @@ final class JobStatusUITests: XCTestCase {
             XCTAssertTrue(terminal.isEnabled && terminal.isHittable, window.debugDescription)
             terminal.click()
             XCTAssertTrue(window.buttons["terminalTab-1"].waitForExistence(timeout: 5), window.debugDescription)
-            XCTAssertTrue(resume.isHittable, window.jobDock.debugDescription)
+            resizeWindow(window, toWidth: 520)
+            defer { resizeWindow(window, toWidth: 720) }
+            XCTAssertLessThan(window.jobDock.frame.width, 300)
+            XCTAssertTrue(resume.wait(for: \.isHittable, toEqual: true, timeout: 5), window.jobDock.debugDescription)
+            XCTAssertTrue(window.buttons["jobCancel." + id].isHittable, window.jobDock.debugDescription)
             resume.click()
             let status = window.buttons["jobStatus"]
             XCTAssertTrue(status.wait(for: \.label, toEqual: "进行中 1", timeout: 5), status.label)

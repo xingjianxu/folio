@@ -199,9 +199,10 @@ private struct JobRow: View {
     let row: FolioQueueEntry?
     let monitor: JobMonitor
     let dockWidth: CGFloat?
-    private var docked: Bool { dockWidth != nil }
     let review: () -> Void
     @State private var expanded = false
+
+    private var docked: Bool { dockWidth != nil }
 
     private var waiting: Bool {
         row.map { [.manual, .capacity, .device, .network, .locked].contains($0.phase) } ?? false
@@ -211,9 +212,11 @@ private struct JobRow: View {
         let conflicts = job.recoveryPending ? [] : job.conflicts
         let transferring = job.summary.state == .running || job.summary.state == .paused
         let inlineProgress = transferring && (dockWidth ?? 0) >= 480
+        let stackControls = docked && (dockWidth ?? 0) < 300
         VStack(alignment: .leading, spacing: docked ? 5 : FolioVisualStyle.Spacing.medium) {
             HStack(spacing: 6) {
-                Text(job.operationName).fontWeight(.semibold).fixedSize()
+                Text(job.operationName).fontWeight(.semibold).lineLimit(1)
+                    .layoutPriority(1)
                 if let first = job.items.first {
                     Text(first.hasOutput ? first.output.displayName : first.displayTitle)
                         .lineLimit(1)
@@ -229,9 +232,10 @@ private struct JobRow: View {
                     .frame(width: 190)
                     .padding(.horizontal, 8)
                 }
-                JobStateText(job: job, queued: waiting && job.summary.state == .running)
-                    .accessibilityIdentifier("jobState.\(job.summary.jobID)")
-                if docked && job.isTracking { transport }
+                if !stackControls { stateAndControls }
+            }
+            if stackControls {
+                HStack { stateAndControls }
             }
             if job.recoveryPending {
                 HStack {
@@ -286,6 +290,12 @@ private struct JobRow: View {
                 .font(.footnote)
             }
         }
+    }
+
+    @ViewBuilder private var stateAndControls: some View {
+        JobStateText(job: job, queued: waiting && job.summary.state == .running)
+            .accessibilityIdentifier("jobState.\(job.summary.jobID)")
+        if docked && job.isTracking { transport }
     }
 
     @ViewBuilder private var progressBar: some View {
