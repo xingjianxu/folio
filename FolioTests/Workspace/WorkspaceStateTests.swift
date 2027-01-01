@@ -190,7 +190,7 @@ struct WorkspaceStateTests {
         #expect(overrides.added.map(\.command) == [.window(.nextSpace), .window(.newTab)])
         #expect(overrides.fields["added"] == [binding("nextSpace", "⌃⌘B"), binding("newTab", "⌃⌘L")])
         #expect(ShortcutOverrides(fields: ["removed": [], "added": [binding("unknown", "⌃⌘U")]]) == nil)
-        #expect(ShortcutOverrides(fields: ["removed": [], "added": [binding("closeTask", "⌘Q")]]) == nil)
+        #expect(ShortcutOverrides(fields: ["removed": [], "added": [binding("closeTask", "⌘H")]]) == nil)
         #expect(WindowAction.newTab.title == "新建标签页")
         #expect(WindowAction.closeTab.title == "关闭当前标签页")
         #expect(ShortcutCatalog.byID["window.newTask"] == nil)

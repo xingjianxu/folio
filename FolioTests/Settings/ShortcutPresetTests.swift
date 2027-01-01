@@ -53,7 +53,8 @@ struct ShortcutPresetTests {
             let row = ShortcutBinding(entry.command, [.init("j")])
             #expect(ShortcutBinding(fields: row.fields) == row)
         }
-        for (key, command) in [("⌘W", BrowserCommand.window(.closeTab)), ("⇧⌘W", .window(.closeWindow)),
+        for (key, command) in [("⌘W", BrowserCommand.window(.closeTab)), ("⇧⌘W", .window(.closePane)),
+                               ("⌘Q", .window(.closeWindow)),
                                ("⌘2", .window(.view(.list))), ("⌘Y", .window(.preview)),
                                ("F2", .name(.rename)), ("⌘↓", .open)] {
             #expect(rows.first { $0.keyTitle == key }?.command == command)
@@ -63,6 +64,34 @@ struct ShortcutPresetTests {
         #expect(BrowserCommand.window(.space).targeting("Studio") == nil)
         #expect(BrowserCommand.open.targeting(UUID().uuidString) == nil)
         #expect(try ShortcutArchive(json: ShortcutArchive.export(store.active)).rows == rows)
+    }
+
+    @Test func closeDefaultsPreserveLegacyUnbindingAndCustomKeys() throws {
+        let pane = ShortcutPreset.closePane
+        let window = ShortcutPreset.closeWindow
+        let legacyWindow = ShortcutBinding(window.command, pane.keys)
+        let customWindow = ShortcutBinding(window.command, [.init("j")])
+        let customPane = ShortcutBinding(pane.command, [.init("k", modifiers: [.control, .command])])
+        for additions in [[], [customWindow, customPane]] {
+            let decoded = try #require(ShortcutOverrides(fields: [
+                "removed": [legacyWindow.fields], "added": additions.map(\.fields)
+            ]))
+            #expect(!decoded.rows.contains(window))
+            #expect(decoded.rows.contains(pane))
+            #expect(additions.allSatisfy(decoded.rows.contains))
+            #expect(ShortcutOverrides(fields: decoded.fields) == decoded)
+        }
+        for keys in [pane.keys, pane.keys + [.init("r", modifiers: [])]] {
+            let existing = ShortcutBinding(.reverseSort, keys)
+            let decoded = try #require(ShortcutOverrides(fields: ["removed": [], "added": [existing.fields]]))
+            #expect(decoded.rows.contains(existing))
+            #expect(!decoded.rows.contains(pane))
+            #expect(decoded.rows.contains(window))
+        }
+        let alreadyBound = try #require(ShortcutOverrides(fields: [
+            "removed": [legacyWindow.fields], "added": [pane.fields]
+        ]))
+        #expect(alreadyBound.rows.filter { $0 == pane }.count == 1)
     }
 
     @Test func retiredFavoritesPanelBindingPreservesTargetedFavoriteAndOtherShortcuts() throws {

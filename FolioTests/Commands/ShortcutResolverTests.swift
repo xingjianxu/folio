@@ -245,6 +245,15 @@ extension ShortcutResolverTests {
         #expect(try event(kVK_ANSI_W, .command, "z").wouldCloseBrowserWindow)
         #expect(try !event(kVK_ANSI_W, [.command, .option], "w").wouldCloseBrowserWindow)
         #expect(try !event(kVK_ANSI_Z, [], "w").wouldCloseBrowserWindow)
+
+        let closeWindow = SettingsProfile().shortcut(for: .window(.closeWindow))
+        let logicalQ = try event(kVK_ANSI_A, .command, "q")
+        #expect(logicalQ.shortcut == KeyboardShortcut("a"))
+        #expect(logicalQ.wouldTriggerCloseWindowMenu(closeWindow))
+        #expect(!logicalQ.wouldTriggerCloseWindowMenu(nil))
+        #expect(try !event(kVK_ANSI_A, [.command, .shift], "Q").wouldTriggerCloseWindowMenu(closeWindow))
+        #expect(try event(kVK_ANSI_Q, [.command, .option], "j")
+            .wouldTriggerCloseWindowMenu(KeyboardShortcut("j", modifiers: [.command, .option])))
     }
 
     @Test func legacySymbolsRemainEditableWithoutCapturingThePrefix() throws {

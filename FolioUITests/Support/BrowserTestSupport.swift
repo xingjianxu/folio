@@ -8,6 +8,12 @@ extension XCTestCase {
     }
 
     @MainActor
+    func quitFolio(in app: XCUIApplication) {
+        app.menuBars.menuBarItems["Folio"].click()
+        app.menuBars.menuItems["退出 Folio"].click()
+    }
+
+    @MainActor
     func launchFolio(location: String? = nil, arguments: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()

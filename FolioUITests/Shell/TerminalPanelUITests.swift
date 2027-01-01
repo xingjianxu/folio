@@ -25,7 +25,7 @@ final class TerminalPanelUITests: XCTestCase {
         try Data().write(to: fixture.directory.appending(path: "Keep.txt"))
         let app = fixture.launch()
         defer {
-            if app.state == .runningForeground { app.typeKey("q", modifierFlags: .command) }
+            if app.state == .runningForeground { quitFolio(in: app) }
             if !app.wait(for: .notRunning, timeout: 5) { app.terminate() }
         }
         let window = app.windows.firstMatch
@@ -97,7 +97,7 @@ extension TerminalPanelUITests {
         try Data("file-value\n".utf8).write(to: fixture.directory.appending(path: name))
         let app = fixture.launch()
         defer {
-            if app.state == .runningForeground { app.typeKey("q", modifierFlags: .command) }
+            if app.state == .runningForeground { quitFolio(in: app) }
             if !app.wait(for: .notRunning, timeout: 5) { app.terminate() }
         }
         let window = app.windows.firstMatch
@@ -174,7 +174,7 @@ extension TerminalPanelUITests {
         screen.click()
         app.typeText("folio_test=preserved")
         app.typeKey(.return, modifierFlags: [])
-        app.typeKey("q", modifierFlags: .command)
+        quitFolio(in: app)
         let confirm = app.buttons["停止并退出"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "未显示确认退出窗口")
         app.buttons["取消"].click()
@@ -184,7 +184,7 @@ extension TerminalPanelUITests {
         app.typeKey(.return, modifierFlags: [])
         let result = terminal(containing: "value=preserved", in: window)
         XCTAssertTrue(result.waitForExistence(timeout: 5), "取消退出后输出 \(String(describing: screen.value))")
-        app.typeKey("q", modifierFlags: .command)
+        quitFolio(in: app)
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "未显示确认退出窗口")
         confirm.click()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 8))
@@ -323,7 +323,7 @@ extension TerminalPanelUITests {
         app.typeKey("n", modifierFlags: .command)
         XCTAssertTrue(file.waitForExistence(timeout: 7), "窗口未恢复文件列表，第 \(#line) 行")
         XCTAssertFalse(screen.exists, "重新打开窗口后终端未收起 \(front.debugDescription)")
-        app.typeKey("q", modifierFlags: .command)
+        quitFolio(in: app)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 7), "窗口关闭后仍提示退出确认")
     }
 }

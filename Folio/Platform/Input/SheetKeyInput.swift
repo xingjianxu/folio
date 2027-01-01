@@ -49,11 +49,10 @@ struct SheetKeyInput: NSViewRepresentable {
         }
     }
 
-    // A document modal sheet disables Quit in the app menu.
     static func image(_ activity: ImageEditActivity) -> Self {
         Self { _, event, modifiers in
             guard modifiers == .command,
-                  event.shortcut?.key == "q" || event.shortcut?.key == "w",
+                  event.shortcut?.key == "w",
                   activity.crop.changed || activity.saving else { return event }
             if !activity.saving { activity.confirmClose = true }
             return nil
@@ -68,4 +67,19 @@ struct SheetKeyInput: NSViewRepresentable {
             return nil
         }
     }
+}
+
+
+// Let the application delegate handle termination and protect unsaved drafts
+// even when a document-modal editor sheet is the active window.
+struct EditorTerminationAccess: NSViewRepresentable {
+    final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.preventsApplicationTerminationWhenModal = false
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ nsView: Anchor, context: Context) {}
 }

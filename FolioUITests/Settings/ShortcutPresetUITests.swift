@@ -88,7 +88,7 @@ final class ShortcutPresetUITests: XCTestCase {
             app.typeKey("j", modifierFlags: [.control, .command])
             XCTAssertEqual(tabs.count, 1)
         }
-        app.typeKey("w", modifierFlags: [.shift, .command])
+        app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(first.waitForNonExistence(timeout: 5))
         XCTAssertTrue(second.exists)
     }
@@ -108,7 +108,7 @@ final class ShortcutPresetUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["previewTitle"].waitForExistence(timeout: 5))
     }
 
-    func testCloseLocationTabAndWindowAreSeparate() {
+    func testCloseLocationTabPaneAndWindowAreSeparate() {
         continueAfterFailure = false
         let app = launchFolio()
         let window = app.windows.firstMatch
@@ -136,9 +136,31 @@ final class ShortcutPresetUITests: XCTestCase {
         app.buttons["关闭"].firstMatch.click()
         XCTAssertEqual(tabs.count, 1)
         XCTAssertEqual(tabs.firstMatch.identifier, original)
-        app.typeKey("t", modifierFlags: .command)
+        let notes = window.outlineRows.staticTexts["Notes.md"]
+        notes.click()
         app.typeKey("w", modifierFlags: [.shift, .command])
+        XCTAssertTrue(notes.exists)
+
+        window.buttons["toggleSplitPane"].click()
+        let marker = window.descendants(matching: .any)["activePaneMarker"]
+        XCTAssertTrue(marker.waitForExistence(timeout: 4))
+        XCTAssertEqual(marker.label, "当前浏览面板：右栏")
+        window.buttons["sidebar.cover"].click()
+        let cover = window.outlineRows.staticTexts["封面草稿.pdf"]
+        XCTAssertTrue(cover.waitForExistence(timeout: 4))
+        app.typeKey("w", modifierFlags: [.shift, .command])
+        XCTAssertTrue(cover.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(notes.exists)
+
+        app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(window.waitForNonExistence(timeout: 5))
+        app.typeKey("q", modifierFlags: .command)
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(window.waitForNonExistence(timeout: 5))
+        quitFolio(in: app)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
     }
 
     func testReverseLookupReplacementSwitchAndDispatch() throws {

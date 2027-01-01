@@ -42,7 +42,7 @@ final class DirectoryOpenUITests: XCTestCase {
                       "The external launch did not use the test library")
         XCTAssertEqual(windows.count, 1, "Cold windows \(diagnostics(app))")
         XCTAssertEqual(tabs(in: window).count, 1, "Cold tabs \(diagnostics(app))")
-        app.typeKey("q", modifierFlags: .command)
+        quitFolio(in: app)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 8), "Cold quit failed")
 
         app.open(fixture.directory)

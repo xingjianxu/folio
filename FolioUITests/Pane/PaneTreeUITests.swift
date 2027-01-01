@@ -54,7 +54,7 @@ final class PaneTreeUITests: XCTestCase {
         captureWindow(window, named: "T112 左右拆分后调整右侧上下比例")
 
         // Quit normally so the app flushes the final drag before relaunch.
-        app.typeKey("q", modifierFlags: .command)
+        quitFolio(in: app)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
         app.launch()
         XCTAssertTrue(left.waitForExistence(timeout: 7), window.debugDescription)

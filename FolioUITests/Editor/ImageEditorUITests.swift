@@ -44,8 +44,10 @@ final class ImageEditorUITests: XCTestCase {
         XCTAssertFalse(save.isEnabled)
         rotate.click()
         XCTAssertEqual(dimensions.value as? String, "300 × 400")
-        app.typeKey("q", modifierFlags: .command)
         let keep = app.buttons["继续编辑"]
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertFalse(keep.exists)
+        quitFolio(in: app)
         XCTAssertTrue(keep.waitForExistence(timeout: 5), "退出确认未弹出，\(app.debugDescription)")
         keep.click()
         XCTAssertEqual(dimensions.value as? String, "300 × 400")
