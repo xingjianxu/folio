@@ -113,9 +113,9 @@ final class FileDragUITests: XCTestCase {
             drag(rows[names[1]], to: rows["Artwork"])
         }
         window.buttons["jobStatus"].click()
-        XCTAssertTrue(app.popovers.staticTexts["复制"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.popovers.staticTexts["已完成"].waitForExistence(timeout: 5), app.debugDescription)
-        captureWindow(app.popovers.firstMatch, named: "T094 多选复制到文件夹")
+        XCTAssertTrue(window.jobDock.staticTexts["复制"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(window.jobDock.staticTexts["已完成"].waitForExistence(timeout: 5), app.debugDescription)
+        captureWindow(window.jobDock, named: "T094 多选复制到文件夹")
         for name in names {
             XCTAssertEqual(try Data(contentsOf: fixture.directory.appending(path: name)), Data(name.utf8))
             XCTAssertEqual(try Data(contentsOf: folder.appending(path: name)), Data(name.utf8))
@@ -178,14 +178,14 @@ final class FileDragUITests: XCTestCase {
         preview.invalidate()
         app.activate()
         window.buttons["jobStatus"].click()
-        let jobs = app.popovers.firstMatch
+        let jobs = window.jobDock
         guard jobs.staticTexts["已完成"].waitForExistence(timeout: 5) else { return XCTFail(app.debugDescription) }
         captureWindow(jobs, named: "T094 Finder 拖入")
         let imported = folder.appending(path: incoming.lastPathComponent)
         XCTAssertEqual(try Data(contentsOf: imported), bytes)
         XCTAssertTrue(jobs.staticTexts["移动"].exists)
         XCTAssertFalse(files.fileExists(atPath: incoming.path))
-        app.typeKey(.escape, modifierFlags: [])
+        window.buttons["collapseJobs"].click()
 
         if usingChecks {
             window.buttons["checkboxSelection"].click()
@@ -241,7 +241,7 @@ final class FileDragUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
         window.buttons["jobStatus"].click()
         XCTAssertTrue(app.staticTexts["暂无后台任务"].waitForExistence(timeout: 4))
-        captureWindow(app.popovers.firstMatch, named: "T094 只读目录及取消均未提交")
+        captureWindow(window.jobDock, named: "T094 只读目录及取消均未提交")
         XCTAssertEqual(try Data(contentsOf: source), data)
         for url in [writable, locked] {
             XCTAssertTrue(try files.contentsOfDirectory(atPath: url.path).isEmpty)
@@ -277,8 +277,8 @@ final class FileDragUITests: XCTestCase {
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(rows[target.lastPathComponent].waitForNonExistence(timeout: 5))
         window.buttons["jobStatus"].click()
-        XCTAssertTrue(app.popovers.staticTexts["暂无后台任务"].waitForExistence(timeout: 5))
-        captureWindow(app.popovers.firstMatch, named: "T109 目标丢失未提交任务")
+        XCTAssertTrue(window.jobDock.staticTexts["暂无后台任务"].waitForExistence(timeout: 5))
+        captureWindow(window.jobDock, named: "T109 目标丢失未提交任务")
         XCTAssertEqual(try Data(contentsOf: source), content)
         XCTAssertEqual(try files.contentsOfDirectory(atPath: fixture.directory.path), [source.lastPathComponent])
     }

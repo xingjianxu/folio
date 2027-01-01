@@ -1,6 +1,10 @@
 import XCTest
 
 extension XCUIElement {
+    @MainActor var jobDock: XCUIElement {
+        descendants(matching: .any)["jobDock"]
+    }
+
     @MainActor var workspaceSwitcher: XCUIElement {
         toolbars.descendants(matching: .any)["toolbarWorkspace"]
     }

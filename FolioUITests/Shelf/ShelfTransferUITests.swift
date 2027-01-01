@@ -60,8 +60,8 @@ final class ShelfTransferUITests: XCTestCase {
         let keep = app.buttons["keepBoth.0"]
         XCTAssertTrue(keep.waitForExistence(timeout: 5), app.debugDescription)
         keep.click()
-        XCTAssertTrue(app.popovers.staticTexts["Brief 2.txt"].waitForExistence(timeout: 7))
-        captureWindow(app.popovers.firstMatch, named: "清空后保留双方并交付原任务")
+        XCTAssertTrue(window.jobDock.staticTexts["Brief 2.txt"].waitForExistence(timeout: 7))
+        captureWindow(window.jobDock, named: "清空后保留双方并交付原任务")
         XCTAssertEqual(try Data(contentsOf: folder.appending(path: "Brief 2.txt")), Data("Brief.txt".utf8))
         XCTAssertEqual(try Data(contentsOf: folder.appending(path: "Brief.txt")), Data("original".utf8))
         XCTAssertFalse(files.fileExists(atPath: folder.appending(path: "Other.txt").path))

@@ -2,40 +2,12 @@ import SwiftUI
 
 struct QueueControls: View {
     let queue: JobQueue
+    var docked = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let snapshot = queue.snapshot {
-                HStack(spacing: 6) {
-                    Menu {
-                        Button("自动调度") { Task { await queue.change(.parallelism(0)) } }
-                        Button("串行") { Task { await queue.change(.parallelism(1)) } }
-                        Menu("并行数") {
-                            ForEach(2...32, id: \.self) { number in
-                                Button("\(number) 项") {
-                                    Task { await queue.change(.parallelism(UInt32(number))) }
-                                }
-                            }
-                        }
-                        Divider()
-                        LimitMenu(title: "全局限速", limit: snapshot.globalLimit) { limit in
-                            Task { await queue.change(.globalLimit(limit)) }
-                        }
-                    } label: {
-                        Label(policy(snapshot.parallelism), systemImage: "slider.horizontal.3")
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("设置任务队列的并行数和全局限速")
-                    .accessibilityIdentifier("queueSettings")
-                    Spacer(minLength: 0)
-                    Button(snapshot.manual ? "启动队列" : "手动排队") {
-                        Task { await queue.change(.manual(!snapshot.manual)) }
-                    }
-                    .help(snapshot.manual ? "按顺序放行全部排队任务" : "新任务先排队，已开始的任务继续执行")
-                    .accessibilityIdentifier("queueManual")
-                }
-                .disabled(queue.editing || queue.readError != nil)
+                if !docked { QueueButtons(queue: queue, snapshot: snapshot) }
                 if snapshot.manual {
                     Text("新任务等待启动，可单独立即执行。").foregroundStyle(.secondary)
                 }
@@ -60,7 +32,58 @@ struct QueueControls: View {
         .font(.footnote)
         .controlSize(.small)
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.vertical, docked ? 0 : 6)
+    }
+}
+
+struct QueueButtons: View {
+    let queue: JobQueue
+    let snapshot: FolioQueueSnapshot
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Menu {
+                Button("自动调度") { Task { await queue.change(.parallelism(0)) } }
+                Button("串行") { Task { await queue.change(.parallelism(1)) } }
+                Menu("并行数") {
+                    ForEach(2...32, id: \.self) { number in
+                        Button("\(number) 项") {
+                            Task { await queue.change(.parallelism(UInt32(number))) }
+                        }
+                    }
+                }
+                Divider()
+                LimitMenu(title: "全局限速", limit: snapshot.globalLimit) { limit in
+                    Task { await queue.change(.globalLimit(limit)) }
+                }
+            } label: {
+                if compact {
+                    Image(systemName: "slider.horizontal.3").accessibilityLabel(policy(snapshot.parallelism))
+                } else {
+                    Label(policy(snapshot.parallelism), systemImage: "slider.horizontal.3")
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("设置任务队列的并行数和全局限速")
+            .accessibilityIdentifier("queueSettings")
+            if !compact { Spacer(minLength: 0) }
+            Button {
+                Task { await queue.change(.manual(!snapshot.manual)) }
+            } label: {
+                let title = snapshot.manual ? "启动队列" : "手动排队"
+                if compact {
+                    Label(title, systemImage: snapshot.manual ? "play.fill" : "pause.rectangle")
+                        .labelStyle(.iconOnly)
+                } else {
+                    Text(title)
+                }
+            }
+            .help(snapshot.manual ? "按顺序放行全部排队任务" : "新任务先排队，已开始的任务继续执行")
+            .accessibilityIdentifier("queueManual")
+        }
+        .disabled(queue.editing || queue.readError != nil)
     }
 
     private func policy(_ value: UInt32) -> String {

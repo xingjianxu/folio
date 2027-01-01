@@ -79,7 +79,7 @@ final class ProfessionalDeliveryAcceptanceUITests: XCTestCase {
         XCTAssertNotNil(identity)
         XCTAssertEqual(try Data(contentsOf: delivered), archive)
         XCTAssertEqual(try Data(contentsOf: prior), Data("approved brief".utf8))
-        captureWindow(app.popovers.firstMatch, named: "T159 ZIP 已交付，首项等待决定")
+        captureWindow(window.jobDock, named: "T159 ZIP 已交付，首项等待决定")
 
         app.terminate()
         app.launch()
@@ -87,12 +87,12 @@ final class ProfessionalDeliveryAcceptanceUITests: XCTestCase {
         jobs.click()
         XCTAssertTrue(state.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["skipConflict.0"].waitForExistence(timeout: 5))
-        captureWindow(app.popovers.firstMatch, named: "T159 同一任务重启后只核对待决项")
+        captureWindow(window.jobDock, named: "T159 同一任务重启后只核对待决项")
         app.buttons["skipConflict.0"].click()
         expectation(for: NSPredicate(format: "value == '部分完成'"), evaluatedWith: state)
         waitForExpectations(timeout: 6)
-        captureWindow(app.popovers.firstMatch, named: "T159 核对后跳过旧冲突，保留已完成项")
-        app.typeKey(.escape, modifierFlags: [])
+        captureWindow(window.jobDock, named: "T159 核对后跳过旧冲突，保留已完成项")
+        window.buttons["collapseJobs"].click()
 
         // The old conflict is no longer authorized. Resubmit only that source.
         XCTAssertTrue(rows["Brief.txt"].waitForExistence(timeout: 5))
@@ -107,8 +107,8 @@ final class ProfessionalDeliveryAcceptanceUITests: XCTestCase {
         let keep = app.buttons["keepBoth.0"]
         XCTAssertTrue(keep.waitForExistence(timeout: 5))
         keep.click()
-        XCTAssertTrue(app.popovers.staticTexts["Brief 2.txt"].waitForExistence(timeout: 7))
-        captureWindow(app.popovers.firstMatch, named: "T159 仅重新提交同名文件并保留双方")
+        XCTAssertTrue(window.jobDock.staticTexts["Brief 2.txt"].waitForExistence(timeout: 7))
+        captureWindow(window.jobDock, named: "T159 仅重新提交同名文件并保留双方")
         XCTAssertEqual(try files.contentsOfDirectory(atPath: output.path).sorted(),
                        ["Brief 2.txt", "Brief.txt", zipName])
         XCTAssertEqual(try files.attributesOfItem(atPath: delivered.path)[.systemFileNumber] as? NSNumber, identity)

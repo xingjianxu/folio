@@ -175,7 +175,7 @@ extension LayoutPresetTests {
             return
         }
         #expect(inspector.content == .inspector(nil))
-        #expect(window.bottomPanel.tool == nil && window.bottomPanel.sessions.isEmpty)
+        #expect(!window.bottomPanel.isVisible && window.bottomPanel.sessions.isEmpty)
         #expect(!String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self).contains("terminal"))
     }
 }

@@ -365,12 +365,12 @@ extension ShortcutResolverTests {
             #expect(resolver.handle(add, in: context, repeated: true))
             #expect(panel.sessions.count == 2 && panel.activeTerminal !== first)
             #expect(resolver.handle(toggle, in: context))
-            #expect(panel.tool == nil)
+            #expect(!panel.isVisible)
             context.focus = .text
             #expect(!resolver.handle(toggle, in: context))
             context.focus = .browser
             #expect(resolver.handle(toggle, in: context))
-            #expect(panel.sessions.count == 2 && panel.tool == .terminal)
+            #expect(panel.sessions.count == 2 && panel.showsTerminal)
         }
     }
 }

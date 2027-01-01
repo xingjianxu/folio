@@ -341,7 +341,7 @@ struct MainWindowShell: View {
 
     private func detail(_ session: WindowSession, workspace: WorkspaceState, tools: WorkspaceTools) -> some View {
         VStack(spacing: 0) {
-            BottomPanelSplit(panel: session.bottomPanel, layout: workspace.layout) {
+            BottomPanelSplit(panel: session.bottomPanel, layout: workspace.layout, jobs: session.jobs) {
                 VStack(spacing: 0) {
                     if layout.width == .focusedPane, !workspace.layout.hasTools,
                        let target = workspace.layout.direction.targetPath {
