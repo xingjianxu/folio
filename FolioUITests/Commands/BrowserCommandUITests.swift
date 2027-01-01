@@ -40,7 +40,7 @@ final class BrowserCommandUITests: XCTestCase {
             case "快捷键":
                 app.typeKey("c", modifierFlags: [.control, .shift, .command])
             default:
-                app.typeKey("k", modifierFlags: .command)
+                app.typeKey("p", modifierFlags: [.command, .shift])
                 XCTAssertTrue(query.waitForExistence(timeout: 4), app.debugDescription)
                 let copy = app.buttons["复制到目标"]
                 XCTAssertTrue(copy.waitForExistence(timeout: 4))
@@ -88,7 +88,7 @@ final class BrowserCommandUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey("m", modifierFlags: [.control, .shift, .command])
         XCTAssertFalse(confirm.exists)
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         XCTAssertTrue(query.waitForExistence(timeout: 4))
         XCTAssertFalse(app.buttons["复制到目标"].exists)
         XCTAssertFalse(app.buttons["移动到目标"].exists)
@@ -114,7 +114,7 @@ final class BrowserCommandUITests: XCTestCase {
         app.typeKey("a", modifierFlags: .command)
         app.typeText("draft")
         app.typeKey("[", modifierFlags: .command)
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         app.typeKey("d", modifierFlags: [.control, .shift, .command])
         XCTAssertEqual(editor.value as? String, "draft")
         XCTAssertFalse(app.textFields["commandQuery"].exists)

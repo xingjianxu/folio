@@ -171,6 +171,7 @@ struct ShortcutWindow {
         case .chooseApplication: return BrowserOpen.isAvailable(in: browser)
         case .copyFolder: return browser.currentLocation?.nativeDirectoryPath != nil
         case .trash, .jobs, .inbox: return browser.isLive
+        case .addRemoteStorage: return FolioContext.shared.network.canAdd
         case .flat: return browser.isLive && (browser.flatOptions != nil || browser.canShowFlat)
         case .refresh: return browser.isLive && browser.requestID == nil && browser.currentLocation != nil
         case .zoomIn, .zoomOut:

@@ -14,7 +14,7 @@ enum WindowAction: Hashable {
     case layoutStyle(LayoutPreset.BuiltIn), iconSize(GridIconSize)
     case clipboardCopy, paste, moveHere
     case newLink, spaceGroup, leaveSpaceGroup, createSpaceGroup, toggleTag, clearTag, descendants
-    case networkConnections, settings, inbox, jobs, recent, trash, chooseApplication, copyFolder, flat, refresh, zoomIn, zoomOut, resetZoom
+    case addRemoteStorage, networkConnections, settings, inbox, jobs, recent, trash, chooseApplication, copyFolder, flat, refresh, zoomIn, zoomOut, resetZoom
     case chooseShelf, copyShelf, moveShelf
     case openArchive, zip, sevenZip, compress, compressShelf, closeArchive, archiveParent, extract, extractAll
     case renameMember, removeMembers, previewMember, addMembers
@@ -85,6 +85,7 @@ enum WindowAction: Hashable {
         case .toggleTag: "添加或移除文件标签"
         case .clearTag: "清除标签筛选"
         case .descendants: "切换包含子标签"
+        case .addRemoteStorage: "添加远程存储…"
         case .networkConnections: "网络连接…"
         case .settings: "打开设置"
         case .inbox: "打开收件箱"
@@ -142,7 +143,7 @@ enum WindowAction: Hashable {
         case .view: "rectangle.grid.2x2"
         case .terminal, .newTerminal: "terminal"
         case .copyAs, .copyList: "doc.on.doc"
-        case .networkConnections: "network"
+        case .addRemoteStorage, .networkConnections: "network"
         case .preview: "eye"
         default: "command"
         }
@@ -174,7 +175,7 @@ enum ShortcutCatalog {
                          .swapPositions, .lock, .unlock, .newLink, .link, .leaveLink, .jobPane, .previewPane, .inspectorPane,
                          .terminal, .newTerminal, .dock, .layout, .saveLayout])
         append("视图", [.preview, .namedView, .flat, .zoomIn, .zoomOut, .resetZoom])
-        append("位置与导航", [.recent, .refresh, .trash, .networkConnections])
+        append("位置与导航", [.recent, .refresh, .trash, .addRemoteStorage, .networkConnections])
         add("openDirectoryTab", .openDirectory(.tab), "文件操作")
         add("openDirectoryPane", .openDirectory(.pane), "文件操作")
         append("文件操作", [.toggleFavorite])

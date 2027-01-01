@@ -9,6 +9,8 @@ struct MainWindowShell: View {
     @State private var editingToolbar = false
     @State private var savingLayout = false
     @State private var removingLayout: LayoutPreset?
+    @State private var remoteStorage: RemoteStorageRequest?
+    @State private var remoteStorageIssue: String?
     #if os(macOS)
     @Environment(\.tabWindow) private var window
     @Environment(\.openWindow) private var openWindow
@@ -26,6 +28,12 @@ struct MainWindowShell: View {
     @State private var commands = CommandPresentation()
     @State private var favorites = FavoritePresentation()
     @State private var request: ShortcutRequest?
+
+    private struct RemoteStorageRequest: Identifiable {
+        let draft: NetworkConnection
+        let browser: BrowserState
+        var id: UUID { draft.id }
+    }
 
     var body: some View {
         Group {
@@ -134,6 +142,18 @@ struct MainWindowShell: View {
         }
         .modifier(HistoryPresentation(commands: commands, browser: browser, jobs: jobs))
         .sheet(item: $commands.transfer) { TransferSheet(transfer: $0) }
+        .sheet(item: $remoteStorage) { request in
+            ConnectionEditor(mounts: FolioContext.shared.network, draft: request.draft, browser: request.browser,
+                             onConnectionIssue: { [issue = $remoteStorageIssue] in issue.wrappedValue = $0 })
+                .background(SheetKeyInput.naming)
+        }
+        .alert("远程存储连接", isPresented: Binding(
+            get: { remoteStorageIssue != nil }, set: { if !$0 { remoteStorageIssue = nil } }
+        )) {
+            Button("好") {}
+        } message: {
+            Text(remoteStorageIssue ?? "")
+        }
         #if os(macOS)
         .modifier(MenuBarCommands(context: context, jobs: jobs, commands: commands))
         .background(ShortcutInput(commands: context, profile: SettingsStore.shared.active))
@@ -319,6 +339,9 @@ struct MainWindowShell: View {
             case .newWindow:
                 openWindow(id: MainWindowScene.id, value: MainWindowPolicy.shared.windowToOpen())
             case .closeWindow: window?.close()
+            case .addRemoteStorage:
+                remoteStorage = .init(draft: NetworkConnection(profile: SettingsStore.shared.active.id),
+                                      browser: workspace.browser)
             case .networkConnections:
                 FolioContext.shared.network.showSettings = true
                 openSettings()

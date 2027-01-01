@@ -22,7 +22,7 @@ final class BrowserNameUITests: XCTestCase {
         XCTAssertEqual(rows.count, 1)
         captureWindow(window, named: "T070 空目录新建文件夹后选中")
 
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         XCTAssertTrue(app.textFields["commandQuery"].waitForExistence(timeout: 4))
         app.buttons["新建文件"].click()
         XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)

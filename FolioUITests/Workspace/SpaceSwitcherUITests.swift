@@ -166,7 +166,7 @@ final class SpaceSwitcherUITests: XCTestCase {
         captureWindow(window, named: "标题栏回到原空间降序")
         if sidebarVisible { app.typeKey("s", modifierFlags: [.option, .command]) }
 
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         let query = app.textFields["commandQuery"]
         XCTAssertTrue(query.waitForExistence(timeout: 3))
         app.typeText("@zzz")

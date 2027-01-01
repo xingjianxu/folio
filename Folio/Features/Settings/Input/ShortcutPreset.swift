@@ -21,8 +21,10 @@ enum ShortcutPreset {
     static let reopenClosedTab = ShortcutBinding(.window(.reopenClosedTab), [.init("t", modifiers: [.shift, .command])])
     static let closeWindow = ShortcutBinding(.window(.closeWindow), [.init("q")])
     static let closePane = ShortcutBinding(.window(.closePane), [.init("w", modifiers: [.shift, .command])])
+    static let commandCenter = ShortcutBinding(.commandCenter, ShortcutNotation.parse("⇧⌘P")!)
+    static let addRemoteStorage = ShortcutBinding(.window(.addRemoteStorage), ShortcutNotation.parse("⌘K")!)
     static let migrated = [rename] + terminal + [favorite, newClipboardFile, reopenClosedTab,
-                                                closeWindow, closePane]
+                                                closeWindow, closePane, commandCenter, addRemoteStorage]
 
     static let defaults: [ShortcutBinding] = {
         let table: [(BrowserCommand, String)] = [
@@ -39,7 +41,7 @@ enum ShortcutPreset {
             (.name(.newFolder), "⇧⌘N"), (.name(.newFile), "⌥⌘N"),
             (.delete, "⌘⌫"), (.window(.copyAs(.path)), "⌥⌘C"),
             (.selectAll, "⌘A"), (.clearSelection, "⌥⌘A"), (.selection(.invert), "⌃⌘I"),
-            (.toggleHiddenItems, "⇧⌘."), (.commandCenter, "⌘K"), (.fullSearch(""), "⌘F"),
+            (.toggleHiddenItems, "⇧⌘."), (.fullSearch(""), "⌘F"),
             (.collect, "⇧⌘S"), (.shelfPopover, "⌥⌘B"), (.history, "⌃⌘Y"),
             (.transfer(.copy), "⌃⇧⌘C"), (.transfer(.move), "⌃⇧⌘M"),
             (.toggleSplit, "⌃⇧⌘D"), (.switchPane, "⌥⌘]"), (.reverseSort, "⌃⌘R")
@@ -250,6 +252,11 @@ struct ShortcutOverrides: Equatable {
         if removed.contains(legacyCloseWindow) {
             removed.removeAll { $0 == legacyCloseWindow }
             if !removed.contains(ShortcutPreset.closeWindow) { removed.append(ShortcutPreset.closeWindow) }
+        }
+        let legacyCommandCenter = ShortcutBinding(.commandCenter, ShortcutPreset.addRemoteStorage.keys)
+        if removed.contains(legacyCommandCenter) {
+            removed.removeAll { $0 == legacyCommandCenter }
+            if !removed.contains(ShortcutPreset.commandCenter) { removed.append(ShortcutPreset.commandCenter) }
         }
         // Older profiles may already own a new default key (or its chord prefix).
         // Keep their explicit bindings and respect the 256-row limit.

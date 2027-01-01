@@ -16,7 +16,7 @@ final class CommandNavigationUITests: XCTestCase {
         let original = owner.outlineRows.containing(.staticText, identifier: "Original.md").firstMatch
         XCTAssertTrue(original.waitForExistence(timeout: 7))
         original.click()
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         let panel = app.windows["commandCenter"]
         let input = panel.textFields["commandQuery"]
         XCTAssertTrue(input.waitForExistence(timeout: 3))
@@ -74,7 +74,7 @@ final class CommandNavigationUITests: XCTestCase {
         let panel = app.windows["commandCenter"]
         let field = panel.textFields["commandQuery"]
         func query(_ value: String, hit: String) {
-            app.typeKey("k", modifierFlags: .command)
+            app.typeKey("p", modifierFlags: [.command, .shift])
             XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
             app.typeText(value)
             XCTAssertTrue(panel.buttons[hit].waitForExistence(timeout: 3), panel.debugDescription)

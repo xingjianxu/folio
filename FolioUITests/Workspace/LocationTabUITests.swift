@@ -24,10 +24,10 @@ final class LocationTabUITests: XCTestCase {
                 tab.rightClick()
                 window.menuItems["关闭标签页"].click()
             default:
-                app.typeKey("k", modifierFlags: .command)
+                app.typeKey("p", modifierFlags: [.command, .shift])
                 let panel = app.windows["commandCenter"]
                 let query = panel.textFields["commandQuery"]
-                XCTAssertTrue(query.waitForExistence(timeout: 4), "⌘K 应打开命令中心")
+                XCTAssertTrue(query.waitForExistence(timeout: 4), "⇧⌘P 应打开命令中心")
                 app.typeText(">" + title)
                 app.typeKey(.return, modifierFlags: [])
             }

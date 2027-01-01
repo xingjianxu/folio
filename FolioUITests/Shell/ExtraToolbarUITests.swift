@@ -86,7 +86,7 @@ final class ExtraToolbarUITests: XCTestCase {
         menu.menuItems["默认空间"].click()
         XCTAssertTrue(activity.waitForExistence(timeout: 5))
         XCTAssertFalse(window.buttons["activity-commandSearch"].exists)
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         XCTAssertTrue(app.textFields["commandQuery"].waitForExistence(timeout: 3))
         app.typeKey(.escape, modifierFlags: [])
     }

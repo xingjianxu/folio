@@ -38,7 +38,7 @@ final class DeleteUITests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: second), Data("other".utf8))
 
         a.click()
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         XCTAssertTrue(app.textFields["commandQuery"].waitForExistence(timeout: 4))
         let delete = app.buttons["删除"]
         XCTAssertTrue(delete.waitForExistence(timeout: 4), app.debugDescription)

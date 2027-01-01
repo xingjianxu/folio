@@ -3,7 +3,6 @@ import SwiftUI
 struct SidebarLocations: View {
     let browser: BrowserState
     @Environment(CommandPresentation.self) private var commands
-    @Environment(\.openSettings) private var openSettings
     @State private var storage = SidebarStorage()
     @State private var revision = 0
     @State private var failure: String?
@@ -33,35 +32,21 @@ struct SidebarLocations: View {
                     action(place) { commands.showsRecent = true }
                 case .internalDisks, .externalDisks, .network, .diskImages, .iCloud, .cloudStorage:
                     if place == .network {
-                        row(place) {
-                            Button {
-                                mounts.addRequested = true
-                                mounts.showSettings = true
-                                openSettings()
-                            } label: {
-                                SidebarPlaceLabel(place: place, title: "添加远程存储…")
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("network-sidebar-add")
-                        }
-                        ForEach(mounts.connections) { spec in
+                        ForEach(mounts.mountedConnections) { spec in
                             row(place) {
                                 HStack(spacing: 4) {
                                     Button {
-                                        mounts.connect(spec, in: browser)
+                                        mounts.open(spec.id, in: browser)
                                     } label: {
-                                        SidebarPlaceLabel(place: place, title: spec.name)
+                                        SidebarPlaceLabel(place: place, title: spec.name, symbol: spec.kind.sidebarSymbol)
                                     }.buttonStyle(.plain)
                                         .accessibilityIdentifier("network-sidebar-" + spec.name)
                                         .help(mounts.messages[spec.id] ?? spec.kind.rawValue + " · " + spec.host)
                                     if mounts.busy(spec.id) {
                                         ProgressView().controlSize(.mini)
-                                    } else if mounts.volume(spec.id) != nil {
+                                    } else {
                                         Button("卸载", systemImage: "eject") { mounts.disconnect(spec) }
                                             .labelStyle(.iconOnly).buttonStyle(.borderless)
-                                    } else {
-                                        Image(systemName: mounts.messages[spec.id] == nil ? "circle" : "exclamationmark.triangle")
-                                            .font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
                             }
@@ -70,7 +55,7 @@ struct SidebarLocations: View {
                     ForEach(storage.rows(for: place, showingComputer: items.visible.contains(.computer))
                         .filter { !mounts.listed($0.url.path) }) { entry in
                         if let target = browser.initialLocation?.replacingPath(LocalFiles.path(of: entry.url)) {
-                            folder(place, title: entry.title, target: target)
+                            folder(place, title: entry.title, target: target, symbol: entry.symbol)
                         }
                     }
                 default:
@@ -94,10 +79,10 @@ struct SidebarLocations: View {
         )) { Button("好") {} } message: { Text(failure ?? "") }
     }
 
-    private func folder(_ place: SidebarPlace, title: String, target: BrowserLocation) -> some View {
+    private func folder(_ place: SidebarPlace, title: String, target: BrowserLocation, symbol: String? = nil) -> some View {
         row(place) {
             SidebarDirectoryButton(browser: browser, target: target) {
-                SidebarPlaceLabel(place: place, title: title)
+                SidebarPlaceLabel(place: place, title: title, symbol: symbol)
             }
         }
         .help(BreadcrumbPath(location: target).text)
@@ -146,9 +131,10 @@ private extension SidebarPlace {
 private struct SidebarPlaceLabel: View {
     let place: SidebarPlace
     let title: String
+    var symbol: String? = nil
 
     var body: some View {
-        FolioDensityLabel(title: title, systemImage: place.symbol)
+        FolioDensityLabel(title: title, systemImage: symbol ?? place.symbol)
             .contentShape(Rectangle())
             .draggable(SidebarPlaceDrag(profile: SettingsStore.shared.active.id, place: place))
     }

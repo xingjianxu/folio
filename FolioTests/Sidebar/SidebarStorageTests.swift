@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import Folio
 
@@ -9,6 +9,21 @@ struct SidebarStorageTests {
         #expect(SidebarStorage.category(local: true, internalDrive: true, removable: true, model: nil) == .externalDisks)
         #expect(SidebarStorage.category(local: true, internalDrive: false, removable: true, model: "Disk Image") == .diskImages)
         #expect(SidebarStorage.category(local: false, internalDrive: false, removable: false, model: nil) == .network)
+    }
+
+    @Test func networkVolumeSymbolsMatchKnownProtocolsAndFallBackForUnknownVolumes() {
+        let symbols = NetworkProtocol.allCases.map(\.sidebarSymbol)
+        #expect(Set(symbols).count == NetworkProtocol.allCases.count)
+        #expect(symbols.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil })
+        let url = URL(filePath: "/Volumes/Share")
+        for (fileSystem, expected) in [("smbfs", NetworkProtocol.smb), ("ftp", .ftp), ("sshfs", .sftp)] {
+            let entry = SidebarStorage.Entry(place: .network, url: url, title: "Share",
+                                             networkProtocol: NetworkProtocol(fileSystemType: fileSystem))
+            #expect(entry.symbol == expected.sidebarSymbol)
+        }
+        let unknown = SidebarStorage.Entry(place: .network, url: url, title: "Share",
+                                           networkProtocol: NetworkProtocol(fileSystemType: "nfs"))
+        #expect(unknown.symbol == SidebarPlace.network.symbol)
     }
 
     @Test func rootIsNotRepeatedAndHiddenCategoriesStayAbsent() async {

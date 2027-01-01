@@ -197,6 +197,12 @@ struct NetworkMountTests {
         func unmount(_ volume: VolumeReceipt) async throws { volumes[volume.path] = nil }
     }
 
+    private struct MountedDirectorySource: BrowserDirectorySource {
+        func directory(at location: BrowserLocation) throws -> BrowserDirectory {
+            BrowserDirectory(location: location, name: "Fixture", items: [])
+        }
+    }
+
     private actor Secrets: NetworkCredentials {
         var values = [ProfileCredentials.Account: Data]()
         var denySave = false
@@ -285,23 +291,28 @@ struct NetworkMountTests {
         }
         let mounts = manager()
         let spec = try await mounts.save(.init(profile: settings.active.id, host: "server"), password: nil)
+        #expect(mounts.mountedConnections.isEmpty)
         mounts.connect(spec)
         while mounts.busy(spec.id) { await Task.yield() }
         let receipt = try #require(provider.volumes[second])
         let child = receipt.url.appending(path: "folder")
         #expect(NetworkVolumes.known(child)?.volume == receipt)
         #expect(mounts.volume(spec.id)?.path == first)
+        #expect(mounts.mountedConnections == [spec])
+        #expect(mounts.listed(first))
         #expect(!mounts.listed(second))
         #expect(NetworkCatalog(directory: root).records.first?.otherShares == [receipt])
         let reopened = manager()
         reopened.disconnect(spec)
         while reopened.busy(spec.id) { await Task.yield() }
         #expect(reopened.volume(spec.id) == receipt)
+        #expect(reopened.mountedConnections == [spec])
         #expect(reopened.listed(second))
         await #expect(throws: MountFailure.self) { try await reopened.remove(spec) }
         reopened.disconnect(spec)
         while reopened.busy(spec.id) { await Task.yield() }
         #expect(provider.volumes.isEmpty)
+        #expect(reopened.mountedConnections.isEmpty)
         #expect(throws: MountFailure.self) { try NetworkVolumes.check(child, writing: true) }
     }
 
@@ -329,9 +340,11 @@ struct NetworkMountTests {
         let spec = try NetworkConnection(profile: settings.active.id, kind: .sftp, host: "work").validated()
         try await mounts.save(spec, password: nil)
         try Data("changed".utf8).write(to: root.appending(path: "network-connections.json"))
-        mounts.connect(spec)
+        var issue: String?
+        mounts.connect(spec, onIssue: { issue = $0 })
         while mounts.busy(spec.id) { await Task.yield() }
         #expect(mounts.messages[spec.id]?.contains("未能保存") == true)
+        #expect(issue == mounts.messages[spec.id])
         #expect(mounts.volume(spec.id) != nil)
         #expect(!mounts.canTerminate)
         mounts.disconnect(spec)
@@ -404,6 +417,16 @@ struct NetworkMountTests {
         try settings.selectProfile(original)
         provider.volumes.removeAll()
         mounts.open(connection.id)
+        #expect(policy.pendingMenu == nil)
+
+        var local = FolioLocation()
+        local.address.local.kind = .directory
+        local.address.local.path = Data(root.path.utf8)
+        let initial = BrowserLocation(local)
+        let browser = BrowserState(source: MountedDirectorySource(), initialLocation: initial)
+        mounts.connect(connection, in: browser)
+        while mounts.busy(connection.id) { await Task.yield() }
+        #expect(browser.currentLocation?.fileLocation?.address.local.path == Data(connection.mountPath.utf8))
         #expect(policy.pendingMenu == nil)
     }
 

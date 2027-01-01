@@ -401,7 +401,7 @@ final class FileContextMenuUITests: XCTestCase {
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
         XCTAssertTrue(report.exists)
 
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         let query = app.textFields["commandQuery"]
         XCTAssertTrue(query.waitForExistence(timeout: 3))
         query.typeText("#delivery")

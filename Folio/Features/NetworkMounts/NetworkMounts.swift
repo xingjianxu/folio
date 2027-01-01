@@ -49,9 +49,9 @@ final class NetworkMounts {
     private(set) var queues = [UUID: FTPControl.Queue]()
     private(set) var tools = MountTools()
     var showSettings = false
-    var addRequested = false
     private let route: (UUID) -> Void
     var unreadable: Bool { catalog.unreadable }
+    var canAdd: Bool { !unreadable && settings.readError == nil }
     var canTerminate: Bool {
         tasks.isEmpty && saving.isEmpty && unsaved.keys.allSatisfy { mounted[$0] == nil }
     }
@@ -72,6 +72,14 @@ final class NetworkMounts {
     var connections: [NetworkConnection] {
         catalog.records.map(\.connection).filter { $0.profile == settings.active.id }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    var mountedConnections: [NetworkConnection] {
+        var paths = Set<String>()
+        return connections.filter { spec in
+            guard let path = mounted[spec.id]?.path else { return false }
+            return paths.insert(path).inserted
+        }
     }
 
     func refresh() {
@@ -189,7 +197,8 @@ final class NetworkMounts {
         }
     }
 
-    func connect(_ spec: NetworkConnection, in target: BrowserState? = nil) {
+    func connect(_ spec: NetworkConnection, in target: BrowserState? = nil,
+                 onIssue: ((String) -> Void)? = nil) {
         refresh()
         guard !busy(spec.id), connections.contains(spec) else { return }
         if mounted[spec.id] != nil { open(spec.id, in: target); return }
@@ -220,12 +229,18 @@ final class NetworkMounts {
                     // Mount succeeded independently of the catalog write. Keep the volume
                     // manageable until it is safely ejected, including FTP queue checks.
                     unsaved[spec.id] = receipts
-                    messages[spec.id] = "已连接，但未能保存卷信息。请在退出 Folio 前卸载并检查连接文件。"
+                    let message = "已连接，但未能保存卷信息。请在退出 Folio 前卸载并检查连接文件。"
+                    messages[spec.id] = message
+                    onIssue?(message)
                 }
                 refresh()
                 if !Task.isCancelled, fromSettings || target != nil { open(spec.id, in: target) }
             } catch is CancellationError {
-            } catch { messages[spec.id] = error.localizedDescription }
+            } catch {
+                let message = error.localizedDescription
+                messages[spec.id] = message
+                onIssue?(message)
+            }
         }
     }
 

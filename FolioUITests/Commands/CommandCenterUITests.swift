@@ -19,7 +19,7 @@ final class CommandCenterUITests: XCTestCase {
         let right = try XCTUnwrap(browsers.allElementsBoundByIndex.max { $0.frame.midX < $1.frame.midX })
         right.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.85)).click()
         XCTAssertTrue(panel.waitForNonExistence(timeout: 3))
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         let sort = panel.buttons["反转名称排序"]
         XCTAssertTrue(sort.waitForExistence(timeout: 3), app.debugDescription)
         sort.click()
@@ -36,7 +36,7 @@ final class CommandCenterUITests: XCTestCase {
         let browser = app.windows.containing(.button, identifier: "toggleSplitPane").firstMatch
         let row = browser.outlineRows.containing(.staticText, identifier: "Photo 2.jpg").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         let panel = app.windows["commandCenter"]
         let query = panel.textFields["commandQuery"]
         XCTAssertTrue(query.waitForExistence(timeout: 4), app.debugDescription)
@@ -83,7 +83,7 @@ final class CommandCenterUITests: XCTestCase {
         defer { app.terminate() }
         let browser = app.windows.containing(.staticText, identifier: file).firstMatch
         XCTAssertTrue(browser.waitForExistence(timeout: 7))
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         let panel = app.windows["commandCenter"]
         let query = panel.textFields["commandQuery"]
         XCTAssertTrue(query.waitForExistence(timeout: 4), app.debugDescription)
@@ -125,7 +125,7 @@ final class CommandCenterUITests: XCTestCase {
         XCTAssertEqual(notes.count, 2)
         notes[1].click()
         let field = app.textFields["commandQuery"]
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         XCTAssertTrue(field.waitForExistence(timeout: 3), app.debugDescription)
         app.typeText(">")
         XCTAssertTrue(app.buttons["反转名称排序"].waitForExistence(timeout: 2), app.debugDescription)
@@ -139,7 +139,7 @@ final class CommandCenterUITests: XCTestCase {
         app.menuBars.menuItems["反转名称排序"].click()
         XCTAssertLessThan(rows("Notes.md")[1].frame.midY, rows("Report.pdf")[1].frame.midY)
 
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         XCTAssertTrue(field.waitForExistence(timeout: 3))
         app.typeText(">unknown")
         app.typeKey(.return, modifierFlags: [])
@@ -165,13 +165,13 @@ final class CommandCenterUITests: XCTestCase {
         XCTAssertTrue(cover.waitForExistence(timeout: 5))
         cover.click()
         let field = app.textFields["commandQuery"]
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         XCTAssertTrue(field.waitForExistence(timeout: 3))
         app.typeKey(.downArrow, modifierFlags: [])
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(field.waitForNonExistence(timeout: 3))
         XCTAssertTrue(window.staticTexts["封面草稿.pdf"].exists)
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         XCTAssertTrue(field.waitForExistence(timeout: 3))
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(window.staticTexts["Notes.md"].waitForExistence(timeout: 3))
