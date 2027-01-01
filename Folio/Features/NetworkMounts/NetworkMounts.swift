@@ -74,10 +74,10 @@ final class NetworkMounts {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    var mountedConnections: [NetworkConnection] {
+    var sidebarConnections: [NetworkConnection] {
         var paths = Set<String>()
         return connections.filter { spec in
-            guard let path = mounted[spec.id]?.path else { return false }
+            guard let path = mounted[spec.id]?.path else { return true }
             return paths.insert(path).inserted
         }
     }

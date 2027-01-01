@@ -51,7 +51,7 @@ final class NetworkMountUITests: XCTestCase {
         try fixture.start()
         let app = fixture.launch()
         defer { app.terminate() }
-        let window = app.windows.firstMatch
+        let window = app.windows.containing(.button, identifier: "newLocationTab").firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 8), "浏览器窗口未出现")
         XCTAssertFalse(window.buttons["network-sidebar-add"].exists)
         let sheet = window.sheets.firstMatch
@@ -80,7 +80,27 @@ final class NetworkMountUITests: XCTestCase {
         sheet.buttons["network-save"].click()
         XCTAssertTrue(host.waitForNonExistence(timeout: 6), "仅保存后添加表单仍可见")
         XCTAssertFalse(app.settingsWindow.exists)
-        XCTAssertFalse(window.buttons["network-sidebar-work-sftp"].exists)
+        let connection = window.buttons["network-sidebar-work-sftp"]
+        XCTAssertTrue(connection.waitForExistence(timeout: 6), window.debugDescription)
+        XCTAssertEqual(connection.value as? String, "未挂载")
+        XCTAssertFalse(window.buttons["卸载"].exists)
+        connection.rightClick()
+        app.menuItems["隐藏“网络卷”"].click()
+        XCTAssertTrue(connection.waitForNonExistence(timeout: 5), window.debugDescription)
+        app.typeKey(",", modifierFlags: .command)
+        let appearance = app.settingsWindow
+        XCTAssertTrue(appearance.waitForExistence(timeout: 8))
+        appearance.selectSettingsPage("外观")
+        appearance.radioButtons["侧边栏"].click()
+        appearance.buttons["layout.locationItems"].click()
+        let networkToggle = app.checkBoxes["location.toggle.network"]
+        XCTAssertTrue(networkToggle.waitForExistence(timeout: 5), appearance.debugDescription)
+        networkToggle.click()
+        XCTAssertTrue(connection.waitForExistence(timeout: 6), window.debugDescription)
+        app.buttons["location.done"].click()
+        XCTAssertTrue(app.buttons["location.done"].waitForNonExistence(timeout: 5))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(appearance.waitForNonExistence(timeout: 5))
         app.menuBars.menuBarItems["浏览"].click()
         app.menuItems["网络连接…"].firstMatch.click()
         let settings = app.settingsWindow
@@ -103,7 +123,7 @@ final class NetworkMountUITests: XCTestCase {
         try fixture.start()
         let app = fixture.launch()
         defer { app.terminate() }
-        let window = app.windows.firstMatch
+        let window = app.windows.containing(.button, identifier: "newLocationTab").firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 8))
         app.typeKey("k", modifierFlags: .command)
         let sheet = window.sheets.firstMatch
@@ -113,7 +133,16 @@ final class NetworkMountUITests: XCTestCase {
         host.click()
         host.typeText("sftp://127.0.0.1:1")
         sheet.buttons["network-save-connect"].click()
-        XCTAssertTrue(window.staticTexts["远程存储连接"].waitForExistence(timeout: 12), app.debugDescription)
+        let failure = window.staticTexts["远程存储连接"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 12), app.debugDescription)
+        window.buttons["好"].click()
+        let connection = window.buttons["network-sidebar-127.0.0.1"]
+        XCTAssertTrue(connection.wait(for: \.isHittable, toEqual: true, timeout: 6), window.debugDescription)
+        XCTAssertEqual(connection.value as? String, "未挂载")
+        connection.click()
+        XCTAssertTrue(failure.waitForExistence(timeout: 12), app.debugDescription)
+        window.buttons["好"].click()
+        XCTAssertTrue(connection.isEnabled)
         XCTAssertFalse(app.settingsWindow.exists)
     }
 

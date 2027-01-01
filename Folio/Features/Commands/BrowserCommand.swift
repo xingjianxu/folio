@@ -116,6 +116,7 @@ final class CommandPresentation {
     var showsRecent = false
     var showsJobs = false
     var showsTrash = false
+    var remoteStorageIssue: String?
     var search: SearchPresentation?
     var transfer: PaneTransfer?
     var history: OperationHistory?
