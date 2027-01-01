@@ -70,7 +70,7 @@ extension BrowserState {
         var next = sortSpec
         next.keys.removeAll { $0.id == id }
         if next.keys.isEmpty {
-            next.keys = [.asc(.name())]
+            next.keys = SortSpec.default.keys
         }
         sortSpec = next
     }
@@ -136,7 +136,7 @@ extension BrowserState {
         sortSpec = next
     }
 
-    /// Resets sorting back to default natural ascending without clearing filters,
+    /// Resets the default sort without clearing filters,
     /// groups, or collapsed group states.
     func resetSortSpec() {
         sortSpec = .default
@@ -231,12 +231,13 @@ extension BrowserState {
     /// Filtering and tag enrichment preserve the order of locally sorted rows.
     func groupedSnapshot(forVisibleItems items: [BrowserItem]) -> GroupedSnapshot {
         guard sortsItemsLocally, !outlineActive else { return groupedSnapshot(for: items) }
-        return GroupedSnapshot.build(orderedItems: items, groupSpec: groupSpec, sortSpec: sortSpec)
+        return GroupedSnapshot.build(orderedItems: items, groupSpec: groupSpec, sortSpec: itemSortSpec)
     }
 
     func groupedSnapshot(for items: [BrowserItem]) -> GroupedSnapshot {
-        let ordered = sortSpec.apply(to: items, manualOrder: manualOrder)
-        return GroupedSnapshot.build(orderedItems: ordered, groupSpec: groupSpec, sortSpec: sortSpec)
+        let sort = itemSortSpec
+        let ordered = sort.apply(to: items, manualOrder: manualOrder)
+        return GroupedSnapshot.build(orderedItems: ordered, groupSpec: groupSpec, sortSpec: sort)
     }
 
     func groupSelectionState(for path: GroupPath, in snapshot: GroupedSnapshot) -> GroupSelectionState {

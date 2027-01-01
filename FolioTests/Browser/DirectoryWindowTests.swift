@@ -761,6 +761,7 @@ struct DirectoryWindowTests {
         let state = BrowserState(client: client)
         await state.loadPending()
         let first = try #require(state.item(at: 0))
+        #expect(!state.canSortAndGroupLocally && first.name == "Item 0")
         state.select([first.id])
         state.showRows(500_000..<500_030)
         await state.prefetch()

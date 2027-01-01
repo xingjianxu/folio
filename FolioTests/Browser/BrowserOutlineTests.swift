@@ -356,10 +356,19 @@ struct BrowserOutlineTests {
     }
 
     @Test func pagedRootRetainsItsOffscreenSelectionOnRefresh() async throws {
-        try await LocalBrowserFixture.withBrowser(files: (0..<769).map { "z\($0).txt" }) { browser, _ in
+        try await LocalBrowserFixture.withBrowser(files: (0..<769).map { "z\($0).txt" }) { browser, root in
             let folder = try #require(browser.item(at: 0))
+            for (name, access) in [("A.txt", 1_701_000_000), ("Z.txt", 1_702_000_000)] {
+                let url = root.appending(path: "subfolder").appending(path: name)
+                try Data().write(to: url)
+                let times = [timeval(tv_sec: access, tv_usec: 0), timeval(tv_sec: access, tv_usec: 0)]
+                try #require(utimes(url.path, times) == 0)
+            }
             browser.setExpanded(true, item: folder)
             await settle(browser)
+            #expect(!browser.canSortAndGroupLocally)
+            #expect(browser.item(at: 1)?.name == "A.txt")
+            #expect(browser.item(at: 2)?.name == "Z.txt")
             let lastRow = browser.outlineCount - 1
             browser.showRows(lastRow..<(lastRow + 1))
             await browser.outline.pageTask?.value

@@ -65,7 +65,8 @@ struct BrowserColumnPath {
         // Each branch owns a different state object and view task. Even a
         // non-cooperative late response can only update its discarded object.
         child = link.map { link in
-            let state = BrowserState(columnOf: browser, loading: link.destination, expected: link.reference)
+            let state = BrowserState(columnOf: browser, loading: link.destination, expected: link.reference,
+                                     viewKind: .columns)
             return Level(link: link, state: state, reference: link.reference)
         }
     }
@@ -81,7 +82,8 @@ struct BrowserColumnPath {
             guard column.currentLocation == level.link.destination,
                   BrowserColumnLink(browser, items: browser.visibleItems) == level.link else { return }
             let reference = browser.directory?.resource.flatMap { try? SavedResource($0) }
-            ancestors.append(Level(link: level.link, state: BrowserState(columnOf: browser), reference: reference))
+            let state = BrowserState(columnOf: browser, viewKind: .columns)
+            ancestors.append(Level(link: level.link, state: state, reference: reference))
         } else {
             guard let index = ancestors.firstIndex(where: { $0.id == level.id }),
                   ancestors.last?.link.destination == browser.currentLocation,

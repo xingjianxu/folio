@@ -233,9 +233,11 @@ final class BrowserState {
     /// Neighbouring columns share the directory source and result model, never the
     /// pane's command target. A child starts a new read. An ancestor continues
     /// watching from the exact snapshot and cursor the user was looking at.
-    init(columnOf parent: BrowserState, loading child: BrowserLocation? = nil, expected: SavedResource? = nil) {
+    init(columnOf parent: BrowserState, loading child: BrowserLocation? = nil, expected: SavedResource? = nil,
+         viewKind: FileViewKind = .list) {
         source = parent.source
         sharedSource = parent.sharedSource
+        self.viewKind = viewKind
         sortSpec = parent.sortSpec
         isAscending = parent.isAscending
         showsHiddenItems = parent.showsHiddenItems
@@ -424,11 +426,14 @@ final class BrowserState {
     }
 
     // Versioned pages, flat listings and recent files keep their source order.
-    // A live collection's default order can also differ from the name sort.
     var sortsItemsLocally: Bool {
         guard isLive else { return true }
-        guard directory?.window == nil, flatOptions == nil, !showsRecentFiles else { return false }
-        return isArchiveListing || !sortSpec.isDefault
+        guard canSortAndGroupLocally else { return false }
+        return presentedKind == .list || isArchiveListing || !sortSpec.isDefault
+    }
+
+    var itemSortSpec: SortSpec {
+        sortSpec.isDefault && presentedKind != .list ? .nameAscending : sortSpec
     }
 
     var sortedItems: [BrowserItem] {
@@ -436,15 +441,15 @@ final class BrowserState {
             guard let directory else { return [] }
             guard sortsItemsLocally else { return directory.items }
             if isArchiveListing {
-                return sortSpec.apply(to: showsHiddenItems ? directory.items : directory.items.filter { !$0.isHidden })
+                return itemSortSpec.apply(to: showsHiddenItems ? directory.items : directory.items.filter { !$0.isHidden })
             }
-            return sortSpec.apply(to: directory.items, manualOrder: manualOrder)
+            return itemSortSpec.apply(to: directory.items, manualOrder: manualOrder)
         }
         let items = directory?.items ?? []
         let filtered = showsHiddenItems && tagFilterKeys == nil ? items : items.filter {
             (showsHiddenItems || !$0.isHidden) && matchesTag($0)
         }
-        return sortSpec.apply(to: filtered)
+        return itemSortSpec.apply(to: filtered)
     }
 
     // A collection's manual direction must not leak into the first directory page.
@@ -453,10 +458,12 @@ final class BrowserState {
         return sortSpec.forDirectory.primaryKey?.direction == .asc
     }
 
+    // Access-time sorting is local. A source page still arrives in name order.
     private func syncPrimaryDirection() {
-        if let first = sortSpec.keys.first {
-            let asc = first.direction == .asc
-            if isAscending != asc { isAscending = asc }
+        if sortSpec.isDefault {
+            isAscending = true
+        } else if let first = sortSpec.primaryKey, first.key != .accessed {
+            isAscending = first.direction == .asc
         }
     }
 
@@ -490,15 +497,17 @@ final class BrowserState {
     }
 
     func reverseSortOrder() {
-        if sortSpec.keys.isEmpty {
-            sortSpec.keys = [.desc(.name())]
-        } else {
-            sortSpec.keys[0].direction = sortSpec.keys[0].direction.reversed
-        }
-        isAscending = sortSpec.keys[0].direction == .asc
         if let flatOptions {
+            isAscending.toggle()
             directory?.sortFlat(grouped: flatOptions.mode == .grouped, ascending: isAscending)
             return
+        }
+        if sortSpec.isDefault || sortSpec.keys.isEmpty {
+            sortSpec.keys = [SortKeySpec(key: .name(), direction: isAscending ? .desc : .asc)]
+        } else if !canSortAndGroupLocally, sortSpec.primaryKey?.key == .accessed {
+            isAscending.toggle()
+        } else {
+            sortSpec.keys[0].direction = sortSpec.keys[0].direction.reversed
         }
         if isLive && !isArchiveListing { enqueue(pending ?? Request(location: currentLocation ?? restoring?.location, move: .visit)) }
     }
@@ -1427,10 +1436,7 @@ extension BrowserState {
             saved = browser.savedBrowser
             positions = browser.savedPositions
             var configuration = browser.viewConfiguration
-            // A flat search may have reversed its own sort direction.
-            if let saved, !configuration.sort.keys.isEmpty {
-                configuration.sort.keys[0].direction = saved.ascending ? .asc : .desc
-            }
+            if let saved { configuration.sort = saved.sort ?? .default }
             view = configuration
             namedViewID = browser.namedViewID
             ordinaryView = browser.ordinaryView
@@ -1473,7 +1479,7 @@ extension BrowserState {
             anchor: scrollAnchor, selection: selection, beforeFilter: originalSelection,
             filter: filterError == nil ? filterQuery : "", quickFind: isQuickFind,
             syntax: filterOptions.syntax.rawValue, caseSensitive: filterOptions.caseSensitive,
-            multipleTerms: filterOptions.multipleTerms, filterFolders: filterOptions.filterFolders
+            multipleTerms: filterOptions.multipleTerms, filterFolders: filterOptions.filterFolders, sort: sortSpec
         )
     }
 
@@ -1499,12 +1505,8 @@ extension BrowserState {
     func restore(_ saved: SavedBrowser, reopeningTab: TabSnapshot? = nil) {
         guard isLive == (saved.location.fileLocation != nil) else { return }
         projectAttributeLocation = nil
+        sortSpec = saved.sort ?? .default
         isAscending = saved.ascending
-        if sortSpec.keys.isEmpty {
-            sortSpec.keys = [SortKeySpec(key: .name(), direction: saved.ascending ? .asc : .desc)]
-        } else {
-            sortSpec.keys[0].direction = saved.ascending ? .asc : .desc
-        }
         if isLive {
             restoring = saved
             // The user can move focus after a quick find. Don't locate the

@@ -2,6 +2,34 @@ import XCTest
 
 final class DirectoryWindowUITests: XCTestCase {
     @MainActor
+    func testPagedDirectoryKeepsNameOrderWhenAccessHeaderIsClicked() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        for index in 0...128 {
+            let file = fixture.directory.appending(path: "Item \(index).txt")
+            try Data().write(to: file)
+            let access = timeval(tv_sec: 1_700_000_000 + index, tv_usec: 0)
+            XCTAssertEqual(utimes(file.path, [access, access]), 0)
+        }
+        try fixture.start()
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows.staticTexts
+        let first = rows["Item 0.txt"].firstMatch
+        let second = rows["Item 1.txt"].firstMatch
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 8), window.debugDescription)
+        resizeWindow(window, toWidth: 900)
+        let accessed = window.fileHeader("访问时间")
+        XCTAssertTrue(accessed.wait(for: \.isHittable, toEqual: true, timeout: 4), window.debugDescription)
+        XCTAssertLessThan(first.frame.midY, second.frame.midY)
+        accessed.click()
+        XCTAssertTrue((accessed.value as? String ?? "").isEmpty)
+        XCTAssertLessThan(first.frame.midY, second.frame.midY)
+    }
+
+    @MainActor
     func testJumpToMiddleAndReverseInPagedDirectory() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

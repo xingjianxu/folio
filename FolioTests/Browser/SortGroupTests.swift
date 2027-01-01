@@ -18,19 +18,60 @@ struct SortGroupTests {
     #endif
 
     @Test @MainActor func accessHeaderSortUsesFilesystemTimeAndKeepsMissingValuesLast() {
-        func row(_ id: String, accessed: Int64?) -> BrowserItem {
+        func row(_ id: String, _ name: String, accessed: Int64?) -> BrowserItem {
             var resource = FolioResource()
             resource.accessedUnixMillis = accessed
-            return BrowserItem(id: id, name: id, kind: .file, resource: resource)
+            return BrowserItem(id: id, name: name, kind: .file, resource: resource)
         }
-        let items = [row("a", accessed: nil), row("b", accessed: 2000), row("c", accessed: 1000),
-                     row("d", accessed: 2000)]
+        let items = [row("a", "Missing", accessed: nil), row("b", "Photo 10", accessed: 2000),
+                     row("c", "Old", accessed: 1000), row("d", "Photo 2", accessed: 2000)]
         let browser = BrowserState(items: items)
+        #expect(browser.sortSpec.isDefault)
+        #expect(browser.sortSpec.primaryKey?.direction == .desc)
+        #expect(browser.sortedItems.map(\.id) == ["d", "b", "c", "a"])
         browser.sortByColumn(.accessed, defaultDirection: .desc)
-        #expect(browser.sortedItems.map(\.id) == ["b", "d", "c", "a"])
-        browser.sortByColumn(.accessed, defaultDirection: .desc)
-        #expect(browser.sortedItems.map(\.id) == ["c", "b", "d", "a"])
+        #expect(browser.sortedItems.map(\.id) == ["c", "d", "b", "a"])
+        browser.resetSortSpec()
+        #expect(browser.sortedItems.map(\.id) == ["d", "b", "c", "a"])
         #expect(items[0].accessedLabel == "—")
+    }
+
+    @Test @MainActor func liveFolderAndCollectionDefaultToLatestAccessAndRestoreTheChosenSort() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.txt", "C.txt"]) { browser, folder in
+            let modified = timeval(tv_sec: 1_700_000_000, tv_usec: 0)
+            for (name, access) in [("A.txt", 1_701_000_000), ("B.txt", 1_703_000_000), ("C.txt", 1_702_000_000)] {
+                let times = [timeval(tv_sec: access, tv_usec: 0), modified]
+                try #require(utimes(folder.appending(path: name).path, times) == 0)
+            }
+            browser.retryLoad()
+            await browser.loadPending()
+            #expect(browser.visibleItems.map(\.name) == ["subfolder", "B.txt", "C.txt", "A.txt"])
+            browser.viewKind = .columns
+            let neighbour = BrowserState(columnOf: browser, viewKind: .columns)
+            #expect(neighbour.visibleItems.map(\.name) == ["A.txt", "B.txt", "C.txt", "subfolder"])
+            browser.viewKind = .list
+
+            let local = try #require(browser.localFiles)
+            let collections = LocalCollections(context: local.context)
+            let id = try await collections.create(name: "测试集合")
+            let references = try browser.visibleItems.reversed().filter { $0.kind == .file }.map { item in
+                try SavedResource(#require(item.resource))
+            }
+            try await collections.add(references, to: id)
+            try #require(browser.openCollection(id: id))
+            await browser.loadPending()
+            #expect(browser.visibleItems.map(\.name) == ["B.txt", "C.txt", "A.txt"])
+
+            browser.setPrimarySort(.name(), direction: .desc)
+            let snapshot = try #require(browser.savedBrowser)
+            let data = try JSONEncoder().encode(snapshot)
+            let restored = BrowserState(client: local)
+            restored.restore(try JSONDecoder().decode(SavedBrowser.self, from: data))
+            await restored.loadPending()
+            #expect(restored.visibleItems.map(\.name) == ["C.txt", "B.txt", "A.txt"])
+            restored.resetSortSpec()
+            #expect(restored.visibleItems.map(\.name) == ["B.txt", "C.txt", "A.txt"])
+        }
     }
 
     @Test func multiLevelSortPriorityChainReorderingAndModes() {
@@ -49,7 +90,7 @@ struct SortGroupTests {
         ]
         let browser = BrowserState(items: items)
 
-        // Default: folders first, natural name asc.
+        // Missing access dates leave folders first and break ties by natural name.
         #expect(browser.sortedItems.map(\.id) == ["d1", "f4", "f3", "f5", "f2", "f1"])
 
         // Folders last.

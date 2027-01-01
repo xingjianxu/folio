@@ -34,7 +34,7 @@ final class SortGroupUITests: XCTestCase {
         let primary = panel.buttons["sortKeyDirection.0"]
         XCTAssertEqual(primary.label, "切换 大小 方向")
         XCTAssertEqual(primary.value as? String, "降序")
-        XCTAssertEqual(panel.buttons["sortKeyDirection.1"].label, "切换 名称 方向")
+        XCTAssertEqual(panel.buttons["sortKeyDirection.1"].label, "切换 访问时间 方向")
         captureWindow(window, named: "T184 - 排序优先级面板调整")
 
         // Place null/empty-value group at top so it is visible immediately, then add extension grouping.

@@ -225,7 +225,7 @@ extension BrowserState {
                         (showsHiddenItems || !$0.isHidden) && matchesTag($0) &&
                             (isQuickFind || matchRanges(for: $0) != nil)
                     })
-                } else { ordered = sortSpec.isDefault ? raw : sortSpec.apply(to: raw) }
+                } else { ordered = canSortAndGroupLocally ? sortSpec.apply(to: raw) : raw }
                 items = ordered.enumerated().map { ($0.offset, $0.element) }
             }
             return (source, parent, depth, items, 0, 0, source.total ?? items.count)
