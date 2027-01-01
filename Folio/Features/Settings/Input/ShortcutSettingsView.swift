@@ -74,7 +74,7 @@ struct ShortcutSettingsView: View {
                 }
             }
             .formStyle(.grouped)
-            .frame(height: 119)
+            .frame(height: 154)
             VStack(spacing: 10) {
                 HStack {
                     Picker("分类", selection: $category) {

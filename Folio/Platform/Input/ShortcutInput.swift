@@ -118,8 +118,7 @@ struct ShortcutInput: NSViewRepresentable {
         var monitor: Any?
         var source: ShortcutInput?
         var resolver: ShortcutResolver?
-        private var hotKey: EventHotKeyRef?
-        private var handler: EventHandlerRef?
+        private var hotKey: SystemShortcut.Registration?
 
         @objc func cancel() { resolver?.cancel() }
 
@@ -166,31 +165,12 @@ struct ShortcutInput: NSViewRepresentable {
                   acceptsKeys, source?.commands.browser.selectionMode != .professional,
                   hotKey == nil,
                   resolver?.bindings.contains(.systemCenter) == true else { return }
-            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            let target = GetApplicationEventTarget()
-            let status = InstallEventHandler(target, { _, event, pointer in
-                guard let pointer, let event else { return OSStatus(eventNotHandledErr) }
-                var identifier = EventHotKeyID()
-                guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
-                                        nil, MemoryLayout<EventHotKeyID>.size, nil, &identifier) == noErr,
-                      identifier.signature == 0x464F4C49, identifier.id == 1 else {
-                    return OSStatus(eventNotHandledErr)
-                }
-                MainActor.assumeIsolated {
-                    Unmanaged<Host>.fromOpaque(pointer).takeUnretainedValue().openCenter()
-                }
-                return noErr
-            }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
-            guard status == noErr else { return }
-            hotKey = SystemShortcut.registerCenter()
-            if hotKey == nil { returning() }
+            hotKey = SystemShortcut.Registration(.center) { [weak self] in self?.openCenter() }
         }
 
         @objc func returning() {
-            if let hotKey { UnregisterEventHotKey(hotKey) }
-            if let handler { RemoveEventHandler(handler) }
+            hotKey?.stop()
             hotKey = nil
-            handler = nil
         }
 
         private func openCenter() {

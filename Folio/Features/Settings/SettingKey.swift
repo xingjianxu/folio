@@ -115,6 +115,7 @@ enum SettingKey: String, CaseIterable, Identifiable {
     case menuShortcuts = "menus.showShortcuts"
     case shortcuts = "input.shortcuts"
     case systemCommandCenter = "input.systemCommandCenter"
+    case systemWindowVisibility = "input.systemWindowVisibility"
     case chordTimeout = "input.chordTimeoutMilliseconds"
     case pointerGestures = "input.pointerGestures"
     case pointerMappings = "input.pointerMappings"
@@ -171,6 +172,7 @@ enum SettingKey: String, CaseIterable, Identifiable {
         case .menuShortcuts: .init(.menus, "显示快捷键", .toggle(true))
         case .shortcuts: .init(.input, "快捷键绑定", .shortcuts)
         case .systemCommandCenter: .init(.input, "全局快捷键 ⌃⌥⌘K 打开命令中心", .toggle(false))
+        case .systemWindowVisibility: .init(.input, "全局快捷键 ⌥F1 显示或隐藏 Folio", .toggle(true))
         case .chordTimeout: .init(.input, "连续按键超时（毫秒）", .integer(defaultValue: 1000, range: 100...5000))
         case .pointerGestures: .init(.input, "启用鼠标轨迹手势（⌥ 右键拖动）", .toggle(false))
         case .pointerMappings: .init(.input, "鼠标与触控板", .pointerMappings)

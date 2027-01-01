@@ -10,6 +10,7 @@ struct MainWindowScene: Scene {
         WindowGroup("Folio", id: Self.id, for: UUID.self) { $windowID in
             let preferred = policy.activeWindow == nil || policy.activeWindow == windowID
             MainWindowShell()
+                .background(MainWindowAnchor(id: windowID, policy: policy))
                 .handlesExternalEvents(preferring: preferred ? ["*"] : [], allowing: ["*"])
                 .modifier(MenuBarDestination(window: windowID, policy: policy))
                 .environment(\.tabWindow, TabWindow(id: windowID, policy: policy))
@@ -27,6 +28,9 @@ struct MainWindowScene: Scene {
         .handlesExternalEvents(matching: ["*"])
         .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .defaultSize(width: 720, height: 480)
+        .onChange(of: WindowVisibilityShortcut.isRequested(in: SettingsStore.shared.active), initial: true) { _, requested in
+            WindowVisibilityShortcut.shared.update(requested: requested)
+        }
         .onChange(of: policy.pendingMenu?.id, initial: true) {
             if let request = policy.pendingMenu {
                 openWindow(id: Self.id, value: request.window)

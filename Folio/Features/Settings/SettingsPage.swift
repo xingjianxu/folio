@@ -51,7 +51,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .rules:
             [("列表样式", [.formattingEnabled, .formatting]), ("文件可见性", [.respectGitignore, .visibility])]
         case .shortcuts:
-            [("快捷键", [.systemCommandCenter, .chordTimeout]), ("命令绑定", [.shortcuts])]
+            [("快捷键", [.systemWindowVisibility, .systemCommandCenter, .chordTimeout]), ("命令绑定", [.shortcuts])]
         case .pointer:
             [("鼠标", [.pointerGestures, .pointerMappings])]
         case .menus:

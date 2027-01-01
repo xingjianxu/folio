@@ -55,6 +55,12 @@ struct SettingRow: View {
         case let (.visibility, .visibility(layers)):
             VisibilitySettingsButton(layers: layers)
         case let (.toggle, .flag(enabled)):
+            #if os(macOS)
+            if key == .systemWindowVisibility && enabled && !WindowVisibilityShortcut.shared.isRegistered {
+                Label("⌥F1 已被占用", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+            #endif
             if key == .systemCommandCenter && enabled && systemConflict {
                 Label("系统键位已被占用", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
