@@ -337,7 +337,7 @@ struct FileMenu {
         let label = command.result(in: context.layout)
         let title = switch command {
         case .open where target.menuScope == .directory: "打开文件夹"
-        case .toggleHiddenItems: action.title
+        case .toggleHiddenItems, .refresh: action.title
         case .name, .transfer: label.title + "…"
         default: label.title
         }

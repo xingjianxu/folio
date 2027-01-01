@@ -14,7 +14,7 @@ enum WindowAction: Hashable {
     case layoutStyle(LayoutPreset.BuiltIn), iconSize(GridIconSize)
     case clipboardCopy, paste, moveHere
     case newLink, spaceGroup, leaveSpaceGroup, createSpaceGroup, toggleTag, clearTag, descendants
-    case addRemoteStorage, networkConnections, settings, inbox, jobs, recent, trash, chooseApplication, copyFolder, flat, refresh, zoomIn, zoomOut, resetZoom
+    case addRemoteStorage, networkConnections, settings, inbox, jobs, recent, trash, chooseApplication, copyFolder, flat, zoomIn, zoomOut, resetZoom
     case chooseShelf, copyShelf, moveShelf
     case openArchive, zip, sevenZip, compress, compressShelf, closeArchive, archiveParent, extract, extractAll
     case renameMember, removeMembers, previewMember, addMembers
@@ -95,7 +95,6 @@ enum WindowAction: Hashable {
         case .chooseApplication: "打开方式 · 选择应用"
         case .copyFolder: "复制当前文件夹路径"
         case .flat: "开启或关闭平铺浏览"
-        case .refresh: "重新加载当前位置"
         case .zoomIn: "放大列表"
         case .zoomOut: "缩小列表"
         case .resetZoom: "重置列表缩放"
@@ -175,7 +174,8 @@ enum ShortcutCatalog {
                          .swapPositions, .lock, .unlock, .newLink, .link, .leaveLink, .jobPane, .previewPane, .inspectorPane,
                          .terminal, .newTerminal, .dock, .layout, .saveLayout])
         append("视图", [.preview, .namedView, .flat, .zoomIn, .zoomOut, .resetZoom])
-        append("位置与导航", [.recent, .refresh, .trash, .addRemoteStorage, .networkConnections])
+        append("位置与导航", [.recent, .trash, .addRemoteStorage, .networkConnections])
+        add("window.refresh", .refresh, "位置与导航")
         add("openDirectoryTab", .openDirectory(.tab), "文件操作")
         add("openDirectoryPane", .openDirectory(.pane), "文件操作")
         add("permanentDelete", .permanentDelete, "文件操作")
