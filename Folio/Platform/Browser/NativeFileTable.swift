@@ -609,7 +609,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     // AppKit also sends the table action at the end of a rubber-band
     // selection. Only collapse a selection that already included the click.
     private var selectedClickRow: Int?
-    private var firstClick: BrowserItem?
+    private var firstClick: (item: BrowserItem, count: Int)?
     private weak var clickLayout: PaneLayout?
 
     func cancelClick() {
@@ -618,10 +618,10 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         clickLayout = nil
     }
 
-    func prepareClick(at row: Int, layout: PaneLayout? = nil) {
+    func prepareClick(at row: Int, clickCount: Int = 1, layout: PaneLayout? = nil) {
         clickLayout = layout
         selectedClickRow = row >= 0 && isRowSelected(row) ? row : nil
-        firstClick = source?.item(at: row)
+        firstClick = source?.item(at: row).map { ($0, clickCount) }
     }
 
     // Delay only a modified directory press. If the pointer starts dragging,
@@ -630,7 +630,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
                            shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
         guard event.type == .leftMouseDown, event.clickCount == 1, event.modifierFlags.opensDirectoryTab,
               let source, source.listing === source.browser.listing,
-              firstClick?.kind == .directory, clickLayout?.pane(showing: source.browser) != nil else { return false }
+              firstClick?.item.kind == .directory, clickLayout?.pane(showing: source.browser) != nil else { return false }
         let markEnd = NativeFileTable.leadingInset(outlineEnabled: source.browser.outlineEnabled)
             + BrowserListLayout.selectionColumnWidth
         return !source.browser.selectionMode.separatesFocus || convert(event.locationInWindow, from: nil).x >= markEnd
@@ -639,7 +639,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     @objc private func openDirectoryTab(_ gesture: NSClickGestureRecognizer) {
         defer { cancelClick() }
         guard let source, source.listing === source.browser.listing,
-              let firstClick, let hit = source.item(at: row(at: gesture.location(in: self))),
+              let firstClick = firstClick?.item, let hit = source.item(at: row(at: gesture.location(in: self))),
               hit.id == firstClick.id, hit.resource == firstClick.resource else { return }
         clickLayout?.openDirectoryTab(item: firstClick, in: source.browser)
     }
@@ -654,17 +654,22 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     }
 
     @objc private func openClickedRow() {
-        let modifiers = NSApp.currentEvent?.modifierFlags ?? []
-        finishDoubleClick(at: clickedRow, preservingSelection: !modifiers.intersection([.command, .shift]).isEmpty)
+        guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown else {
+            cancelClick()
+            return
+        }
+        let preserve = !event.modifierFlags.intersection([.command, .shift]).isEmpty
+        finishDoubleClick(at: clickedRow, clickCount: event.clickCount, preservingSelection: preserve)
     }
 
     @discardableResult
-    func finishDoubleClick(at row: Int, preservingSelection: Bool = false,
+    func finishDoubleClick(at row: Int, clickCount: Int = 2, preservingSelection: Bool = false,
                            using opener: BrowserOpen = .shared) -> Task<Void, Never>? {
         // Consume before validating or navigating, including a miss or a changed row.
         guard let firstClick else { return nil }
         self.firstClick = nil
-        return source?.open(at: row, firstClick: firstClick, preservingSelection: preservingSelection, using: opener)
+        guard clickCount - 1 == firstClick.count else { return nil }
+        return source?.open(at: row, firstClick: firstClick.item, preservingSelection: preservingSelection, using: opener)
     }
 
     private(set) var fileDrag: FileDrag?

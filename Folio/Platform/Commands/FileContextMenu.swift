@@ -39,7 +39,9 @@ struct FileContextMenu: NSViewRepresentable {
             view?.memberPress = nil
             view?.stroke = nil
             let secondary = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
-            guard secondary || event.clickCount == 1, let view else { return event }
+            // At the same point AppKit can keep counting across directory changes.
+            // The outline sends doubleAction on 2, 4, 6… Each needs its own first hit.
+            guard secondary || event.clickCount % 2 == 1, let view else { return event }
             // A new sequence invalidates the previous press even if it starts outside this pane.
             let outline = view.source?.viewport?.table as? BrowserOutline
             outline?.cancelClick()
@@ -53,10 +55,11 @@ struct FileContextMenu: NSViewRepresentable {
             // Empty folders can extend beneath SwiftUI's sidebar and overlays.
             guard table?.containsFilePoint(event.locationInWindow) != false, source.acceptsHit(in: table),
                   source.favorites?.pointerInside.isEmpty != false else { return event }
-            if !secondary, source.gridItems != nil, !source.browser.isArchiveListing { return event }
+            if !secondary, source.gridItems != nil,
+               !source.browser.isArchiveListing || event.clickCount != 1 { return event }
             if !secondary, source.gridItems == nil, let outline {
                 outline.prepareClick(at: outline.row(at: outline.convert(event.locationInWindow, from: nil)),
-                                     layout: source.layout)
+                                     clickCount: event.clickCount, layout: source.layout)
                 if source.browser.selectionMode != .professional, source.browser.resultSelection == nil {
                     return event
                 }
