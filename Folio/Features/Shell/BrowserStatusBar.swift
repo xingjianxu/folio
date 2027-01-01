@@ -2,8 +2,6 @@ import SwiftUI
 
 struct BrowserSummary {
     let visibleCount: Int
-    let hiddenCount: Int
-    let showsHiddenItems: Bool
     let selectedItems: [BrowserItem]
     let selectedCount: Int
     private let size: BrowserSizeSummary
@@ -13,9 +11,7 @@ struct BrowserSummary {
     init(browser: BrowserState) {
         let visible = browser.visibleItems
         let selected = browser.selectedItems(in: visible)
-        visibleCount = browser.outlineActive ? browser.outlineCount : browser.directory?.window?.total ?? visible.count
-        hiddenCount = browser.hiddenCount
-        showsHiddenItems = browser.showsHiddenItems
+        visibleCount = browser.outlineCount
         selectedItems = selected
         selectedCount = browser.selectedCount
         if browser.resultSelection != nil {
@@ -27,20 +23,84 @@ struct BrowserSummary {
         }
     }
 
-    var counts: String {
-        if hiddenCount > 0 && !showsHiddenItems {
-            return "已选 \(selectedCount) 项，可见 \(visibleCount) 项，已隐藏 \(hiddenCount) 项"
-        }
-        let base = "已选 \(selectedCount) 项，共 \(visibleCount) 项"
-        return hiddenCount > 0 ? base + "，含 \(hiddenCount) 个隐藏项" : base
+    var sizeDescription: String { size.sizeDescription }
+}
+
+struct VolumeUsage {
+    let address: FolioAddress
+    let total: Int
+    let used: Int
+
+    init?(address: FolioAddress, total: Int, available: Int) {
+        guard total > 0, (0...total).contains(available) else { return nil }
+        self.address = address
+        self.total = total
+        used = total - available
     }
 
-    var sizeDescription: String { size.sizeDescription }
+    @concurrent
+    static func read(at address: FolioAddress) async -> Self? {
+        do {
+            let url = try LocalFiles.url(address)
+            // An offline mount point can still exist on the host volume.
+            let mount = try NetworkVolumes.check(url)
+            let values = try url.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey])
+            guard try NetworkVolumes.check(url) == mount,
+                  let total = values.volumeTotalCapacity, let available = values.volumeAvailableCapacity else { return nil }
+            return Self(address: address, total: total, available: available)
+        } catch {
+            return nil
+        }
+    }
 
-    var detail: String {
-        guard visibleCount > 0 else { return counts }
-        let prefix = unknownCount > 0 ? "" : (selectedCount == 0 ? "共计 " : "选中 ")
-        return "\(counts) · \(prefix)\(sizeDescription)"
+    var text: String {
+        let style = ByteCountFormatStyle(style: .file)
+        return "\(Int64(used).formatted(style)) / \(Int64(total).formatted(style))"
+    }
+}
+
+struct BrowserStatusSummary {
+    let counts: String
+    let detail: String
+
+    init(list: BrowserState, address: FolioAddress?, usage: VolumeUsage?) {
+        let total = "共 \(list.outlineCount) 项"
+        let selected = list.selectedCount
+        counts = selected > 0 ? "\(total) · 已选 \(selected) 项目" : total
+        // The view can render a new location before SwiftUI restarts its task.
+        if let usage, usage.address == address {
+            detail = "\(counts) · \(usage.text)"
+        } else {
+            detail = counts
+        }
+    }
+}
+
+private struct BrowserStatusText: View {
+    let list: BrowserState
+    let address: FolioAddress?
+    @State private var usage: VolumeUsage?
+
+    var body: some View {
+        let summary = BrowserStatusSummary(list: list, address: address, usage: usage)
+        ViewThatFits(in: .horizontal) {
+            Text(summary.detail).fixedSize()
+            Text(summary.counts)
+        }
+        .lineLimit(1)
+        .accessibilityLabel(summary.detail)
+        .accessibilityIdentifier("browserSummary")
+        .help(summary.detail)
+        .task(id: address) {
+            usage = nil
+            guard let address, case .local = address.value else { return }
+            while !Task.isCancelled {
+                let result = await VolumeUsage.read(at: address)
+                guard !Task.isCancelled else { return }
+                usage = result
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
     }
 }
 
@@ -52,17 +112,9 @@ struct BrowserStatusBar: View {
     private var browser: BrowserState { context.browser }
 
     var body: some View {
-        let summary = BrowserSummary(browser: context.displayedList)
+        let address = browser.archive?.file.address ?? browser.currentLocation?.fileLocation?.address
         HStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                Text(summary.detail).fixedSize()
-                Text(summary.counts).fixedSize()
-                Text("已选 \(summary.selectedCount) 项")
-            }
-            .lineLimit(1)
-            .accessibilityLabel(summary.detail)
-            .accessibilityIdentifier("browserSummary")
-            .help(summary.detail)
+            BrowserStatusText(list: context.displayedList, address: address)
             Spacer(minLength: FolioVisualStyle.Spacing.medium)
             if let layout = context.layout, layout.targetPane != nil || layout.lockedTargetID != nil {
                 TargetStatus(layout: layout, context: context)

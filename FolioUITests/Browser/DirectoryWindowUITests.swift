@@ -42,29 +42,28 @@ final class DirectoryWindowUITests: XCTestCase {
         let app = fixture.launch()
         defer { app.terminate() }
         let window = app.windows.firstMatch
-        let first = window.outlineRows.staticTexts["Item 0.txt"].firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 10))
-        first.click()
+        let initial = window.outlineRows.staticTexts["Item 3.txt"].firstMatch
+        XCTAssertTrue(initial.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        initial.click()
+        let row = window.outlineRows.containing(.staticText, identifier: "Item 3.txt").firstMatch
+        XCTAssertTrue(row.wait(for: \.isSelected, toEqual: true, timeout: 4))
         let summary = window.staticTexts["browserSummary"].firstMatch
-        let initial = try XCTUnwrap(summary.value as? String)
-        XCTAssertTrue(initial.hasPrefix("已选 1 项，共 1537 项"), initial)
+        summary.assertBrowserCounts("共 1537 项 · 已选 1 项目")
         app.menuBars.menuBarItems["浏览"].click()
         XCTAssertTrue(app.menuBars.menuItems["全选"].isEnabled)
         XCTAssertFalse(app.menuBars.menuItems["反选"].isEnabled)
         XCTAssertTrue(app.menuBars.menuItems["反选及条件选择限 768 项以内"].exists)
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey("a", modifierFlags: .command)
-        let afterShortcut = try XCTUnwrap(summary.value as? String)
-        XCTAssertTrue(afterShortcut.hasPrefix("已选 1537 项，共 1537 项"), afterShortcut)
+        summary.assertBrowserCounts("共 1537 项 · 已选 1537 项目")
         let second = window.outlineRows.staticTexts["Item 1.txt"].firstMatch
         let third = window.outlineRows.staticTexts["Item 2.txt"].firstMatch
         XCUIElement.perform(withKeyModifiers: .command) {
             second.click()
             third.click()
         }
-        let excluded = try XCTUnwrap(summary.value as? String)
         captureWindow(window, named: "T123 全选 1537 项并排除两项")
-        XCTAssertTrue(excluded.hasPrefix("已选 1535 项，共 1537 项"), excluded)
+        summary.assertBrowserCounts("共 1537 项 · 已选 1535 项目")
         XCTAssertTrue(window.outlineRows.containing(.staticText, identifier: "Item 0.txt").firstMatch.isSelected)
         XCTAssertFalse(window.outlineRows.containing(.staticText, identifier: "Item 1.txt").firstMatch.isSelected)
         XCTAssertFalse(window.outlineRows.containing(.staticText, identifier: "Item 2.txt").firstMatch.isSelected)
@@ -72,9 +71,10 @@ final class DirectoryWindowUITests: XCTestCase {
         XCTAssertTrue(window.outlineRows.staticTexts["Item 1536.txt"].firstMatch.waitForExistence(timeout: 7))
         XCTAssertTrue(window.outlineRows.containing(.staticText, identifier: "Item 1536.txt").firstMatch.isSelected)
         app.typeKey(.home, modifierFlags: [])
+        let first = window.outlineRows.staticTexts["Item 0.txt"].firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 7))
         XCTAssertFalse(window.outlineRows.containing(.staticText, identifier: "Item 1.txt").firstMatch.isSelected)
-        XCTAssertEqual(summary.value as? String, excluded)
+        summary.assertBrowserCounts("共 1537 项 · 已选 1535 项目")
         app.typeKey("c", modifierFlags: [.control, .shift, .command])
         let title = app.descendants(matching: .any)["transferTitle"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 6))
@@ -84,7 +84,7 @@ final class DirectoryWindowUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(title.waitForNonExistence(timeout: 6))
         first.click()
-        XCTAssertEqual(summary.value as? String, initial)
+        summary.assertBrowserCounts("共 1537 项 · 已选 1 项目")
         app.typeText("needle")
         let toggle = window.buttons["toggleQuickFind"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))

@@ -23,7 +23,8 @@ final class HiddenItemsUITests: XCTestCase {
         let summary = window.staticTexts["browserSummary"]
         XCTAssertTrue(labels["Visible.txt"].waitForExistence(timeout: 8), window.debugDescription)
         XCTAssertEqual(window.outlineRows.count, 1)
-        XCTAssertTrue((summary.value as? String)?.contains("可见 1 项，已隐藏 2 项") == true)
+        XCTAssertTrue((summary.value as? String)?.hasPrefix("共 1 项") == true)
+        XCTAssertFalse((summary.value as? String)?.contains("隐藏") == true)
         captureWindow(window, named: "T100 默认隐藏点号文件和系统隐藏文件")
 
         window.buttons["toggleSplitPane"].click()
@@ -32,13 +33,15 @@ final class HiddenItemsUITests: XCTestCase {
         XCTAssertTrue(dot.waitForExistence(timeout: 5), window.debugDescription)
         XCTAssertEqual(window.outlineRows.count, 4)
         XCTAssertTrue(labels["Flagged.txt"].exists)
-        XCTAssertTrue((summary.value as? String)?.contains("共 3 项，含 2 个隐藏项") == true)
+        XCTAssertTrue((summary.value as? String)?.hasPrefix("共 3 项") == true)
+        XCTAssertFalse((summary.value as? String)?.contains("隐藏") == true)
         dot.click()
         captureWindow(window, named: "T100 双栏仅当前栏显示全部")
         app.typeKey(".", modifierFlags: [.command, .shift])
         XCTAssertTrue(dot.waitForNonExistence(timeout: 5))
         XCTAssertEqual(window.outlineRows.count, 2)
-        XCTAssertTrue((summary.value as? String)?.contains("已选 0 项，可见 1 项，已隐藏 2 项") == true)
+        XCTAssertTrue((summary.value as? String)?.hasPrefix("共 1 项") == true)
+        XCTAssertFalse((summary.value as? String)?.contains("已选") == true)
         captureWindow(window, named: "T100 再次隐藏时移除不可见选区")
 
         for name in names {

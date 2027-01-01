@@ -17,7 +17,7 @@ final class ProfessionalSelectionUITests: XCTestCase {
         let summary = window.staticTexts["browserSummary"]
         let panel = app.windows["Quick Look"]
         func count(_ n: Int) {
-            XCTAssertTrue((summary.value as? String)?.hasPrefix("已选 \(n) 项") == true, window.debugDescription)
+            XCTAssertTrue((summary.value as? String)?.hasPrefix("共 4 项 · 已选 \(n) 项目") == true, window.debugDescription)
         }
         func mark(_ file: String) -> XCUIElement {
             rows.images["selectionMark." + file]

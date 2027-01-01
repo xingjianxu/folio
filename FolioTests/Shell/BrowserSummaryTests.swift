@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Folio
 
@@ -21,8 +22,7 @@ struct BrowserSummaryTests {
         browser.select(["folder"])
         let folder = BrowserSummary(browser: browser)
         #expect(folder.knownBytes == nil)
-        #expect(folder.detail.contains("大小未知"))
-        #expect(BrowserSummary(browser: BrowserState(items: [])).detail == "已选 0 项，共 0 项")
+        #expect(folder.sizeDescription.contains("大小未知"))
     }
 
     @Test func switchingDirectionRestoresTheSourcesOwnTotals() {
@@ -37,5 +37,57 @@ struct BrowserSummaryTests {
         let left = BrowserSummary(browser: workspace.browser)
         #expect(left.selectedCount == 2)
         #expect(left.knownBytes == 87_000)
+    }
+
+    @Test func statusCountsFollowResultsAndKeepCollapsedGroups() {
+        let list = BrowserState(items: [
+            BrowserItem(id: "a", name: "A.txt", kind: .file),
+            BrowserItem(id: "b", name: "B.jpg", kind: .file),
+            BrowserItem(id: "c", name: ".C.txt", kind: .file)
+        ])
+        func text() -> String { BrowserStatusSummary(list: list, address: nil, usage: nil).detail }
+        #expect(text() == "共 2 项")
+        list.toggleHiddenItems()
+        #expect(text() == "共 3 项")
+        list.updateFilter("txt")
+        list.setSingleGroup(.extension(caseSensitive: false))
+        list.select(["a", "c"])
+        list.collapseAllGroups()
+        #expect(!list.collapsedGroupPaths.isEmpty)
+        #expect(text() == "共 2 项 · 已选 2 项目")
+        list.select([])
+        #expect(text() == "共 2 项")
+        list.updateFilter("missing")
+        #expect(text() == "共 0 项")
+    }
+
+    @Test func statusOnlyShowsCapacityForCurrentLocation() async throws {
+        let list = BrowserState(items: [])
+        var address = FolioAddress()
+        address.local.path = LocalFiles.path(of: FileManager.default.temporaryDirectory)
+        address.local.kind = .directory
+        let usage = try #require(VolumeUsage(address: address, total: 512_000_000_000, available: 384_000_000_000))
+        #expect(usage.used == 128_000_000_000)
+        #expect(usage.total == 512_000_000_000)
+        let used = Int64(usage.used).formatted(.byteCount(style: .file))
+        let total = Int64(usage.total).formatted(.byteCount(style: .file))
+        func text(_ location: FolioAddress?) -> String {
+            BrowserStatusSummary(list: list, address: location, usage: usage).detail
+        }
+        #expect(text(address) == "共 0 项 · \(used) / \(total)")
+        #expect(text(nil) == "共 0 项")
+        #expect(text(BrowserLocation.recentFiles(source: .init()).fileLocation?.address) == "共 0 项")
+        #expect(text(BrowserLocation.collection("id", source: .init()).fileLocation?.address) == "共 0 项")
+        #expect(VolumeUsage(address: address, total: 1, available: 2) == nil)
+        let actual = await VolumeUsage.read(at: address)
+        #expect(actual != nil)
+        address.local.path = LocalFiles.path(of: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        #expect(text(address) == "共 0 项")
+        let missing = await VolumeUsage.read(at: address)
+        #expect(missing == nil)
+        let offline = NetworkConnection.mountRoot.appending(path: UUID().uuidString)
+        address.local.path = LocalFiles.path(of: offline)
+        let disconnected = await VolumeUsage.read(at: address)
+        #expect(disconnected == nil)
     }
 }

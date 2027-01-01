@@ -544,12 +544,16 @@ extension ArchiveBrowserUITests {
         blue.click()
         app.typeKey(.space, modifierFlags: [])
         let summary = window.staticTexts["browserSummary"]
-        XCTAssertTrue((summary.value as? String)?.hasPrefix("已选 2 项") == true, window.debugDescription)
+        let values = try fixture.directory.resourceValues(forKeys: [.volumeTotalCapacityKey])
+        let total = Int64(try XCTUnwrap(values.volumeTotalCapacity)).formatted(.byteCount(style: .file))
+        let text = try XCTUnwrap(summary.value as? String)
+        XCTAssertTrue(text.hasSuffix(" / " + total), text)
+        summary.assertBrowserCounts("共 2 项 · 已选 2 项目")
         app.typeKey(.upArrow, modifierFlags: [])
         app.typeKey(.space, modifierFlags: .shift)
         XCTAssertTrue(app.staticTexts["Preview Amber.txt"].waitForExistence(timeout: 4), app.debugDescription)
         app.buttons["cancelArchive"].click()
         XCTAssertTrue(window.sheets.firstMatch.waitForNonExistence(timeout: 3))
-        XCTAssertTrue((summary.value as? String)?.hasPrefix("已选 2 项") == true)
+        summary.assertBrowserCounts("共 2 项 · 已选 2 项目")
     }
 }

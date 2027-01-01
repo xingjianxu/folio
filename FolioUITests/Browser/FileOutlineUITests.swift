@@ -54,10 +54,9 @@ final class FileOutlineUITests: XCTestCase {
         XCUIElement.perform(withKeyModifiers: .shift) { leaf.click() }
         XCTAssertTrue(selected("leaf.txt"))
         XCTAssertTrue(selected("root.txt"))
-        // File name order puts draft.txt before Photos. Output falls
-        // between the leaf and root.txt in the projected range.
-        XCTAssertFalse(selected("draft.txt"))
-        XCTAssertTrue(selected("Output"))
+        // Folders sort before files, so draft.txt follows the Photos subtree.
+        XCTAssertTrue(selected("draft.txt"), "draft.txt should follow Photos")
+        XCTAssertEqual(selected("Output"), rows.staticTexts["Output"].frame.midY > leaf.frame.midY)
         root.click()
         XCUIElement.perform(withKeyModifiers: .command) { leaf.click() }
         XCTAssertTrue(selected("leaf.txt"))
@@ -66,7 +65,7 @@ final class FileOutlineUITests: XCTestCase {
         XCTAssertTrue(leaf.waitForNonExistence(timeout: 4))
         XCTAssertTrue(selected("root.txt"))
         XCTAssertFalse(selected("Design"))
-        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("已选 1 项") == true)
+        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.contains(" · 已选 1 项目") == true)
         design.doubleClick()
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
         XCTAssertFalse(root.exists)
@@ -100,12 +99,12 @@ final class FileOutlineUITests: XCTestCase {
             XCTAssertTrue(photos.waitForNonExistence(timeout: 5))
             XCTAssertFalse(leaf.exists)
             XCTAssertTrue(root.isSelected)
-            XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("已选 1 项，共 4 项") == true)
+            XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("共 4 项 · 已选 1 项目") == true)
             design.click()
             XCTAssertTrue(photos.waitForExistence(timeout: 5))
             if recursive {
                 XCTAssertFalse(leaf.waitForExistence(timeout: 1))
-                XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("已选 1 项，共 6 项") == true)
+                XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("共 6 项 · 已选 1 项目") == true)
             } else {
                 XCTAssertTrue(leaf.waitForExistence(timeout: 5))
                 XCTAssertFalse(rows.containing(.staticText, identifier: "leaf.txt").firstMatch.isSelected)
@@ -129,7 +128,7 @@ final class FileOutlineUITests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 4), window.debugDescription)
         XCTAssertFalse(leaf.exists)
         app.typeKey(.downArrow, modifierFlags: [])
-        XCTAssertTrue(rows.containing(.staticText, identifier: "draft.txt").firstMatch.isSelected)
+        XCTAssertTrue(rows.containing(.staticText, identifier: "Photos").firstMatch.isSelected, "Down selects Photos")
         app.typeKey(.leftArrow, modifierFlags: [])
         XCTAssertTrue(rows.containing(.staticText, identifier: "Design").firstMatch.isSelected)
         app.typeKey(.rightArrow, modifierFlags: .option)
@@ -156,7 +155,7 @@ final class FileOutlineUITests: XCTestCase {
         XCTAssertTrue(leaf.waitForExistence(timeout: 5))
         app.typeKey("a", modifierFlags: .command)
         XCTAssertTrue(rows.containing(.staticText, identifier: "leaf.txt").firstMatch.isSelected)
-        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("已选 7 项，共 7 项") == true,
+        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("共 7 项 · 已选 7 项目") == true,
                       window.debugDescription)
         // Command-click opens a directory in a new tab. Invert a single
         // selection to exclude just the parent while keeping its descendants.
@@ -168,12 +167,12 @@ final class FileOutlineUITests: XCTestCase {
         XCTAssertEqual(rows.matching(NSPredicate(format: "selected == YES")).count, 1)
         app.menuBars.menuBarItems["浏览"].click()
         app.menuBars.menuItems["反选"].click()
-        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("已选 6 项，共 7 项") == true)
+        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("共 7 项 · 已选 6 项目") == true)
         XCTAssertTrue(rows.containing(.staticText, identifier: "leaf.txt").firstMatch.isSelected)
         XCTAssertFalse(rows.containing(.staticText, identifier: "Design").firstMatch.isSelected)
         XCUIElement.perform(withKeyModifiers: .option) { disclosure.click() }
         XCTAssertTrue(photos.waitForNonExistence(timeout: 4))
-        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("已选 3 项，共 4 项") == true)
+        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("共 4 项 · 已选 3 项目") == true)
         XCTAssertEqual(tabs.count, 1)
         XCTAssertEqual(tabs.firstMatch.identifier, original)
     }
@@ -260,7 +259,7 @@ final class FileOutlineUITests: XCTestCase {
             draft.click()
             rows.staticTexts["root.txt"].click()
         }
-        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("已选 3 项") == true)
+        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.contains(" · 已选 3 项目") == true)
         app.typeKey(.delete, modifierFlags: .command)
         let confirm = app.buttons["confirmDelete"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
@@ -346,7 +345,7 @@ final class FileOutlineUITests: XCTestCase {
         let summary = window.staticTexts["browserSummary"]
         // The menu command resolves any missing pages before it changes selection.
         let selected = window.staticTexts.matching(NSPredicate(
-            format: "identifier == 'browserSummary' AND value BEGINSWITH '已选 802 项，共 802 项'"
+            format: "identifier == 'browserSummary' AND value BEGINSWITH '共 802 项 · 已选 802 项目'"
         )).firstMatch
         XCTAssertTrue(selected.waitForExistence(timeout: 8), String(describing: summary.value))
         // Command-click on a folder opens it in a new tab. Exclude two files.
@@ -354,7 +353,7 @@ final class FileOutlineUITests: XCTestCase {
             rows.staticTexts["page-1.txt"].firstMatch.click()
             first.click()
         }
-        XCTAssertTrue((summary.value as? String)?.hasPrefix("已选 800 项，共 802 项") == true,
+        XCTAssertTrue((summary.value as? String)?.hasPrefix("共 802 项 · 已选 800 项目") == true,
                       String(describing: summary.value))
         app.typeKey(.end, modifierFlags: [])
         XCTAssertTrue(last.waitForExistence(timeout: 7))
@@ -393,7 +392,7 @@ final class FileOutlineUITests: XCTestCase {
         }
         XCTAssertTrue(rows.staticTexts["leaf.txt"].waitForExistence(timeout: 6))
         XCTAssertFalse(rows.containing(.staticText, identifier: "leaf.txt").firstMatch.isSelected)
-        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("已选 6 项，共 7 项") == true)
+        XCTAssertTrue((window.staticTexts["browserSummary"].value as? String)?.hasPrefix("共 7 项 · 已选 6 项目") == true)
     }
 
     func testStopWhileReadingKeepsSelectionAndIgnoresLateContents() throws {
