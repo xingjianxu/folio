@@ -36,7 +36,7 @@ enum MenuScope: String, CaseIterable {
         case .result: return [.copy, .move, .favorite]
         case .background:
             return [.newFolder, .newFile, .newClipboardFile, .favorite, .reverseSort, .hiddenItems,
-                    .selectAll, .back, .forward, .parent, .copyPath]
+                    .selectAll, .back, .forward, .parent, .refresh, .copyPath]
         case .tab: return [.pin, .favorite, .newGroup, .moveToGroup, .ungroup, .close]
         case .path: return [.copyName, .copyToHere, .copyPath, .navigate]
         }
@@ -60,13 +60,14 @@ extension ContextMenuTarget {
 enum ContextAction: String, CaseIterable {
     case open, openDirectoryTab, openDirectoryPane, openWith, preview
     case rename, copyName, copyAs, favorite, collect, quickZIP, compressFiles, copy, move, link, delete
-    case newFolder, newFile, newClipboardFile, reverseSort, hiddenItems, selectAll, back, forward, parent, copyPath
+    case newFolder, newFile, newClipboardFile, reverseSort, hiddenItems, selectAll, back, forward, parent, refresh, copyPath
     case pin, newGroup, moveToGroup, ungroup, close, copyToHere, navigate
 
     var command: BrowserCommand? {
         switch self {
         case .openDirectoryTab: .openDirectory(.tab)
         case .openDirectoryPane: .openDirectory(.pane)
+        case .refresh: .refresh
         default: ToolbarAction(rawValue: rawValue)?.command
         }
     }
@@ -81,6 +82,7 @@ enum ContextAction: String, CaseIterable {
         case .copyAs: "复制为"
         case .copyPath: "复制完整路径"
         case .hiddenItems: "显示隐藏项目"
+        case .refresh: "刷新"
         case .favorite: "收藏"
         case .pin: "固定或取消固定标签页"
         case .newGroup: "新建标签页组…"

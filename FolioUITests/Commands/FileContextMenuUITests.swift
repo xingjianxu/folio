@@ -503,6 +503,7 @@ final class FileContextMenuUITests: XCTestCase {
         }
         XCTAssertTrue(window.outlineRows.containing(.staticText, identifier: "One.jpg").firstMatch.isSelected)
         two.rightClick()
+        XCTAssertFalse(window.menuItems["刷新"].exists)
         captureWindow(window, named: "T087 单个压缩包")
         window.menuItems["重命名…"].click()
         let field = app.textFields["itemName"]
@@ -525,6 +526,13 @@ final class FileContextMenuUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 4))
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(window.outlineRows.matching(NSPredicate(format: "selected == YES")).count, 2)
+        two.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: 80)).rightClick()
+        let refresh = window.menuItems["刷新"]
+        try checkHint(refresh, shown: true)
+        refresh.click()
+        XCTAssertTrue(refresh.waitForNonExistence(timeout: 3))
         XCTAssertEqual(window.outlineRows.matching(NSPredicate(format: "selected == YES")).count, 2)
     }
 }

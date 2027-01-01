@@ -76,7 +76,7 @@ struct ContextMenuLayoutTests {
             .open: .open, .rename: .name(.rename), .collect: .collect, .delete: .delete,
             .copy: .transfer(.copy), .move: .transfer(.move), .link: .transfer(.createSymlink),
             .newFolder: .name(.newFolder), .newFile: .name(.newFile), .newClipboardFile: .name(.newClipboardFile),
-            .hiddenItems: .toggleHiddenItems,
+            .hiddenItems: .toggleHiddenItems, .refresh: .refresh,
             .reverseSort: .reverseSort, .selectAll: .selectAll, .back: .back, .forward: .forward, .parent: .parent
         ]
         for action in ContextAction.allCases {
@@ -173,6 +173,20 @@ struct ContextMenuLayoutTests {
             #expect(decoded.rows.contains(existing) && !decoded.rows.contains(binding))
             #expect(ShortcutOverrides(fields: decoded.fields) == decoded)
         }
+    }
+
+    @Test func legacyBackgroundMenusGainRefreshAndPreserveCustomization() throws {
+        var settings = ContextMenuSettings()
+        settings[.background].rows.removeAll { $0.action == .refresh }
+        settings[.background].rows.reverse()
+        settings[.background].rows[0].group = .navigation
+        settings[.background].rows[1].display = .hidden
+        let restored = try #require(ContextMenuSettings(fields: settings.fields))
+        let rows = restored[.background].rows
+        #expect(rows.filter { $0.action != .refresh } == settings[.background].rows)
+        let index = try #require(rows.firstIndex { $0.action == .parent })
+        #expect(rows[index + 1] == .init(action: .refresh))
+        #expect(ContextMenuSettings(fields: restored.fields) == restored)
     }
 
     @Test func legacyDirectoryLayoutsKeepCustomRowsAndGainBothOpenActions() throws {

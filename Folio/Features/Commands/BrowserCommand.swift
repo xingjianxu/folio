@@ -199,7 +199,7 @@ struct CommandContext {
 enum BrowserCommand: Hashable {
     case window(WindowAction, String? = nil)
     case collect, shelfPopover, shelfPanel
-    case back, forward, parent, reverseSort
+    case back, forward, parent, refresh, reverseSort
     case activateSpace(UUID)
     case navigateTag(TagID)
     case navigateCollection(String)
@@ -255,6 +255,7 @@ enum BrowserCommand: Hashable {
         guard context.acceptsCommands else { return false }
         let browser = context.browser
         switch self {
+        case .refresh: return browser.isLive && browser.requestID == nil && browser.currentLocation != nil
         case .shelfPopover, .shelfPanel:
             return context.presentation?.shelf != nil && browser.isLive
         case .history, .undoOperation:
@@ -334,6 +335,7 @@ enum BrowserCommand: Hashable {
         switch self {
         case let .window(action, target):
             context.window?.run(action, target: target, in: context)
+        case .refresh: browser.retryLoad()
         case let .openDirectory(destination):
             DirectoryOpen(in: browser, layout: context.layout)?.perform(destination)
         case .collect:

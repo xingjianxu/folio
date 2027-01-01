@@ -23,8 +23,9 @@ enum ShortcutPreset {
     static let closePane = ShortcutBinding(.window(.closePane), [.init("w", modifiers: [.shift, .command])])
     static let commandCenter = ShortcutBinding(.commandCenter, ShortcutNotation.parse("⇧⌘P")!)
     static let addRemoteStorage = ShortcutBinding(.window(.addRemoteStorage), ShortcutNotation.parse("⌘K")!)
+    static let refresh = ShortcutBinding(.refresh, [.init("r")])
     static let migrated = [rename] + terminal + [favorite, newClipboardFile, reopenClosedTab,
-                                                closeWindow, closePane, commandCenter, addRemoteStorage]
+                                                closeWindow, closePane, commandCenter, addRemoteStorage, refresh]
 
     static let defaults: [ShortcutBinding] = {
         let table: [(BrowserCommand, String)] = [

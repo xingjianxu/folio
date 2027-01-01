@@ -173,7 +173,6 @@ struct ShortcutWindow {
         case .trash, .jobs, .inbox: return browser.isLive
         case .addRemoteStorage: return FolioContext.shared.network.canAdd
         case .flat: return browser.isLive && (browser.flatOptions != nil || browser.canShowFlat)
-        case .refresh: return browser.isLive && browser.requestID == nil && browser.currentLocation != nil
         case .zoomIn, .zoomOut:
             let rows = FolioTheme(SettingsStore.shared.active).listRows
             return context.displayedList.viewKind == .list && rows.zoom(by: browser.rowZoom + (action == .zoomIn ? 1 : -1)) != rows.zoom(by: browser.rowZoom)
@@ -231,7 +230,6 @@ struct ShortcutWindow {
         case .recent: context.presentation?.showsRecent = true
         case .jobs: context.presentation?.showsJobs = true
         case .trash: context.presentation?.showsTrash = true
-        case .refresh: browser.retryLoad()
         case .flat:
             if browser.flatOptions != nil { browser.closeFlat() }
             else { browser.showFlat(FlatOptions(excludeHidden: !browser.showsHiddenItems)) }

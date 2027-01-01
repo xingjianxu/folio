@@ -25,6 +25,58 @@ struct MenuShortcutTests {
                         listHasFocus: focused).makeMenu(settings: .init())
     }
 
+    @Test func refreshShortcutAndBlankMenuReloadOnlyTheirOwnPane() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, root in
+            let context = context(browser)
+            let item = try #require(browser.visibleItems.first { $0.name == "A.txt" })
+            browser.select([item.id])
+            let refresh = try #require(menu(nil, in: context).item(withTitle: "刷新"))
+            #expect(refresh.isEnabled && refresh.keyEquivalent == "r" && refresh.keyEquivalentModifierMask == .command)
+            #expect(try menu(item, in: context).item(withTitle: "刷新") == nil)
+
+            let command = BrowserCommand.refresh
+            let remapped = ShortcutBinding(command, [.init("j", modifiers: [.option, .command])])
+            var profile = SettingsProfile()
+            try profile.set(.shortcuts(.init(rows: [remapped])), for: .shortcuts)
+            let rebound = try #require(menu(nil, in: context, profile: profile).item(withTitle: "刷新"))
+            #expect(rebound.keyEquivalent == "j" && rebound.keyEquivalentModifierMask == [.option, .command])
+            try profile.set(.flag(false), for: .menuShortcuts)
+            #expect(try menu(nil, in: context, profile: profile).item(withTitle: "刷新")?.keyEquivalent == "")
+            #expect(profile.shortcut(for: command) == remapped.keys.first)
+
+            let resolver = ShortcutResolver(profile: .init(), occupied: [])
+            try Data().write(to: root.appending(path: "Keyboard.txt"))
+            #expect(!browser.visibleItems.contains { $0.name == "Keyboard.txt" })
+            try #require(resolver.handle(.init("r"), in: context))
+            let loading = try #require(menu(nil, in: context).item(withTitle: "刷新"))
+            #expect(!loading.isEnabled && loading.keyEquivalent == "")
+            await browser.loadPending()
+            #expect(browser.visibleItems.contains { $0.name == "Keyboard.txt" })
+            #expect(browser.selectedIDs == [item.id])
+
+            let layout = try #require(context.layout)
+            let presentation = try #require(context.presentation)
+            let second = LocationTab(browser: BrowserState(locationTabOf: browser))
+            try #require(layout.split(layout.activePane, along: .horizontal, tab: second) != nil)
+            let active = CommandContext(layout: layout, presentation: presentation)
+            await active.browser.loadPending()
+            try #require(active.browser === second.browser && active.browser.currentLocation == browser.currentLocation)
+            #expect(active.browser.visibleItems.contains { $0.name == "Keyboard.txt" })
+            let target = try #require(ContextMenuTarget(browser: browser, item: nil, layout: layout, presentation: presentation))
+            let shortcuts = try #require(MenuShortcuts(context: active, profile: .init(), occupied: []))
+            let inactive = FileMenu(target: target, preview: nil, shortcuts: shortcuts).makeMenu(settings: .init())
+            let index = try #require(inactive.items.firstIndex { $0.title == "刷新" })
+            #expect(inactive.items[index].isEnabled && inactive.items[index].keyEquivalent == "")
+            try Data().write(to: root.appending(path: "Menu.txt"))
+            inactive.performActionForItem(at: index)
+            #expect(browser.requestID != nil && active.browser.requestID == nil)
+            await browser.loadPending()
+            #expect(browser.visibleItems.contains { $0.name == "Menu.txt" })
+            #expect(!active.browser.visibleItems.contains { $0.name == "Menu.txt" })
+            #expect(layout.activePane.browser === active.browser && browser.selectedIDs == [item.id])
+        }
+    }
+
     @Test func clipboardCreationHintsFollowWritableDirectoryAndCurrentBinding() async throws {
         try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, _ in
             let context = context(browser)

@@ -47,6 +47,7 @@ extension BrowserCommand {
         case .back: ("后退", "chevron.backward")
         case .forward: ("前进", "chevron.forward")
         case .parent: ("上级文件夹", "arrow.up")
+        case .refresh: ("重新加载当前位置", "arrow.clockwise")
         case .reverseSort: ("反转名称排序", "arrow.up.arrow.down")
         case let .name(command): (command.title, command.symbol)
         case .delete: ("删除", "trash")

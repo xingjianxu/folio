@@ -82,6 +82,10 @@ struct ContextMenuSettings: Equatable {
                let index = layout.rows.firstIndex(where: { $0.action == .newFile }) {
                 layout.rows.insert(.init(action: .newClipboardFile), at: index + 1)
             }
+            if scope == .background, !layout.rows.contains(where: { $0.action == .refresh }),
+               let index = layout.rows.firstIndex(where: { $0.action == .parent }) {
+                layout.rows.insert(.init(action: .refresh), at: index + 1)
+            }
             guard layout.isValid(for: scope) else { return nil }
             self[scope] = layout
         }

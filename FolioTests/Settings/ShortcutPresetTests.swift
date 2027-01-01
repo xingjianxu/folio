@@ -81,7 +81,7 @@ struct ShortcutPresetTests {
         }
         for (key, command) in [("⌘W", BrowserCommand.window(.closeTab)), ("⇧⌘W", .window(.closePane)),
                                ("⌘Q", .window(.closeWindow)),
-                               ("⌘K", .window(.addRemoteStorage)), ("⇧⌘P", .commandCenter),
+                               ("⌘K", .window(.addRemoteStorage)), ("⇧⌘P", .commandCenter), ("⌘R", .refresh),
                                ("⌘2", .window(.view(.list))), ("⌘Y", .window(.preview)),
                                ("F2", .name(.rename)), ("⌘↓", .open)] {
             #expect(rows.first { $0.keyTitle == key }?.command == command)
@@ -91,6 +91,19 @@ struct ShortcutPresetTests {
         #expect(BrowserCommand.window(.space).targeting("Studio") == nil)
         #expect(BrowserCommand.open.targeting(UUID().uuidString) == nil)
         #expect(try ShortcutArchive(json: ShortcutArchive.export(store.active)).rows == rows)
+    }
+
+    @Test func refreshDefaultPreservesOccupiedKeysAndExplicitUnbinding() throws {
+        let refresh = ShortcutPreset.refresh
+        #expect(refresh.fields["action"] == "window.refresh")
+        for keys in [refresh.keys, refresh.keys + [.init("j", modifiers: [])]] {
+            let existing = ShortcutBinding(.reverseSort, keys)
+            let restored = try #require(ShortcutOverrides(fields: ["added": [existing.fields], "removed": []]))
+            #expect(restored.rows.contains(existing) && !restored.rows.contains(refresh))
+            #expect(ShortcutOverrides(fields: restored.fields) == restored)
+        }
+        let unbound = try #require(ShortcutOverrides(fields: ["added": [], "removed": [refresh.fields]]))
+        #expect(!unbound.rows.contains(refresh))
     }
 
     @Test func remoteStorageShortcutPreservesExistingBindingsAndCommandCenterUnbinding() throws {
