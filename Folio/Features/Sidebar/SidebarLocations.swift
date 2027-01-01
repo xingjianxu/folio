@@ -6,6 +6,7 @@ struct SidebarLocations: View {
     @State private var storage = SidebarStorage()
     @State private var revision = 0
     @State private var failure: String?
+    @State private var volumeFailure: String?
     private let store = SettingsStore.shared
 
     private struct Request: Equatable {
@@ -14,7 +15,10 @@ struct SidebarLocations: View {
     }
 
     var body: some View {
-        let mounts = FolioContext.shared.network
+        let context = FolioContext.shared
+        let mounts = context.network
+        let usb = context.usbVolumes
+        let volumeRoot = browser.initialLocation ?? BrowserLocation(context.initialLocation)
         let items = store.active.locationItems
         let request = Request(enabled: items.visible.intersection(SidebarStorage.categories),
                               revision: revision)
@@ -30,7 +34,18 @@ struct SidebarLocations: View {
                     action(place) { commands.showsTrash = true }
                 case .recent:
                     action(place) { commands.showsRecent = true }
-                case .internalDisks, .externalDisks, .network, .diskImages, .iCloud, .cloudStorage:
+                case .externalDisks:
+                    ForEach(externalVolumes(usb, mounts: mounts)) { volume in
+                        switch volume {
+                        case .usb(let volume):
+                            usbVolume(volume, usb: usb, root: volumeRoot)
+                        case .other(let entry):
+                            if let target = volumeRoot.replacingPath(LocalFiles.path(of: entry.url)) {
+                                folder(place, title: entry.title, target: target, symbol: entry.symbol)
+                            }
+                        }
+                    }
+                case .internalDisks, .network, .diskImages, .iCloud, .cloudStorage:
                     if place == .network {
                         ForEach(mounts.sidebarConnections) { spec in
                             networkConnection(spec, mounts: mounts)
@@ -38,7 +53,7 @@ struct SidebarLocations: View {
                     }
                     ForEach(storage.rows(for: place, showingComputer: items.visible.contains(.computer))
                         .filter { !mounts.listed($0.url.path) }) { entry in
-                        if let target = browser.initialLocation?.replacingPath(LocalFiles.path(of: entry.url)) {
+                        if let target = volumeRoot.replacingPath(LocalFiles.path(of: entry.url)) {
                             folder(place, title: entry.title, target: target, symbol: entry.symbol)
                         }
                     }
@@ -51,7 +66,9 @@ struct SidebarLocations: View {
         }
         .task(id: request) {
             let snapshot = await SidebarStorage.read(request.enabled)
-            if !Task.isCancelled { storage = snapshot }
+            guard !Task.isCancelled else { return }
+            usb.rememberVisible(snapshot.rows(for: .externalDisks, showingComputer: false))
+            storage = snapshot
         }
         .onReceive(center.publisher(for: NSWorkspace.didMountNotification)
             .merge(with: center.publisher(for: NSWorkspace.didUnmountNotification),
@@ -61,12 +78,73 @@ struct SidebarLocations: View {
         .alert("无法保存位置设置", isPresented: Binding(
             get: { failure != nil }, set: { if !$0 { failure = nil } }
         )) { Button("好") {} } message: { Text(failure ?? "") }
+        .alert("无法更改宗卷挂载状态", isPresented: Binding(
+            get: { volumeFailure != nil }, set: { if !$0 { volumeFailure = nil } }
+        )) { Button("好") {} } message: { Text(volumeFailure ?? "") }
+    }
+
+    private enum ExternalVolume: Identifiable {
+        case usb(USBVolumes.Volume)
+        case other(SidebarStorage.Entry)
+
+        var id: AnyHashable {
+            switch self {
+            case .usb(let volume): AnyHashable(volume.id)
+            case .other(let entry): AnyHashable(entry.id)
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .usb(let volume): volume.title
+            case .other(let entry): entry.title
+            }
+        }
+    }
+
+    private func externalVolumes(_ usb: USBVolumes, mounts: NetworkMounts) -> [ExternalVolume] {
+        let disks: [ExternalVolume] = storage.rows(for: .externalDisks, showingComputer: false).compactMap { entry in
+            guard !mounts.listed(entry.url.path),
+                  !usb.isMonitoring || entry.usbID == nil else { return nil }
+            return .other(entry)
+        }
+        let tracked = usb.volumes.values.map(ExternalVolume.usb)
+        return (disks + tracked).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    private func usbVolume(_ volume: USBVolumes.Volume, usb: USBVolumes, root: BrowserLocation) -> some View {
+        let mounted = volume.url != nil
+        let busy = usb.busy.contains(volume.id)
+        func changeMount() {
+            usb.setMounted(!mounted, for: volume) { message in
+                volumeFailure = "\(volume.title)\n\(message)"
+            }
+        }
+
+        return row(.externalDisks) {
+            HStack(spacing: 4) {
+                if let url = volume.url, let target = root.replacingPath(LocalFiles.path(of: url)) {
+                    SidebarDirectoryButton(browser: browser, target: target) {
+                        SidebarPlaceLabel(place: .externalDisks, title: volume.title)
+                    }
+                    .help(BreadcrumbPath(location: target).text)
+                } else {
+                    Button(action: changeMount) {
+                        SidebarPlaceLabel(place: .externalDisks, title: volume.title)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+                    .accessibilityValue("未挂载")
+                    .accessibilityHint("挂载宗卷")
+                }
+                SidebarMountButton(mounted: mounted, busy: busy, action: changeMount)
+            }
+        }
     }
 
     private func networkConnection(_ spec: NetworkConnection, mounts: NetworkMounts) -> some View {
         let mounted = mounts.volume(spec.id) != nil
         let busy = mounts.busy(spec.id)
-        let actionWidth: CGFloat = 22
         func connect() {
             mounts.connect(spec, in: browser) { [weak commands = commands] issue in
                 commands?.remoteStorageIssue = issue
@@ -89,28 +167,12 @@ struct SidebarLocations: View {
                 .accessibilityValue(mounted ? "" : "未挂载")
                 .accessibilityHint(mounted ? "打开网络卷" : "连接并打开网络卷")
                 .help(mounts.messages[spec.id] ?? spec.kind.rawValue + " · " + spec.host)
-                if busy {
-                    ProgressView().controlSize(.mini)
-                        .frame(width: actionWidth)
-                } else {
-                    let title = mounted ? "卸载" : "挂载"
-                    Button {
-                        if mounted {
-                            mounts.disconnect(spec)
-                        } else {
-                            connect()
-                        }
-                    } label: {
-                        Image(systemName: mounted ? "eject" : "arrow.down.to.line")
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: actionWidth, height: 20)
-                            .contentShape(Rectangle())
+                SidebarMountButton(mounted: mounted, busy: busy) {
+                    if mounted {
+                        mounts.disconnect(spec)
+                    } else {
+                        connect()
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(title)
-                    .help(title)
                 }
             }
         }
@@ -144,6 +206,60 @@ struct SidebarLocations: View {
                 }
             }
             .modifier(SidebarPlaceReorder(place: place, failure: $failure))
+    }
+}
+
+private struct SidebarMountButton: View {
+    let mounted: Bool
+    let busy: Bool
+    let action: () -> Void
+
+    var body: some View {
+        if busy {
+            ProgressView().controlSize(.mini)
+                .frame(width: 22)
+        } else {
+            let title = mounted ? "卸载" : "挂载"
+            Button(action: action) {
+                Group {
+                    if mounted {
+                        Image(systemName: "eject")
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: 11, weight: .medium))
+                    } else {
+                        MountSymbol()
+                            .stroke(lineWidth: 0.9)
+                            .frame(width: 10, height: 11)
+                    }
+                }
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 20)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(title)
+            .help(title)
+        }
+    }
+}
+
+/// The two opposed triangles with a bar between them match Disk Utility's mount control.
+private struct MountSymbol: Shape {
+    func path(in rect: CGRect) -> Path {
+        let left = rect.minX + 0.5, right = rect.maxX - 0.5
+        let half = rect.midY
+        return Path { path in
+            path.move(to: CGPoint(x: left, y: half - 1.7))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.minY + 0.5))
+            path.addLine(to: CGPoint(x: right, y: half - 1.7))
+            path.closeSubpath()
+            path.move(to: CGPoint(x: left, y: half))
+            path.addLine(to: CGPoint(x: right, y: half))
+            path.move(to: CGPoint(x: left, y: half + 1.7))
+            path.addLine(to: CGPoint(x: right, y: half + 1.7))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY - 0.5))
+            path.closeSubpath()
+        }
     }
 }
 

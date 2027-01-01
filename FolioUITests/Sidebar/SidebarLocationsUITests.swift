@@ -88,6 +88,31 @@ final class SidebarLocationsUITests: XCTestCase {
         XCTAssertLessThan(home.frame.minY, downloads.frame.minY)
     }
 
+    func testMountedVolumeCanOpenFromAnUnavailableFirstLocation() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try fixture.start(initialDirectory: fixture.root.appending(path: "Missing"))
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let main = app.windows.containing(.button, identifier: "newLocationTab").firstMatch
+        let retry = main.buttons["retryDirectoryLoad"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 8))
+
+        openEditor(app)
+        app.checkBoxes["location.toggle.internalDisks"].click()
+        app.checkBoxes["location.toggle.computer"].click()
+        closeEditor(app)
+
+        let rootName = try XCTUnwrap(URL(filePath: "/").resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName)
+        let volume = main.buttons[rootName]
+        XCTAssertTrue(volume.waitForExistence(timeout: 8))
+        XCTAssertTrue(retry.exists)
+        volume.click()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(main.buttons["editPath"].value as? String, "/")
+    }
+
     func testStartupVolumeAndRecentVisitsOpenInCurrentPane() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

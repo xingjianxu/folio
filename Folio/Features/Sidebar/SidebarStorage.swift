@@ -26,6 +26,7 @@ struct SidebarStorage {
         let url: URL
         let title: String
         let networkProtocol: NetworkProtocol?
+        var usbID: UInt64?
         var id: URL { url }
         var symbol: String { networkProtocol?.sidebarSymbol ?? place.symbol }
     }
@@ -75,15 +76,18 @@ struct SidebarStorage {
                   let info = try? url.resourceValues(forKeys: keys), info.volumeIsBrowsable != false,
                   let local = info.volumeIsLocal else { return nil }
             var model: String?
+            var usbID: UInt64?
             if local, let session, let disk = DADiskCreateFromVolumePath(nil, session, url as CFURL),
                let description = DADiskCopyDescription(disk) as? [String: Any] {
                 model = description[kDADiskDescriptionDeviceModelKey as String] as? String
+                usbID = USBVolumes.id(for: disk, description: description)
             }
             let place = category(local: local, internalDrive: info.volumeIsInternal == true,
                                  removable: info.volumeIsRemovable == true, model: model)
             guard enabled.contains(place) else { return nil }
             return Entry(place: place, url: url, title: info.volumeLocalizedName ?? url.lastPathComponent,
-                         networkProtocol: place == .network ? NetworkProtocol(fileSystemType: info.volumeTypeName) : nil)
+                         networkProtocol: place == .network ? NetworkProtocol(fileSystemType: info.volumeTypeName) : nil,
+                         usbID: place == .externalDisks ? usbID : nil)
         }
     }
 
