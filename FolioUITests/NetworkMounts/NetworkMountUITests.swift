@@ -83,10 +83,14 @@ final class NetworkMountUITests: XCTestCase {
         let connection = window.buttons["network-sidebar-work-sftp"]
         XCTAssertTrue(connection.waitForExistence(timeout: 6), window.debugDescription)
         XCTAssertEqual(connection.value as? String, "未挂载")
+        let mount = window.buttons["挂载"]
+        XCTAssertTrue(mount.isHittable)
+        XCTAssertGreaterThanOrEqual(mount.frame.minX, connection.frame.maxX)
         XCTAssertFalse(window.buttons["卸载"].exists)
         connection.rightClick()
         app.menuItems["隐藏“网络卷”"].click()
         XCTAssertTrue(connection.waitForNonExistence(timeout: 5), window.debugDescription)
+        XCTAssertFalse(mount.exists)
         app.typeKey(",", modifierFlags: .command)
         let appearance = app.settingsWindow
         XCTAssertTrue(appearance.waitForExistence(timeout: 8))
@@ -139,10 +143,16 @@ final class NetworkMountUITests: XCTestCase {
         let connection = window.buttons["network-sidebar-127.0.0.1"]
         XCTAssertTrue(connection.wait(for: \.isHittable, toEqual: true, timeout: 6), window.debugDescription)
         XCTAssertEqual(connection.value as? String, "未挂载")
+        let mount = window.buttons["挂载"]
+        XCTAssertTrue(mount.isHittable)
+        mount.click()
+        XCTAssertTrue(failure.waitForExistence(timeout: 12), app.debugDescription)
+        window.buttons["好"].click()
+        XCTAssertTrue(connection.wait(for: \.isHittable, toEqual: true, timeout: 6), window.debugDescription)
         connection.click()
         XCTAssertTrue(failure.waitForExistence(timeout: 12), app.debugDescription)
         window.buttons["好"].click()
-        XCTAssertTrue(connection.isEnabled)
+        XCTAssertTrue(mount.wait(for: \.isHittable, toEqual: true, timeout: 6), window.debugDescription)
         XCTAssertFalse(app.settingsWindow.exists)
     }
 
