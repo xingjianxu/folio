@@ -8,7 +8,8 @@ struct JobStatusButton: View {
         if monitor.source == nil { return ("任务离线", "bolt.slash") }
         if monitor.errorMessage != nil { return ("任务异常", "exclamationmark.triangle") }
         var pending = 0, waiting = 0, paused = 0, queued = 0, active = 0
-        for job in monitor.jobs {
+        let jobs = monitor.panelJobs
+        for job in jobs {
             if job.recoveryPending { pending += 1 }
             if job.isTracking { active += 1 }
             switch job.summary.state {
@@ -23,8 +24,8 @@ struct JobStatusButton: View {
         if paused > 0 { return ("已暂停 \(paused)", "pause.circle") }
         if active > 0, queued == active { return ("排队中 \(queued)", "list.number") }
         if active > 0 { return ("进行中 \(active)", "arrow.triangle.2.circlepath") }
-        if monitor.jobs.contains(where: \.needsAttention) { return ("任务异常", "exclamationmark.triangle") }
-        if monitor.jobs.contains(where: \.hasPermissionWarning) { return ("权限提醒", "exclamationmark.triangle") }
+        if jobs.contains(where: \.needsAttention) { return ("任务异常", "exclamationmark.triangle") }
+        if jobs.contains(where: \.hasPermissionWarning) { return ("权限提醒", "exclamationmark.triangle") }
         return ("后台任务", "list.bullet.rectangle")
     }
 
@@ -108,22 +109,59 @@ struct JobPanel: View {
         .help("重新查询任务")
     }
 
-    private func dockHeader(collapse: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            ViewThatFits {
-                Label("后台任务", systemImage: "list.bullet.rectangle").fixedSize()
-                Text("后台任务").fixedSize()
-                Image(systemName: "list.bullet.rectangle").accessibilityLabel("后台任务")
-            }
-            .fontWeight(.semibold)
-            Spacer(minLength: 0)
-            if monitor.source != nil, let snapshot = monitor.queue.snapshot {
-                ViewThatFits(in: .horizontal) {
-                    QueueButtons(queue: monitor.queue, snapshot: snapshot).fixedSize()
-                    QueueButtons(queue: monitor.queue, snapshot: snapshot, compact: true)
+    private func historyControls(compact: Bool, narrow: Bool = false) -> some View {
+        @Bindable var monitor = monitor
+        return HStack(spacing: 8) {
+            Toggle(narrow ? "进行中" : "只显示进行中的任务", isOn: $monitor.activeOnly)
+                .toggleStyle(.checkbox)
+                .accessibilityLabel("只显示进行中的任务")
+                .accessibilityIdentifier("jobsActiveOnly")
+                .help("只显示进行中的任务，包括排队、暂停、等待决定和待恢复的任务")
+            Button {
+                Task { await monitor.clearHistory() }
+            } label: {
+                if compact {
+                    Image(systemName: "trash").accessibilityLabel("清空历史记录")
+                } else {
+                    Text("清空历史记录")
                 }
-                .font(.footnote)
-                .controlSize(.small)
+            }
+            .buttonStyle(.borderless)
+            .disabled(!monitor.canClearHistory)
+            .accessibilityIdentifier("clearJobHistory")
+            .help("清空后台任务面板的已结束记录，保留操作历史和消息")
+        }
+        .font(.footnote)
+        .controlSize(.small)
+        .fixedSize()
+    }
+
+    private func dockHeader(collapse: @escaping () -> Void) -> some View {
+        ViewThatFits(in: .horizontal) {
+            dockControls(collapse: collapse, compact: false)
+            dockControls(collapse: collapse, compact: true)
+            dockControls(collapse: collapse, compact: true, narrow: true)
+        }
+        .font(.callout)
+        .padding(.horizontal, 7)
+        .frame(height: 30)
+        .background(.bar)
+    }
+
+    private func dockControls(collapse: @escaping () -> Void, compact: Bool, narrow: Bool = false) -> some View {
+        HStack(spacing: narrow ? 5 : 8) {
+            if !narrow {
+                Label("后台任务", systemImage: "list.bullet.rectangle")
+                    .fontWeight(.semibold)
+                    .fixedSize()
+            }
+            Spacer(minLength: 0)
+            historyControls(compact: compact, narrow: narrow)
+            if monitor.source != nil, let snapshot = monitor.queue.snapshot {
+                QueueButtons(queue: monitor.queue, snapshot: snapshot, compact: compact)
+                    .font(.footnote)
+                    .controlSize(.small)
+                    .fixedSize()
             }
             refreshButton
             Button("收起后台任务", systemImage: "chevron.down", action: collapse)
@@ -132,19 +170,17 @@ struct JobPanel: View {
                 .accessibilityIdentifier("collapseJobs")
                 .help("收起后台任务，文件操作继续执行")
         }
-        .font(.callout)
-        .padding(.horizontal, 9)
-        .frame(height: 30)
-        .background(.bar)
     }
 
     @ViewBuilder private var queue: some View {
-        let jobs = references.map { ids in monitor.jobs.filter { ids.contains(SavedJob($0.summary)) } } ?? monitor.jobs
+        let jobs = references.map { ids in monitor.jobs.filter { ids.contains(SavedJob($0.summary)) } }
+            ?? (showsHeader ? monitor.visibleJobs : monitor.jobs)
         VStack(spacing: 0) {
             if showsHeader && collapse == nil {
                 HStack {
                     Text("后台任务").font(.headline)
                     Spacer()
+                    historyControls(compact: true)
                     refreshButton
                 }
                 .padding()
@@ -165,7 +201,8 @@ struct JobPanel: View {
             if jobs.isEmpty {
                 Spacer()
                 if monitor.source != nil && monitor.errorMessage == nil {
-                    Text("暂无后台任务").foregroundStyle(.secondary)
+                    Text(showsHeader && monitor.activeOnly && !monitor.panelJobs.isEmpty
+                         ? "暂无进行中的任务" : "暂无后台任务").foregroundStyle(.secondary)
                 }
                 Spacer()
             } else {

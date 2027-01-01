@@ -40,7 +40,7 @@ struct ScheduledFileJob: Codable {
     var id: String { record.job.summary.jobID }
     var state: FolioJobState { record.job.summary.state }
     var kind: FolioActionKind { record.job.summary.kind }
-    var active: Bool { record.job.isTracking || record.job.recoveryPending }
+    var active: Bool { record.job.isActive }
     static var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
     var snapshot: FolioJobSnapshot {
@@ -79,6 +79,13 @@ struct ScheduledFileJob: Codable {
 }
 
 struct OperationPreferences: Codable {
+    // The journal is append-only in submission order. Jobs still active at
+    // the cutoff must remain visible even when they finish much later.
+    struct ClearedHistory: Codable {
+        let through: String
+        let active: Set<String>
+    }
+    var clearedHistory: ClearedHistory?
     var policies: [String: UInt64] = [:]
     var suggestions: [String: FolioConflictChoice] = [:]
     var parallelism: UInt32 = 0

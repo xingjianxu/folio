@@ -130,6 +130,62 @@ struct JobMonitorTests {
         }
     }
 
+    @Test func clearPanelHistoryPreservesLiveJobsAndSubsequentResults() async throws {
+        try await withFiles { source, directory, root in
+            let monitor = JobMonitor()
+            let other = JobMonitor()
+            await monitor.connect(source)
+            defer { monitor.disconnect(); other.disconnect() }
+            let conflict = try await source.actions.submit(.createFile(name: "Draft.txt", in: directory.location))
+            monitor.submitted(conflict)
+            let waiting = try await snapshot(monitor, in: .waiting)
+            for index in 1...11 {
+                let accepted = try await source.actions.submit(.createFile(name: "New-\(index)", in: directory.location))
+                monitor.submitted(try await source.actions.watch(accepted.summary))
+            }
+            let records = try await source.actions.history()
+            #expect(records.count == 11)
+            #expect(monitor.activeOnly && monitor.visibleJobs == [waiting])
+            await other.connect(source)
+            await other.refresh()
+            other.activeOnly = false
+            _ = try await snapshot(other, in: .waiting)
+            try #require(other.visibleJobs.count == 11)
+            await monitor.clearHistory()
+            #expect(monitor.errorMessage == nil)
+            monitor.activeOnly = false
+            await monitor.refresh()
+            #expect(monitor.visibleJobs == [waiting])
+            #expect(other.visibleJobs == [waiting])
+            #expect(!monitor.canClearHistory && !other.canClearHistory)
+            #expect(try await source.actions.history() == records)
+            #expect(try await source.actions.job(records[0].job.summary) == records[0].job)
+            #expect(FileManager.default.fileExists(atPath: root.appending(path: "New-1").path))
+
+            await monitor.control(.cancel, in: waiting)
+            let cancelled = try await snapshot(monitor, in: .cancelled)
+            let next = try await source.actions.submit(.createFile(name: "Next", in: directory.location))
+            let done = try await source.actions.watch(next.summary)
+            monitor.submitted(done)
+            #expect(monitor.visibleJobs == [done, cancelled])
+            monitor.disconnect()
+            other.disconnect()
+            try await source.actions.prepareToQuit()
+            let context = FolioContext(dataDirectory: source.context.dataDirectory, initialDirectory: root)
+            let restored = JobMonitor()
+            defer { restored.disconnect() }
+            let reopened = LocalDirectorySource(context: context)
+            await restored.connect(reopened)
+            await restored.refresh()
+            #expect(restored.visibleJobs.isEmpty)
+            restored.activeOnly = false
+            #expect(restored.visibleJobs == [done, cancelled])
+            let inbox = JobInbox(source: reopened, badge: { _ in }, notify: { _ in })
+            await inbox.refresh()
+            #expect(inbox.page.messages.contains { $0.job == records[0].job.summary })
+        }
+    }
+
     @Test func recentResultsNeverDisplaceWaitingJobsOrTheirNewDecisions() async throws {
         try await withFiles { source, directory, _ in
             let accepted = try await source.actions.submit(.createFile(name: "Draft.txt", in: directory.location))
@@ -605,6 +661,7 @@ extension JobMonitorTests {
             monitor.submitted(job)
             #expect(job.summary.jobID == paused.summary.jobID && job.summary.state == .interrupted)
             #expect(monitor.jobs.first?.recoveryPending == true)
+            #expect(monitor.visibleJobs == [job])
             #expect(!monitor.canControl(.resume, in: job))
             let waiting = try await source.actions.recovery(job.summary)
             #expect(waiting.entries.map(\.state) == [.waitingForSource, .uncertain])

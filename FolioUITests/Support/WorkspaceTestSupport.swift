@@ -5,6 +5,13 @@ extension XCUIElement {
         descendants(matching: .any)["jobDock"]
     }
 
+    @MainActor func showJobHistory() {
+        let filter = jobDock.checkBoxes["jobsActiveOnly"]
+        XCTAssertTrue(filter.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(filter.value as? Int, 1)
+        filter.click()
+    }
+
     @MainActor var workspaceSwitcher: XCUIElement {
         toolbars.descendants(matching: .any)["toolbarWorkspace"]
     }

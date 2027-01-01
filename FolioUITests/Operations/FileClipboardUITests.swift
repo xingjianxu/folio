@@ -30,13 +30,16 @@ final class FileClipboardUITests: XCTestCase {
             app.typeKey("v", modifierFlags: folder == copy ? .command : [.command, .option])
             XCTAssertTrue(draft.waitForExistence(timeout: 7), app.debugDescription)
             XCTAssertEqual(try Data(contentsOf: folder.appending(path: "Draft.txt")), contents)
+            XCTAssertTrue(window.jobDock.waitForExistence(timeout: 5))
             if folder == copy {
+                window.buttons["collapseJobs"].click()
+                XCTAssertTrue(window.jobDock.waitForNonExistence(timeout: 5))
                 XCTAssertEqual(try Data(contentsOf: original), contents)
                 app.typeKey("[", modifierFlags: .command)
             }
         }
         XCTAssertFalse(files.fileExists(atPath: original.path))
-        window.buttons["jobStatus"].click()
+        window.showJobHistory()
         let panel = window.jobDock
         XCTAssertTrue(panel.staticTexts["移动"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(panel.staticTexts["复制"].exists)
@@ -64,7 +67,7 @@ final class FileClipboardUITests: XCTestCase {
         app.menuBars.menuItems["Paste"].click()
         let status = window.buttons["jobStatus"]
         XCTAssertTrue(status.wait(for: \.label, toEqual: "等待决定 1", timeout: 7), app.debugDescription)
-        status.click()
+        XCTAssertTrue(window.jobDock.waitForExistence(timeout: 5))
         let skip = app.buttons["skipConflict.0"]
         XCTAssertTrue(skip.waitForExistence(timeout: 5))
         captureWindow(window.jobDock, named: "T090 外部文件 URL 等待冲突决定")

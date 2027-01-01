@@ -154,6 +154,7 @@ extension FolioJobSnapshot {
     var itemFailures: [FolioJobItemResult] { items.filter(\.didFail) }
     var conflicts: [FolioJobItemResult] { items.filter(\.hasConflict) }
     var isTracking: Bool { summary.tracksUpdates }
+    var isActive: Bool { isTracking || recoveryPending }
 }
 
 extension FolioJobSummary {

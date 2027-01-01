@@ -6,6 +6,7 @@ final class JobStatusUITests: XCTestCase {
         let bytes = Data(repeating: 42, count: 1_600_000)
         try withWaitingCopy(contents: bytes) { app, fixture, state in
             let id = String(state.identifier.dropFirst("jobState.".count))
+            app.windows.firstMatch.showJobHistory()
             let manual = app.buttons["queueManual"]
             XCTAssertTrue(manual.waitForExistence(timeout: 5))
             manual.click()
@@ -78,6 +79,7 @@ final class JobStatusUITests: XCTestCase {
             let status = window.buttons["jobStatus"]
             XCTAssertTrue(status.wait(for: \.label, toEqual: "等待决定 1", timeout: 7), app.debugDescription)
             status.click()
+            window.showJobHistory()
             let restored = app.staticTexts[identifier]
             XCTAssertTrue(restored.waitForExistence(timeout: 7), app.debugDescription)
             XCTAssertEqual(restored.value as? String, "等待决定")
@@ -117,6 +119,7 @@ final class JobStatusUITests: XCTestCase {
             let status = app.windows.firstMatch.buttons["jobStatus"]
             XCTAssertTrue(status.waitForExistence(timeout: 7))
             status.click()
+            app.windows.firstMatch.showJobHistory()
             let restored = app.staticTexts[identifier]
             XCTAssertTrue(waitForState("已完成", in: restored), app.debugDescription)
             XCTAssertTrue(app.windows.firstMatch.jobDock.staticTexts["Draft 2.txt"].exists)
@@ -126,16 +129,30 @@ final class JobStatusUITests: XCTestCase {
 
     func testSkipKeepsExistingFile() throws {
         try withWaitingCopy { app, fixture, state in
+            let window = app.windows.firstMatch
+            let clear = window.jobDock.buttons["clearJobHistory"]
+            XCTAssertFalse(clear.isEnabled)
             app.buttons["skipConflict.0"].click()
+            XCTAssertTrue(window.jobDock.staticTexts["暂无进行中的任务"].waitForExistence(timeout: 5))
+            XCTAssertFalse(state.exists)
+            window.showJobHistory()
             XCTAssertTrue(waitForState("已跳过", in: state))
             XCTAssertFalse(app.buttons["keepBoth.0"].exists)
             XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.directory.appending(path: "Archive/Draft 2.txt").path))
             capturePanel(app, "跳过冲突")
+            clear.click()
+            XCTAssertTrue(window.jobDock.staticTexts["暂无后台任务"].waitForExistence(timeout: 5))
+            XCTAssertFalse(clear.isEnabled)
+            window.buttons["collapseJobs"].click()
+            window.buttons["jobStatus"].click()
+            XCTAssertEqual(window.jobDock.checkBoxes["jobsActiveOnly"].value as? Int, 0)
+            XCTAssertFalse(state.exists)
         }
     }
 
     func testReplacedSourceShowsItemError() throws {
         try withWaitingCopy { app, fixture, state in
+            app.windows.firstMatch.showJobHistory()
             let source = fixture.directory.appending(path: "Draft.txt")
             try Data("changed".utf8).write(to: source, options: .atomic)
             app.buttons["keepBoth.0"].click()
@@ -181,6 +198,8 @@ final class JobStatusUITests: XCTestCase {
             resizeWindow(window, toWidth: 520)
             defer { resizeWindow(window, toWidth: 720) }
             XCTAssertLessThan(window.jobDock.frame.width, 300)
+            XCTAssertTrue(window.jobDock.checkBoxes["jobsActiveOnly"].isHittable)
+            XCTAssertTrue(window.jobDock.buttons["clearJobHistory"].exists)
             XCTAssertTrue(resume.wait(for: \.isHittable, toEqual: true, timeout: 5), window.jobDock.debugDescription)
             XCTAssertTrue(window.buttons["jobCancel." + id].isHittable, window.jobDock.debugDescription)
             resume.click()
@@ -190,7 +209,9 @@ final class JobStatusUITests: XCTestCase {
             XCTAssertTrue(window.jobDock.waitForNonExistence(timeout: 5), "未收起任务面板")
             XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
             XCTAssertTrue(status.wait(for: \.label, toEqual: "后台任务", timeout: 25), status.label)
+            XCTAssertFalse(window.jobDock.exists)
             status.click()
+            window.showJobHistory()
             XCTAssertTrue(waitForState("已完成", in: state), "重开后任务没有完成")
             XCTAssertEqual(try Data(contentsOf: output), bytes)
             capturePanel(app, "继续完成原任务", task: "T106")
@@ -201,6 +222,7 @@ final class JobStatusUITests: XCTestCase {
         try withWaitingCopy { app, fixture, state in
             let id = String(state.identifier.dropFirst("jobState.".count))
             XCTAssertFalse(app.buttons["jobPause." + id].exists)
+            app.windows.firstMatch.showJobHistory()
             app.buttons["jobCancel." + id].click()
             XCTAssertTrue(waitForState("已取消", in: state))
             XCTAssertFalse(app.buttons["keepBoth.0"].exists)
@@ -213,6 +235,7 @@ final class JobStatusUITests: XCTestCase {
     func testRetryAfterRecoveringTheOriginalSource() throws {
         try withWaitingCopy { app, fixture, state in
             let id = String(state.identifier.dropFirst("jobState.".count))
+            app.windows.firstMatch.showJobHistory()
             let original = app.staticTexts[state.identifier]
             let source = fixture.directory.appending(path: "Draft.txt")
             let held = fixture.directory.appending(path: "Held.txt")
@@ -247,6 +270,7 @@ final class JobStatusUITests: XCTestCase {
             XCTAssertTrue(status.wait(for: \.label, toEqual: "等待决定 1", timeout: 7))
             captureWindow(window, named: "T111 新空间仍有一项等待决定")
             status.click()
+            window.showJobHistory()
             let sameJob = app.staticTexts[id]
             XCTAssertTrue(sameJob.waitForExistence(timeout: 5))
             app.buttons["keepBoth.0"].click()
@@ -259,6 +283,7 @@ final class JobStatusUITests: XCTestCase {
 
     func testReviewPartOfSetAndReopenRemaining() throws {
         try withWaitingCopy(additional: ["Fig.txt", "Ink.txt"]) { app, fixture, state in
+            app.windows.firstMatch.showJobHistory()
             let review = app.buttons["reviewConflicts"]
             XCTAssertEqual(review.label, "处理冲突（3）")
             review.click()
@@ -303,6 +328,7 @@ final class JobStatusUITests: XCTestCase {
 
     func testReviewRefreshesChangedTargetBeforeRename() throws {
         try withWaitingCopy { app, fixture, state in
+            app.windows.firstMatch.showJobHistory()
             app.buttons["reviewConflicts"].click()
             let choice = app.popUpButtons["conflictChoice"]
             XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
@@ -313,12 +339,10 @@ final class JobStatusUITests: XCTestCase {
             try Data("old".utf8).write(to: file, options: .atomic)
             let confirm = app.buttons["confirmConflict"]
             confirm.click()
-            let refresh = app.buttons["refreshConflicts"]
-            XCTAssertTrue(refresh.waitForExistence(timeout: 7), app.debugDescription)
+            // The scheduler pins the replacement as a new conflict.
+            XCTAssertTrue(waitForState("请选择处理方式", in: choice), app.debugDescription)
             XCTAssertEqual(try Data(contentsOf: file), Data("old".utf8))
-            capturePanel(app, "目标身份变化，要求刷新", task: "T149")
-            refresh.click()
-            XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+            capturePanel(app, "目标身份变化，需重新选择处理方式", task: "T149")
             XCTAssertFalse(confirm.isEnabled)
             choice.click()
             app.menuItems["手动改名"].click()
@@ -348,6 +372,7 @@ final class JobStatusUITests: XCTestCase {
             let status = app.windows.firstMatch.buttons["jobStatus"]
             XCTAssertTrue(status.wait(for: \.label, toEqual: "等待决定 1", timeout: 7))
             status.click()
+            app.windows.firstMatch.showJobHistory()
             XCTAssertTrue(app.staticTexts[original].waitForExistence(timeout: 6))
             XCTAssertEqual(review.label, "处理冲突（1）")
             capturePanel(app, "重启后只余一个冲突", task: "T152")
@@ -371,7 +396,12 @@ final class JobStatusUITests: XCTestCase {
         try files.createDirectory(at: output, withIntermediateDirectories: false)
         let bytes = Data(repeating: 0x51, count: 4_000_000)
         try bytes.write(to: fixture.directory.appending(path: "Draft.txt"))
-        try Data("later".utf8).write(to: fixture.directory.appending(path: "Tail.txt"))
+        // The default list sorts by last access. Keep the short item after
+        // the long transfer so it still needs a decision after recovery.
+        let tail = fixture.directory.appending(path: "Tail.txt")
+        try Data("later".utf8).write(to: tail)
+        let earlier = timeval(tv_sec: 1_700_000_000, tv_usec: 0)
+        XCTAssertEqual(utimes(tail.path, [earlier, earlier]), 0)
         try fixture.start()
         let app = fixture.launch()
         defer { app.terminate() }
@@ -398,7 +428,7 @@ final class JobStatusUITests: XCTestCase {
         let confirm = app.buttons["confirmTransfer"]
         XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         confirm.click()
-        status.click()
+        XCTAssertTrue(window.jobDock.waitForExistence(timeout: 5))
         let pause = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'jobPause.'")).firstMatch
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
         let id = String(pause.identifier.dropFirst("jobPause.".count))
@@ -434,9 +464,10 @@ final class JobStatusUITests: XCTestCase {
         XCTAssertTrue(waitForState("可继续", in: condition))
         app.buttons["resumeRecovery"].click()
         // The shared 256 KB/s limit is persisted across launches.
-        XCTAssertTrue(waitForState("已中断", in: state, timeout: 25), app.debugDescription)
+        XCTAssertTrue(waitForState("已中断", in: state, timeout: 25), "仍需核对第二项 " + window.jobDock.debugDescription)
         XCTAssertEqual(try Data(contentsOf: target), bytes)
         XCTAssertFalse(files.fileExists(atPath: output.appending(path: "Tail.txt").path))
+        window.showJobHistory()
         review.click()
         XCTAssertTrue(waitForState("待重新确认", in: condition))
         XCTAssertFalse(app.buttons["nextRecovery"].isEnabled)
@@ -671,7 +702,7 @@ final class JobStatusUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
         let status = window.buttons["jobStatus"]
         XCTAssertTrue(status.wait(for: \.label, toEqual: "等待决定 1", timeout: 7), app.debugDescription)
-        status.click()
+        XCTAssertTrue(window.jobDock.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons[additional.isEmpty ? "keepBoth.0" : "reviewConflicts"].waitForExistence(timeout: 7), app.debugDescription)
         let state = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'jobState.'")).firstMatch
         XCTAssertLessThan(status.frame.width, 28)

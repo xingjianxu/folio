@@ -143,7 +143,8 @@ final class DailyBrowserAcceptanceUITests: XCTestCase {
         let status = second.buttons["jobStatus"]
         XCTAssertTrue(status.wait(for: \.label, toEqual: "等待决定 1", timeout: 7))
         XCTAssertEqual(try Data(contentsOf: existing), previous)
-        status.click()
+        second.showJobHistory()
+        XCTAssertFalse(first.jobDock.exists)
         let keepBoth = app.buttons["keepBoth.0"]
         XCTAssertTrue(keepBoth.waitForExistence(timeout: 5))
         captureWindow(second.jobDock, named: "T109 跨窗口粘贴等待冲突决定")

@@ -67,7 +67,7 @@ final class ProfessionalDeliveryAcceptanceUITests: XCTestCase {
 
         let jobs = window.buttons["jobStatus"]
         XCTAssertTrue(jobs.wait(for: \.label, toEqual: "等待决定 1", timeout: 7))
-        jobs.click()
+        XCTAssertTrue(window.jobDock.waitForExistence(timeout: 5))
         let waiting = app.staticTexts.matching(NSPredicate(
             format: "identifier BEGINSWITH 'jobState.' AND value == '等待决定'"
         )).firstMatch
@@ -85,6 +85,7 @@ final class ProfessionalDeliveryAcceptanceUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(jobs.wait(for: \.label, toEqual: "等待决定 1", timeout: 8))
         jobs.click()
+        window.showJobHistory()
         XCTAssertTrue(state.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["skipConflict.0"].waitForExistence(timeout: 5))
         captureWindow(window.jobDock, named: "T159 同一任务重启后只核对待决项")
@@ -103,7 +104,7 @@ final class ProfessionalDeliveryAcceptanceUITests: XCTestCase {
         confirm.click()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
         XCTAssertTrue(jobs.wait(for: \.label, toEqual: "等待决定 1", timeout: 7))
-        jobs.click()
+        XCTAssertTrue(window.jobDock.waitForExistence(timeout: 5))
         let keep = app.buttons["keepBoth.0"]
         XCTAssertTrue(keep.waitForExistence(timeout: 5))
         keep.click()

@@ -54,7 +54,7 @@ final class GroupFolderUITests: XCTestCase {
         }
         XCTAssertEqual(try Data(contentsOf: root.appending(path: "Keep.txt")), Data("Keep.txt".utf8))
         captureWindow(window, named: "T098 已选中新目录且未选项保留")
-        app.buttons["jobStatus"].click()
+        window.showJobHistory()
         XCTAssertTrue(app.staticTexts["移入新文件夹"].firstMatch.waitForExistence(timeout: 4), app.debugDescription)
         let report = XCTAttachment(screenshot: app.screenshot())
         report.name = "T098 分项统计"

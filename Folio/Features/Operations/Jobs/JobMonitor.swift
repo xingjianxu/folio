@@ -9,10 +9,34 @@ final class JobMonitor {
     private(set) var resolving: Set<String> = []
     private(set) var source: LocalDirectorySource?
     let queue = JobQueue()
+    var activeOnly = true
+
     private(set) var subscriptionGeneration = 0
     private var instance: String?
     private let recentLimit = 10
     @ObservationIgnored private var subscriptions: [String: Task<Void, Never>] = [:]
+
+    var panelJobs: [FolioJobSnapshot] {
+        guard let cleared = source?.actions.clearedJobIDs, !cleared.isEmpty else { return jobs }
+        return jobs.filter { !cleared.contains($0.summary.jobID) }
+    }
+
+    var visibleJobs: [FolioJobSnapshot] {
+        activeOnly ? panelJobs.filter(\.isActive) : panelJobs
+    }
+
+    var canClearHistory: Bool {
+        source != nil && panelJobs.contains { !$0.isActive }
+    }
+
+    func clearHistory() async {
+        guard canClearHistory, let source else { return }
+        do {
+            try await source.actions.clearJobHistory()
+        } catch {
+            if self.source === source { errorMessage = error.localizedDescription }
+        }
+    }
 
     func disconnect() {
         subscriptionGeneration += 1
@@ -45,7 +69,7 @@ final class JobMonitor {
         source = localFiles
         queue.bind(localFiles.actions)
         // A known job may have finished while hidden and no longer appear in the active list.
-        for job in jobs where job.isTracking || job.recoveryPending {
+        for job in jobs where job.isActive {
             subscribe(job.summary, on: localFiles)
         }
         await refresh(activeOnly: true)
@@ -64,7 +88,10 @@ final class JobMonitor {
             }
             // Interrupted jobs need review even when newer results fill the history limit.
             let interrupted = summaries.filter { $0.state == .interrupted }
-            let results = summaries.lazy.filter { !$0.tracksUpdates && $0.state != .interrupted }
+            let cleared = source.actions.clearedJobIDs ?? []
+            let results = summaries.lazy.filter {
+                !$0.tracksUpdates && $0.state != .interrupted && !cleared.contains($0.jobID)
+            }
             // Keep live subscriptions immediate. Publish history in one actor turn
             // so each completed detail read does not push the visible rows down.
             var history: [(Int, FolioJobSnapshot)] = []
@@ -121,7 +148,7 @@ final class JobMonitor {
         if !job.isTracking && jobs.count > recentLimit {
             var finished = 0
             jobs.removeAll { job in
-                if job.isTracking || job.recoveryPending { return false }
+                if job.isActive { return false }
                 finished += 1
                 return finished > recentLimit
             }

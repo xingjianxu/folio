@@ -204,6 +204,21 @@ actor FileScheduler {
         return job.snapshot
     }
 
+    var clearedJobIDs: Set<String> {
+        guard let history = preferences.clearedHistory,
+              let end = order.lastIndex(of: history.through) else { return [] }
+        return Set(order[...end]).subtracting(history.active)
+    }
+
+    func clearJobHistory() throws -> Set<String> {
+        guard let last = order.last else { return [] }
+        var updated = preferences
+        updated.clearedHistory = .init(through: last, active: Set(live))
+        try journal.save(updated)
+        preferences = updated
+        return clearedJobIDs
+    }
+
     func list(activeOnly: Bool) -> [FolioJobSummary] {
         (activeOnly ? live : order).reversed().compactMap { jobs[$0]?.record.job.summary }
     }

@@ -69,7 +69,7 @@ final class VideoFrameUITests: XCTestCase {
         submit.click()
         let jobs = window.buttons["jobStatus"]
         XCTAssertTrue(jobs.wait(for: \.label, toEqual: "等待决定 1", timeout: 8), app.debugDescription)
-        jobs.click()
+        XCTAssertTrue(window.jobDock.waitForExistence(timeout: 5))
         let skip = app.buttons["skipConflict.0"]
         XCTAssertTrue(skip.waitForExistence(timeout: 6), app.debugDescription)
         captureWindow(window, named: "T226 同名冲突进入队列")
