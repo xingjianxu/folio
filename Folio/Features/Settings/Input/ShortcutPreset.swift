@@ -50,6 +50,10 @@ enum ShortcutPreset {
 }
 
 extension ShortcutBinding {
+    // A legacy character from another layout may have no unambiguous physical key.
+    // Keep the original binding editable and exportable without taking its chord prefix.
+    var needsRecording: Bool { !keys.allSatisfy(PhysicalShortcut.supports) }
+
     var keyTitle: String { keys.map(ShortcutNotation.title).joined(separator: " ") }
     var title: String { command.result(in: nil).title }
 
@@ -138,7 +142,7 @@ extension SettingsProfile {
         return tables
     }
 
-    var shortcuts: [ShortcutBinding] { shortcutOverrides.rows }
+    var shortcuts: [ShortcutBinding] { shortcutOverrides.activeRows }
 
     func shortcut(for command: BrowserCommand) -> KeyboardShortcut? {
         shortcutOverrides.browserBindings[command]?.first {
@@ -162,6 +166,7 @@ struct ShortcutOverrides: Equatable {
     // Resolve once per immutable profile value, preserving priority within each command.
     private static let defaults = Self(removed: [], added: [])
     let rows: [ShortcutBinding]
+    fileprivate let activeRows: [ShortcutBinding]
     fileprivate let browserBindings: [BrowserCommand: [ShortcutBinding]]
 
     var isValid: Bool { ShortcutBinding.valid(rows) && ShortcutBinding.valid(removed) }
@@ -173,7 +178,8 @@ struct ShortcutOverrides: Equatable {
         self.removed = removed
         self.added = added
         rows = ShortcutPreset.defaults.filter { !removed.contains($0) } + added
-        browserBindings = Dictionary(grouping: rows.filter { $0.scope == .browser }, by: \.command)
+        activeRows = rows.filter { !$0.needsRecording }
+        browserBindings = Dictionary(grouping: activeRows.filter { $0.scope == .browser }, by: \.command)
     }
 
     init(rows: [ShortcutBinding]) {
@@ -212,7 +218,7 @@ struct ShortcutArchive: Identifiable {
 
     static func export(_ profile: SettingsProfile) throws -> Data {
         try JSONSerialization.data(withJSONObject: [
-            "format": "folio-shortcuts", "version": 2, "bindings": profile.shortcuts.map(\.fields)
+            "format": "folio-shortcuts", "version": 2, "bindings": profile.shortcutOverrides.rows.map(\.fields)
         ], options: [.sortedKeys, .prettyPrinted])
     }
 

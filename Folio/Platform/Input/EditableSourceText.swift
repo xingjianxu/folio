@@ -88,8 +88,8 @@ struct EditableSourceText: NSViewRepresentable {
                     return nil
                 }
             }
-            guard modifiers == .command else { return event }
-            switch event.charactersIgnoringModifiers {
+            guard modifiers == .command, !text.hasMarkedText(), let shortcut = event.shortcut else { return event }
+            switch shortcut.key.character {
             case "a" where window.firstResponder === text: text.selectAll(nil)
             case "w": close()
             case "q" where document.changed || document.saving: close()

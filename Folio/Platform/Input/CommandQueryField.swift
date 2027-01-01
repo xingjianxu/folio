@@ -36,7 +36,7 @@ struct CommandQueryField: NSViewRepresentable {
                 case (36, .option), (76, .option):
                     if !event.isARepeat { session.run(.otherPane) }
                 default:
-                    guard event.charactersIgnoringModifiers?.lowercased() == "c",
+                    guard event.shortcut?.key == "c",
                           flags == .command || flags == [.command, .option],
                           editor.selectedRange().length == 0, session.selected?.reference != nil else { return event }
                     if !event.isARepeat { session.run(flags == .command ? .copy : .copyPath) }

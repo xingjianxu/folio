@@ -17,12 +17,6 @@ struct ShortcutBinding: Equatable {
     static let systemCenter = Self(.commandCenter, [.init("k", modifiers: [.control, .option, .command])],
                                    scope: .system)
 
-    var isDefaultTerminal: Bool { ShortcutPreset.terminal.contains(self) }
-
-    func matchesSingle(_ key: KeyboardShortcut?, terminalDefaultKey: KeyboardShortcut?) -> Bool {
-        keys.count == 1 && keys[0] == (isDefaultTerminal ? terminalDefaultKey : key)
-    }
-
     // Never take plain text, multi-stroke input or shell control keys such as ^C.
     var isTerminalShortcut: Bool {
         guard scope == .browser, keys.count == 1,
@@ -110,12 +104,6 @@ final class ShortcutResolver {
     func handle(_ key: KeyboardShortcut, in context: CommandContext,
                 composing: Bool = false, repeated: Bool = false,
                 now: ContinuousClock.Instant = .now) -> Bool {
-        handle(key, terminalDefaultKey: key, in: context, composing: composing, repeated: repeated, now: now)
-    }
-
-    func handle(_ key: KeyboardShortcut?, terminalDefaultKey: KeyboardShortcut?, in context: CommandContext,
-                composing: Bool = false, repeated: Bool = false,
-                now: ContinuousClock.Instant = .now) -> Bool {
         let browser = context.displayedList
         let professional = browser.selectionMode == .professional
         let terminalFocus = context.focus == .terminal
@@ -123,11 +111,9 @@ final class ShortcutResolver {
             cancel()
             return false
         }
-        if terminalFocus || (professional && key?.modifiers.contains(.command) != true) {
+        if terminalFocus || (professional && !key.modifiers.contains(.command)) {
             cancel()
-            guard let binding = bindings.first(where: {
-                $0.matchesSingle(key, terminalDefaultKey: terminalDefaultKey) && $0.isTerminalShortcut
-            }),
+            guard let binding = bindings.first(where: { $0.keys == [key] && $0.isTerminalShortcut }),
                   binding.command.isAvailable(in: context) else { return false }
             if !repeated { binding.command.perform(in: context) }
             return true
@@ -136,30 +122,21 @@ final class ShortcutResolver {
             selection != browser.selectedIDs || target !== context.target || deadline.map({ now >= $0 }) == true {
             cancel()
         }
-        if !prefix.isEmpty && key?.key == .escape {
+        if !prefix.isEmpty && key.key == .escape {
             cancel()
             return true
         }
-        if repeated { return key.map { prefix.last == $0 } ?? false }
-        func characterCandidates(for keys: [KeyboardShortcut]) -> [ShortcutBinding] {
-            guard !keys.isEmpty else { return [] }
-            return bindings.filter { $0.keys.starts(with: keys) && !$0.isDefaultTerminal && $0.matches(context) }
-        }
-        var next = key.map { prefix + [$0] } ?? []
-        var candidates = characterCandidates(for: next)
+        if repeated { return prefix.last == key }
+        var next = prefix + [key]
+        var candidates = bindings.filter { $0.keys.starts(with: next) && $0.matches(context) }
         if candidates.isEmpty && !prefix.isEmpty {
-            next = key.map { [$0] } ?? []
-            candidates = characterCandidates(for: next)
-        }
-        // Keep an existing character binding or chord ahead of the physical default.
-        if next.count <= 1, let terminalDefaultKey,
-           let terminal = bindings.first(where: { $0.keys.first == terminalDefaultKey && $0.isDefaultTerminal }) {
-            candidates.append(terminal)
+            next = [key]
+            candidates = bindings.filter { $0.keys.starts(with: next) && $0.matches(context) }
         }
         cancel()
         guard let binding = candidates.first(where: { $0.command.isAvailable(in: context) }) else { return false }
         guard binding.supportsMode(in: browser) else { return false }
-        if binding.isDefaultTerminal || binding.keys == next {
+        if binding.keys == next {
             binding.command.perform(in: context)
         } else {
             prefix = next

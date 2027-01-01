@@ -111,16 +111,16 @@ private final class ClipboardResponder: NSResponder, NSUserInterfaceValidations 
 }
 
 extension WindowAction {
-    @MainActor func sendClipboardAction() {
+    @discardableResult @MainActor func sendClipboardAction() -> Bool {
         let selector: Selector
         switch self {
         case .clipboardCopy: selector = #selector(ClipboardResponder.copy(_:))
         case .paste: selector = #selector(ClipboardResponder.paste(_:))
         case .moveHere: selector = #selector(ClipboardResponder.moveHere(_:))
-        default: return
+        default: return false
         }
-        guard let responder = NSApp.target(forAction: selector) as? ClipboardResponder else { return }
-        NSApp.sendAction(selector, to: responder, from: nil)
+        guard let responder = NSApp.target(forAction: selector) as? ClipboardResponder else { return false }
+        return NSApp.sendAction(selector, to: responder, from: nil)
     }
 }
 
