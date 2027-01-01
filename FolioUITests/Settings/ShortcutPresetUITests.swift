@@ -36,6 +36,47 @@ final class ShortcutPresetUITests: XCTestCase {
         XCTAssertTrue(cover.waitForExistence(timeout: 3))
     }
 
+    func testCustomSequenceStartingWithReturnTakesPriorityOverFileListOpen() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.directory.appending(path: "Return Folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data().write(to: folder.appending(path: "Inside Folder.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let directory = window.outlineRows.staticTexts[folder.lastPathComponent]
+        XCTAssertTrue(directory.waitForExistence(timeout: 8))
+        let settings = openEditor(in: app)
+        let search = settings.textFields["shortcut-search"]
+        search.click()
+        search.typeText("cmd+t")
+        settings.buttons["edit-⌘T-browser"].click()
+        let keys = app.textFields["shortcut-keys"]
+        app.buttons["录制按键"].click()
+        app.typeKey(.return, modifierFlags: [])
+        app.typeKey("r", modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(keys.value as? String, "↩ R")
+        app.buttons["apply-shortcut"].click()
+        XCTAssertTrue(keys.waitForNonExistence(timeout: 5))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 4))
+
+        let tabs = window.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
+        ))
+        directory.click()
+        XCTAssertEqual(tabs.count, 1)
+        app.typeKey(.return, modifierFlags: [])
+        app.typeKey("r", modifierFlags: [])
+        XCTAssertTrue(tabs.element(boundBy: 1).waitForExistence(timeout: 4), window.debugDescription)
+        XCTAssertTrue(directory.exists)
+        XCTAssertFalse(window.outlineRows.staticTexts["Inside Folder.txt"].exists)
+    }
+
     func testNewBindingAndUnbindingCloseAcrossWindows() {
         continueAfterFailure = false
         let app = launchFolio(location: "album")

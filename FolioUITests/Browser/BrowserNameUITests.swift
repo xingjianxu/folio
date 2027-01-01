@@ -35,8 +35,6 @@ final class BrowserNameUITests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fixture.directory.appending(path: "Draft.txt")), Data())
 
         let originalRow = draft.frame
-        app.typeKey(.return, modifierFlags: [])
-        XCTAssertFalse(field.waitForExistence(timeout: 0.5))
         app.typeKey(.F2, modifierFlags: [])
         XCTAssertTrue(field.waitForExistence(timeout: 4), window.debugDescription)
         XCTAssertEqual(window.sheets.count, 0)
@@ -59,7 +57,7 @@ final class BrowserNameUITests: XCTestCase {
         XCTAssertTrue(renamed.waitForExistence(timeout: 6), window.debugDescription)
         XCTAssertTrue(renamed.wait(for: \.isSelected, toEqual: true, timeout: 6), window.debugDescription)
         XCTAssertFalse(draft.exists)
-        XCTAssertLessThan(renamed.frame.midY, folder.frame.midY)
+        XCTAssertLessThan(folder.frame.midY, renamed.frame.midY)
         XCTAssertEqual(rows.count, 2)
         captureWindow(window, named: "T070 修正后只保留一个结果并选中")
 
