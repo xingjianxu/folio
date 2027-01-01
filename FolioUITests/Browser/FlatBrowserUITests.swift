@@ -40,6 +40,11 @@ final class FlatBrowserUITests: XCTestCase {
         XCTAssertEqual(rows.matching(identifier: "Photo.jpg").count, 2)
         XCTAssertFalse(rows["East"].exists)
         XCTAssertTrue(rows["Notes.txt"].exists)
+        XCTAssertTrue(window.fileHeader("访问时间").exists)
+        XCTAssertFalse(window.fileHeader("来源目录").exists)
+        window.fileHeader("名称").rightClick()
+        window.menuItems["来源目录"].click()
+        XCTAssertTrue(window.fileHeader("来源目录").waitForExistence(timeout: 3))
         captureWindow(window, named: "T125 仅文件与重名来源")
         window.buttons["flatOptions"].click()
         let input = app.textFields["flatExtensions"].firstMatch
@@ -81,6 +86,9 @@ final class FlatBrowserUITests: XCTestCase {
 
         for name in ["East", "West"] {
             choose(viewMenu, "平铺浏览")
+            XCTAssertTrue(rows["Photo.jpg"].firstMatch.waitForExistence(timeout: 5))
+            window.fileHeader("名称").rightClick()
+            window.menuItems["来源目录"].click()
             let parent = root.appending(path: name)
             let path = rows[parent.path].firstMatch
             XCTAssertTrue(path.waitForExistence(timeout: 5))

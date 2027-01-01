@@ -188,6 +188,33 @@ struct ViewTemplateTests {
         #expect(store.templates == [template])
     }
 
+    @Test func accessColumnMigrationUpdatesExplicitTemplateAndRuleColumnsOnce() throws {
+        let suite = "ViewTemplateTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "FolioViewTemplates.v1"
+        let original = ViewTemplateStore(defaults: defaults)
+        var template = try original.save(.init(name: "旧模板", fields: .init(columns: [.modified])))
+        let inherited = try original.save(.init(name: "继承标准列", fields: .init(kind: .list)))
+        let sort = SortSpec(keys: [.desc(.modified)])
+        let rule = DirectoryViewRule(overrides: .init(columns: [], sort: sort), templateID: template.id)
+        try original.saveRule(rule, for: child)
+        let stored = try #require(defaults.data(forKey: key))
+        var legacy = try #require(JSONSerialization.jsonObject(with: stored) as? [String: Any])
+        legacy.removeValue(forKey: "columnLayoutVersion")
+        defaults.set(try JSONSerialization.data(withJSONObject: legacy), forKey: key)
+
+        let upgraded = ViewTemplateStore(defaults: defaults)
+        #expect(upgraded.templates.contains(inherited))
+        #expect(upgraded.templates.first { $0.id == template.id }?.fields.columns == [.size, .kind, .accessed])
+        #expect(upgraded.rule(for: child).overrides.columns == [.size, .kind, .accessed])
+        #expect(upgraded.rule(for: child).overrides.sort == sort)
+        #expect(upgraded.rule(for: child).templateID == template.id)
+        template.fields.columns = [.size]
+        try upgraded.save(template)
+        #expect(ViewTemplateStore(defaults: defaults).templates.contains(template))
+    }
+
     @Test func invalidRulesAndDamagedStorageCannotOverwriteData() throws {
         let suite = "ViewTemplateTests." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

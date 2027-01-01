@@ -4,10 +4,35 @@ import Testing
 
 @MainActor
 struct BrowserListColumnTests {
+    @Test func localListingReadsAndRefreshesFilesystemAccessTime() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["Sample.txt"]) { browser, folder in
+            let path = folder.appending(path: "Sample.txt").path
+            let modified = 1_700_000_000
+            let older = 1_701_000_000
+            let newer = 1_702_000_000
+            for access in [older, newer] {
+                let times = [timeval(tv_sec: access, tv_usec: 0), timeval(tv_sec: modified, tv_usec: 0)]
+                try #require(utimes(path, times) == 0)
+                browser.retryLoad()
+                await browser.loadPending()
+                let item = try #require(browser.directory?.items.first)
+                #expect(item.resource?.accessedUnixMillis == Int64(access) * 1000)
+                #expect(item.modifiedAt == Date(timeIntervalSince1970: Double(modified)))
+                #expect(item.accessedLabel == Date(timeIntervalSince1970: Double(access))
+                    .formatted(date: .numeric, time: .shortened))
+                let resource = try #require(item.resource)
+                var previous = resource
+                previous.accessedUnixMillis = nil
+                #expect(previous == resource)
+                #expect(Set([previous, resource]).count == 1)
+            }
+        }
+    }
+
     @Test func archiveColumnsInheritFileWidthsWithoutLocalAttributesOrParentChanges() {
         let parent = BrowserState(items: [])
         let child = BrowserState(archiveOwner: parent)
-        #expect(child.archiveListColumns == parent.viewConfiguration.listColumns + ArchiveColumn.columns)
+        #expect(child.archiveListColumns == parent.viewConfiguration.listColumns)
 
         let size = FileListColumn(.standard(.size), width: 130)
         let layout = [FileListColumn(.attribute("rating")), size]
@@ -107,7 +132,7 @@ struct BrowserListColumnTests {
     }
 
     @Test func legacyCalendarAndBoardColumnsAndMalformedWidths() throws {
-        let old = FileViewConfiguration(columns: [.size], boardFieldID: "status", calendarField: .attribute("date"))
+        let old = FileViewConfiguration(kind: .calendar, columns: [.size], boardFieldID: "status", calendarField: .attribute("date"))
         let data = try JSONEncoder().encode(old)
         var restored = try JSONDecoder().decode(FileViewConfiguration.self, from: data)
         #expect(restored.listColumns.map(\.id) == [.attribute("status"), .attribute("date"), .standard(.size)])

@@ -332,6 +332,7 @@ struct FolioResource: ModelValue {
         set { _modifiedUnixMillis = newValue }
     }
     var hasModifiedUnixMillis: Bool { _modifiedUnixMillis != nil }
+    var accessedUnixMillis: Int64?
     var isHidden: Bool = false
 
     // Only archive listings supply these values. Some solid archives do
@@ -341,6 +342,26 @@ struct FolioResource: ModelValue {
     var archiveCompressionRatio: Double? {
         guard let archivePackedBytes, sizeBytes > 0 else { return nil }
         return Double(archivePackedBytes) / Double(sizeBytes)
+    }
+
+    // Listing reads can change the access date without invalidating a resource snapshot.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs._id == rhs._id && lhs._address == rhs._address && lhs.displayName == rhs.displayName
+            && lhs._capabilities == rhs._capabilities && lhs._sizeBytes == rhs._sizeBytes
+            && lhs._modifiedUnixMillis == rhs._modifiedUnixMillis && lhs.isHidden == rhs.isHidden
+            && lhs.archivePackedBytes == rhs.archivePackedBytes && lhs.archiveEncrypted == rhs.archiveEncrypted
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(_id)
+        hasher.combine(_address)
+        hasher.combine(displayName)
+        hasher.combine(_capabilities)
+        hasher.combine(_sizeBytes)
+        hasher.combine(_modifiedUnixMillis)
+        hasher.combine(isHidden)
+        hasher.combine(archivePackedBytes)
+        hasher.combine(archiveEncrypted)
     }
 }
 

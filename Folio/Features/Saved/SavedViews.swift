@@ -14,7 +14,9 @@ enum FileViewKind: String, Codable, CaseIterable {
 
 /// The name column is always present.
 enum FileViewColumn: String, Codable, CaseIterable {
-    case kind, size, modified
+    case size, kind, accessed, modified
+
+    static let defaultColumns: Set<Self> = [.size, .kind, .accessed]
 }
 
 struct FileViewFilter: Codable, Equatable {
@@ -36,7 +38,7 @@ struct FileViewFilter: Codable, Equatable {
 
 struct FileViewConfiguration: Codable, Equatable {
     var kind: FileViewKind = .list
-    var columns = Set(FileViewColumn.allCases)
+    var columns = FileViewColumn.defaultColumns
     var sort: SortSpec = .default
     var filter = FileViewFilter()
     var group: GroupSpec = .none
@@ -47,6 +49,15 @@ struct FileViewConfiguration: Codable, Equatable {
     var listLayout: [FileListColumn]?
     // Older layouts leave the name column flexible.
     var listNameWidth: Int?
+
+    mutating func migrateListColumns() {
+        columns = FileViewColumn.defaultColumns
+        if let listLayout {
+            self.listLayout = FileViewConfiguration().listColumns.map { column in
+                listLayout.first { $0.id == column.id } ?? column
+            }
+        }
+    }
 }
 
 struct NamedFileView: Identifiable, Codable, Equatable {
@@ -97,6 +108,7 @@ final class SavedViewStore {
     }
 
     private struct Library: Codable {
+        var columnLayoutVersion: Int? = 1
         var searches: [SavedSearch] = []
         var views: [FileViewSource: Views] = [:]
     }
@@ -124,6 +136,19 @@ final class SavedViewStore {
         guard let data = defaults?.data(forKey: Self.key) else { return }
         do {
             library = try JSONDecoder().decode(Library.self, from: data)
+            if library.columnLayoutVersion == nil {
+                try edit { library in
+                    for (source, var views) in library.views {
+                        guard case .location = source else { continue }
+                        views.standard?.migrateListColumns()
+                        for index in views.named.indices {
+                            views.named[index].configuration.migrateListColumns()
+                        }
+                        library.views[source] = views
+                    }
+                    library.columnLayoutVersion = 1
+                }
+            }
         } catch {
             isReadable = false
         }

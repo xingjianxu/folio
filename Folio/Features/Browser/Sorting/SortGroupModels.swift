@@ -140,6 +140,7 @@ enum SortKey: Codable, Hashable, Sendable {
     case kind
     case size
     case modified
+    case accessed
     case created
     case attribute(id: String, label: String, textMode: NameSortMode = .natural)
     case archive(ArchiveColumn)
@@ -153,6 +154,7 @@ enum SortKey: Codable, Hashable, Sendable {
         case .kind: "类型"
         case .size: "大小"
         case .modified: "修改时间"
+        case .accessed: "访问时间"
         case .created: "创建时间"
         case let .attribute(_, label, _): label
         case let .archive(field): field.title
@@ -167,7 +169,7 @@ enum SortKey: Codable, Hashable, Sendable {
         case .extension: "doc.badge.ellipsis"
         case .kind: "square.grid.2x2"
         case .size: "internaldrive"
-        case .modified: "clock"
+        case .modified, .accessed: "clock"
         case .created: "calendar"
         case .attribute: "slider.horizontal.3"
         case .archive: "doc.zipper"
@@ -182,6 +184,7 @@ enum SortKey: Codable, Hashable, Sendable {
         case .kind, .extension: "kind"
         case .size: "size"
         case .modified: "modified"
+        case .accessed: "accessed"
         case let .archive(field): field.columnID
         default: nil
         }
@@ -564,6 +567,12 @@ private func compareKey(
 
     case .modified:
         return compareOptional(lhs.modifiedAt, rhs.modifiedAt, direction: direction, nulls: nulls) {
+            $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
+        }
+
+    case .accessed:
+        return compareOptional(lhs.resource?.accessedUnixMillis, rhs.resource?.accessedUnixMillis,
+                               direction: direction, nulls: nulls) {
             $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
         }
 

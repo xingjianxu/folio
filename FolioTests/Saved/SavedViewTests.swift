@@ -145,6 +145,40 @@ struct SavedViewTests {
         }
     }
 
+    @Test func accessColumnMigrationUpdatesOldViewsOnce() throws {
+        let suite = "FolioViews." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "FolioSavedViews.v1"
+        let location = folder("legacy")
+        let original = SavedViewStore(defaults: defaults)
+        let size = FileListColumn(.standard(.size), width: 112)
+        let old = FileViewConfiguration(columns: [.modified, .size], sort: SortSpec(keys: [.desc(.modified)]),
+                                        filter: FileViewFilter(text: "Photo"), group: GroupSpec(levels: [.asc(.kind)]),
+                                        listLayout: [FileListColumn(.standard(.modified)), size], listNameWidth: 250)
+        try original.saveStandard(old, for: location)
+        try original.save(NamedFileView(name: "旧视图", configuration: old), for: location)
+        var draft = SearchDraft()
+        draft.text = "Photo"
+        let search = try original.saveSearch(name: "搜索", draft: draft, source: source(), currentPath: Data("/tmp".utf8))
+        try original.saveStandard(old, for: .search(search.id))
+        let stored = try #require(defaults.data(forKey: key))
+        var legacy = try #require(JSONSerialization.jsonObject(with: stored) as? [String: Any])
+        legacy.removeValue(forKey: "columnLayoutVersion")
+        defaults.set(try JSONSerialization.data(withJSONObject: legacy), forKey: key)
+
+        let upgraded = SavedViewStore(defaults: defaults)
+        var expected = old
+        expected.columns = [.size, .kind, .accessed]
+        expected.listLayout = [size, FileListColumn(.standard(.kind)), FileListColumn(.standard(.accessed))]
+        #expect(upgraded.standardView(for: location) == expected)
+        #expect(upgraded.namedViews(for: location).first?.configuration == expected)
+        #expect(upgraded.standardView(for: .search(search.id)) == old)
+        expected.listLayout = [size]
+        try upgraded.saveStandard(expected, for: location)
+        #expect(SavedViewStore(defaults: defaults).standardView(for: location) == expected)
+    }
+
     @Test func unreadableStorageIsNeverOverwritten() throws {
         let suite = "FolioViews." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

@@ -125,7 +125,8 @@ final class LocalDirectorySource: DirectoryClient {
             }
             // The watcher retains the query. An identical resource therefore
             // has identical highlights. Keep its local preview and attribute data.
-            if let previous = retained[id], previous.resource == entry.resource, previous.matched == entry.matched {
+            if var previous = retained[id], previous.resource == entry.resource, previous.matched == entry.matched {
+                previous.resource?.accessedUnixMillis = entry.resource.accessedUnixMillis
                 return previous
             }
             return Self.item(entry)

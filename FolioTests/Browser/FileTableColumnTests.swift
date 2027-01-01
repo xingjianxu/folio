@@ -8,9 +8,9 @@ import Testing
 struct FileTableColumnTests {
     private func layout(_ browser: BrowserState, width: CGFloat, split: Bool = false,
                         store: SavedViewStore = .shared) -> FileTableLayout {
-        let enabled = browser.isArchiveListing ? browser.archiveListColumns : browser.viewConfiguration.listColumns
-        let plan = BrowserListLayout(width: width, columns: enabled, split: split, automatic: browser.listLayout == nil,
-                                     flat: browser.flatOptions != nil)
+        let enabled = browser.listColumns
+        let plan = BrowserListLayout(width: width, columns: enabled, split: split,
+                                     automatic: browser.usesAutomaticListColumns)
         return FileTableLayout(browser: browser, plan: plan, enabled: enabled, store: store)
     }
 
@@ -25,7 +25,7 @@ struct FileTableColumnTests {
         #expect(throws: SavedViewStore.Problem.invalidSource) { try start.toggle(.name, in: browser) }
         #expect(throws: SavedViewStore.Problem.invalidSource) { try start.save(Array(start.columns.dropLast()), in: browser) }
         try start.toggle(.file(.standard(.kind)), in: browser)
-        #expect(browser.listLayout?.map(\.id) == [size.id, modified.id])
+        #expect(browser.listLayout?.map(\.id) == [size.id, .standard(.accessed)])
         try views.setListLayout([modified, size], viewID: nil, nameWidth: 270)
         try views.saveAs("审阅")
         let named = try #require(views.active)
@@ -83,7 +83,7 @@ struct FileTableColumnTests {
         let browser = BrowserState(items: [])
         let enabled = browser.viewConfiguration.listColumns
         let split = layout(browser, width: 420, split: true).columns
-        #expect(split.map(\.field) == [.name, .file(.standard(.size)), .file(.standard(.kind)), .file(.standard(.modified))])
+        #expect(split.map(\.field) == [.name, .file(.standard(.size)), .file(.standard(.kind)), .file(.standard(.accessed))])
         #expect(split.prefix(2).reduce(0) { $0 + $1.width } == 420)
 
         let single = layout(browser, width: 420).columns
@@ -107,7 +107,7 @@ struct FileTableColumnTests {
         let small = layout(browser, width: 420, split: true)
         #expect(small.columns.prefix(2).map(\.field) == [.name, .file(.standard(.size))])
         #expect(small.columns.prefix(2).reduce(0) { $0 + $1.width } == 420)
-        #expect(small.columns.suffix(3).compactMap(\.fileColumn) == ArchiveColumn.columns)
+        #expect(small.columns.compactMap(\.fileColumn) == FileViewConfiguration().listColumns)
         let wide = layout(browser, width: 960)
         #expect(small.columns.count == wide.columns.count)
         #expect(wide.columns.compactMap(\.fileColumn) == browser.archiveListColumns)
@@ -202,7 +202,7 @@ struct FileTableColumnTests {
         #expect(table.numberOfColumns == 4)
         let menu = try #require(table.columnMenu())
         #expect(menu.item(withTitle: "名称")?.isEnabled == false)
-        for title in ["名称", "类型", "大小", "修改时间"] {
+        for title in ["名称", "大小", "类型", "访问时间"] {
             #expect(menu.item(withTitle: title)?.state == .on)
         }
         #expect(menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
@@ -273,18 +273,21 @@ struct FileTableColumnTests {
             browser.listNameWidth = 350
             browser.showFlat(FlatOptions())
             await browser.loadPending()
-            // The origin stays visible. Size and modification date move into
-            // the viewport as it widens, without dropping the deferred columns.
-            for (width, visible) in [(519, 2), (520, 3), (839, 3), (840, 4)] {
+            let defaults: [FileTableColumn.Field] = [.name, .file(.standard(.size)), .file(.standard(.kind)),
+                                                      .file(.standard(.accessed))]
+            for (width, visible) in [(320, 2), (420, 3), (720, 4)] {
                 let columns = layout(browser, width: CGFloat(width)).columns
-                #expect(columns.map(\.field) == [.name, .origin, .file(.standard(.size)), .file(.standard(.modified))])
+                #expect(columns.map(\.field) == defaults)
                 #expect(columns.prefix(visible).reduce(0) { $0 + $1.width } == width)
             }
             let flat = layout(browser, width: 720)
-            var edited = flat.columns
+            #expect(!flat.sortable)
+            try flat.toggle(.origin, in: browser)
+            let customFlat = layout(browser, width: 720)
+            var edited = customFlat.columns
             edited[0].width = 240
             edited.swapAt(1, 2)
-            try flat.save(edited, in: browser)
+            try customFlat.save(edited, in: browser)
             #expect(layout(browser, width: 420).columns == edited)
             try layout(browser, width: 420).toggle(.origin, in: browser)
             let hidden = layout(browser, width: 420)
@@ -301,11 +304,13 @@ struct FileTableColumnTests {
             browser.navigate(to: .recentFiles(source: context.source))
             await browser.loadPending()
             let recent = layout(browser, width: 720)
-            #expect(recent.columns.map(\.field) == [.name, .folder, .opened, .file(.standard(.size))])
+            #expect(recent.columns.map(\.field) == defaults)
             #expect(!recent.sortable && recent.direction == .desc)
-            var reordered = recent.columns
+            try recent.toggle(.opened, in: browser)
+            let customRecent = layout(browser, width: 720)
+            var reordered = customRecent.columns
             reordered.swapAt(1, 2)
-            try recent.save(reordered, in: browser)
+            try customRecent.save(reordered, in: browser)
             #expect(layout(browser, width: 320).columns == reordered)
             try layout(browser, width: 320).toggle(.opened, in: browser)
             #expect(layout(browser, width: 320).columns == reordered.filter { $0.field != .opened })

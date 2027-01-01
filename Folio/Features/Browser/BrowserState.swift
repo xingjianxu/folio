@@ -139,7 +139,7 @@ final class BrowserState {
         if flatOptions != nil { return flatMasonry ? .masonry : .list }
         return viewSource == nil ? .list : viewKind
     }
-    var viewColumns = Set(FileViewColumn.allCases)
+    var viewColumns = FileViewColumn.defaultColumns
     var sortSpec: SortSpec = .default {
         didSet {
             syncPrimaryDirection()
