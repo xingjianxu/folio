@@ -138,7 +138,9 @@ extension BrowserOutline {
             cell.setAccessibilityLabel(title)
             cell.setAccessibilityValue(direction?.title ?? "")
             column.headerToolTip = locked ? title + "（只读）" : title + (direction?.title ?? "")
-            let image = direction.flatMap { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: $0.title) }
+            let image = direction.flatMap {
+                NSImage(systemSymbolName: $0 == .asc ? "chevron.up" : "chevron.down", accessibilityDescription: $0.title)
+            }
             setIndicatorImage(image, in: column)
         }
         source.browser.displayedNameWidth = layout.columns.first?.width
