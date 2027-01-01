@@ -31,6 +31,34 @@ final class DoubleClickInteractionUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    func testDoubleClickOnBlankSpaceOrSelectionMarkDoesNotEnterFolder() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try createFolder("Destination", containing: "Inside.txt", in: fixture)
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+
+        let rows = app.windows.firstMatch.outlineRows
+        let folder = rows.staticTexts["Destination"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 8))
+        folder.click()
+        folder.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+            .withOffset(.init(dx: 0, dy: 60)).doubleClick()
+        XCTAssertTrue(folder.exists, "双击空白处后目录消失。\(app.debugDescription)")
+        app.menuBars.menuBarItems["浏览"].click()
+        app.menuBars.menuItems.matching(identifier: "选择模式").firstMatch.hover()
+        app.menuBars.menuItems["专业选择"].click()
+        let mark = rows.images["selectionMark.Destination"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 3), "未显示专业选择标记。\(app.debugDescription)")
+        mark.doubleClick()
+        XCTAssertTrue(folder.exists, "双击选择标记后目录消失。\(app.debugDescription)")
+        folder.doubleClick()
+        XCTAssertTrue(rows.staticTexts["Inside.txt"].waitForExistence(timeout: 5), "双击目录名称后未进入目录。\(app.debugDescription)")
+        XCTAssertFalse(folder.exists)
+    }
+
     func testFirstDoubleClickActivatesAnotherWindowAndEntersItsFolder() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
@@ -165,7 +193,7 @@ final class DoubleClickInteractionUITests: XCTestCase {
 
         XCUIElement.perform(withKeyModifiers: modifier) { hit(targetName).doubleClick() }
         let opened = document(targetName)
-        XCTAssertTrue(opened.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(opened.waitForExistence(timeout: 8), "未找到目标文档窗口。\(editor.debugDescription)\n\(app.debugDescription)")
         XCTAssertFalse(document(firstName).exists)
         XCTAssertFalse(document(middleName).exists)
         opened.buttons[XCUIIdentifierCloseWindow].click()

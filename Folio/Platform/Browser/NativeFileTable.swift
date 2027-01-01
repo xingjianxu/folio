@@ -131,15 +131,9 @@ struct NativeFileTable: NSViewRepresentable {
         if ids.count == rows.count { browser.select(Set(ids)) }
     }
 
-    @discardableResult
-    func open(at row: Int, firstClick: BrowserItem, preservingSelection: Bool = false,
-              using opener: BrowserOpen = .shared) -> Task<Void, Never>? {
-        // The second hit only confirms the original target. Rows can be reused mid-click.
-        guard let hit = item(at: row), hit.id == firstClick.id,
-              let original = firstClick.resource, let current = hit.resource,
-              original.id == current.id, original.address == current.address else { return nil }
-        return opener.activate(firstClick, in: browser, from: listing.location,
-                               preservingSelection: preservingSelection)
+    func hitsSelectionControl(at point: NSPoint) -> Bool {
+        browser.selectionMode.separatesFocus
+            && point.x < Self.leadingInset(outlineEnabled: browser.outlineEnabled) + BrowserListLayout.selectionControlWidth
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -322,7 +316,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
         let oldCount = previous?.count ?? 0
         let switching = previous != nil && previous?.browser !== next.browser
         if switching || previous?.listing.location != next.listing.location {
-            cancelClick()
+            cancelSingleClick()
             contextClick = nil
         }
         let projecting = previous?.listing === next.listing && (previous?.outline != nil || next.outline != nil)
@@ -443,7 +437,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        cancelClick()
+        cancelSingleClick()
         guard let source else { return }
         if window == nil {
             source.viewport.detach(owner: self)
@@ -609,19 +603,20 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     // AppKit also sends the table action at the end of a rubber-band
     // selection. Only collapse a selection that already included the click.
     private var selectedClickRow: Int?
-    private var firstClick: (item: BrowserItem, count: Int)?
-    private weak var clickLayout: PaneLayout?
+    private var tabDirectory: BrowserItem?
+    private weak var tabLayout: PaneLayout?
 
-    func cancelClick() {
+    func cancelSingleClick() {
         selectedClickRow = nil
-        firstClick = nil
-        clickLayout = nil
+        tabDirectory = nil
+        tabLayout = nil
     }
 
-    func prepareClick(at row: Int, clickCount: Int = 1, layout: PaneLayout? = nil) {
-        clickLayout = layout
+    func prepareSingleClick(at row: Int, tabLayout: PaneLayout?) {
         selectedClickRow = row >= 0 && isRowSelected(row) ? row : nil
-        firstClick = source?.item(at: row).map { ($0, clickCount) }
+        guard let tabLayout, let item = source?.item(at: row), item.kind == .directory else { return }
+        self.tabLayout = tabLayout
+        tabDirectory = item
     }
 
     // Delay only a modified directory press. If the pointer starts dragging,
@@ -630,18 +625,18 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
                            shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
         guard event.type == .leftMouseDown, event.clickCount == 1, event.modifierFlags.opensDirectoryTab,
               let source, source.listing === source.browser.listing,
-              firstClick?.item.kind == .directory, clickLayout?.pane(showing: source.browser) != nil else { return false }
+              tabDirectory != nil, tabLayout?.pane(showing: source.browser) != nil else { return false }
         let markEnd = NativeFileTable.leadingInset(outlineEnabled: source.browser.outlineEnabled)
             + BrowserListLayout.selectionColumnWidth
         return !source.browser.selectionMode.separatesFocus || convert(event.locationInWindow, from: nil).x >= markEnd
     }
 
     @objc private func openDirectoryTab(_ gesture: NSClickGestureRecognizer) {
-        defer { cancelClick() }
+        defer { cancelSingleClick() }
         guard let source, source.listing === source.browser.listing,
-              let firstClick = firstClick?.item, let hit = source.item(at: row(at: gesture.location(in: self))),
-              hit.id == firstClick.id, hit.resource == firstClick.resource else { return }
-        clickLayout?.openDirectoryTab(item: firstClick, in: source.browser)
+              let tabDirectory, let hit = source.item(at: row(at: gesture.location(in: self))),
+              hit.id == tabDirectory.id, hit.resource == tabDirectory.resource else { return }
+        tabLayout?.openDirectoryTab(item: tabDirectory, in: source.browser)
     }
 
     @objc private func clickRow() {
@@ -654,22 +649,12 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     }
 
     @objc private func openClickedRow() {
-        guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown else {
-            cancelClick()
-            return
-        }
-        let preserve = !event.modifierFlags.intersection([.command, .shift]).isEmpty
-        finishDoubleClick(at: clickedRow, clickCount: event.clickCount, preservingSelection: preserve)
-    }
-
-    @discardableResult
-    func finishDoubleClick(at row: Int, clickCount: Int = 2, preservingSelection: Bool = false,
-                           using opener: BrowserOpen = .shared) -> Task<Void, Never>? {
-        // Consume before validating or navigating, including a miss or a changed row.
-        guard let firstClick else { return nil }
-        self.firstClick = nil
-        guard clickCount - 1 == firstClick.count else { return nil }
-        return source?.open(at: row, firstClick: firstClick.item, preservingSelection: preservingSelection, using: opener)
+        guard let source, let item = source.item(at: clickedRow) else { return }
+        let event = NSApp.currentEvent
+        if let event, source.hitsSelectionControl(at: convert(event.locationInWindow, from: nil)) { return }
+        let flags = event?.modifierFlags ?? []
+        BrowserOpen.shared.activate(item, in: source.browser, from: source.listing.location,
+                                    preservingSelection: !flags.intersection([.command, .shift]).isEmpty)
     }
 
     private(set) var fileDrag: FileDrag?
@@ -721,7 +706,7 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
 
     func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
                      willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
-        cancelClick()
+        cancelSingleClick()
         dragSequence = session.draggingSequenceNumber
         let dragRows = IndexSet(draggedItems.compactMap { position(of: $0) })
         // Only the focus row belongs to AppKit's selection in checkbox and
