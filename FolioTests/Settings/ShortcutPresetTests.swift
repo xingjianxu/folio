@@ -109,6 +109,43 @@ struct ShortcutPresetTests {
         #expect(ShortcutBinding.validated([retired]) == nil)
     }
 
+    @Test func combinedFavoriteBindingMigratesLegacyOverridesAndArchives() throws {
+        let defaultBinding = ShortcutPreset.favorite
+        #expect(defaultBinding.keyTitle == "⌘D")
+        let legacyDirectory = ["action": "window.favoriteDirectory", "scope": "browser", "keys": "⌘D"]
+        let legacySelection = ["action": "window.favoriteSelection", "scope": "browser", "keys": "⇧⌘D"]
+        let directoryRemap = legacyDirectory.merging(["keys": "⌘J"]) { _, new in new }
+        let selectionRemap = legacySelection.merging(["keys": "⌥⌘R"]) { _, new in new }
+        let other = ShortcutBinding(.reverseSort, [.init("k", modifiers: [.command, .shift])])
+        func verify(_ removed: [[String: String]], _ added: [[String: String]], keys: [String]) throws {
+            let overrides = try #require(ShortcutOverrides(fields: ["removed": removed, "added": added + [other.fields]]))
+            #expect(overrides.rows.filter { $0.command == defaultBinding.command }.map(\.keyTitle) == keys)
+            #expect(overrides.rows.contains(other))
+            #expect(ShortcutOverrides(fields: overrides.fields) == overrides)
+        }
+        try verify([], [], keys: ["⌘D"])
+        try verify([legacyDirectory], [], keys: [])
+        try verify([legacyDirectory, legacySelection], [directoryRemap, selectionRemap], keys: ["⌘J"])
+        try verify([legacySelection], [selectionRemap], keys: ["⌥⌘R"])
+        try verify([], [directoryRemap], keys: ["⌘D", "⌘J"])
+        try verify([legacyDirectory], [selectionRemap], keys: [])
+
+        func verifyArchive(_ old: [[String: String]], _ keys: [String]) throws {
+            let json = try JSONSerialization.data(withJSONObject: [
+                "format": "folio-shortcuts", "version": 2, "bindings": old + [other.fields]
+            ])
+            let rows = try ShortcutArchive(json: json).rows
+            #expect(rows.filter { $0.command == defaultBinding.command }.map(\.keyTitle) == keys)
+            #expect(rows.contains(other))
+        }
+        try verifyArchive([legacyDirectory, legacySelection], ["⌘D"])
+        try verifyArchive([directoryRemap, selectionRemap], ["⌘J"])
+        try verifyArchive([legacyDirectory, selectionRemap], ["⌥⌘R"])
+        try verifyArchive([legacySelection], [])
+        try verifyArchive([selectionRemap], [])
+        try verifyArchive([other.fields.merging(["keys": "⌘D"]) { _, new in new }, legacySelection], [])
+    }
+
     @Test func renameDefaultRespectsPreviousRemovalsAndF2Bindings() throws {
         let old = ShortcutBinding(.name(.rename), [.init(.return, modifiers: [])])
         let custom = ShortcutBinding(.name(.rename), [.init("r")])

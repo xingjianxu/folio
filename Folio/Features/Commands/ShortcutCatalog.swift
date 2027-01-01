@@ -4,7 +4,7 @@ import SwiftUI
 /// is an identity from the owning feature, resolved again at invocation time.
 enum WindowAction: Hashable {
     case newWindow, closeWindow, newTab, closeTab, reopenClosedTab, previousTab, nextTab, pinTab, group, leaveGroup, createGroup
-    case favoriteDirectory, favoriteSelection
+    case toggleFavorite
     case previousSpace, nextSpace, pinSpace
     case sidebar, inspector, path, preview, toolbar, saveLayout
     case splitRight, splitDown, closePane, maximize, swap, swapPositions, lock, unlock, leaveLink, link
@@ -37,8 +37,7 @@ enum WindowAction: Hashable {
         case .inspector: "显示或隐藏检查器"
         case .path: "前往文件夹或编辑路径"
         case .preview: "快速查看"
-        case .favoriteDirectory: "收藏当前目录"
-        case .favoriteSelection: "收藏所选项目"
+        case .toggleFavorite: "收藏或取消收藏"
         case .toolbar: "自定义工具栏"
         case .saveLayout: "保存当前布局"
         case .splitRight: "向右拆分面板"
@@ -134,7 +133,7 @@ enum WindowAction: Hashable {
     var symbol: String {
         switch self {
         case .closeTab, .closeWindow, .closePane: "xmark"
-        case .favoriteDirectory, .favoriteSelection: "star"
+        case .toggleFavorite: "star"
         case .pinTab, .pinSpace: "pin"
         case .newTab: "plus.square"
         case .reopenClosedTab: "arrow.uturn.backward.square"
@@ -178,7 +177,7 @@ enum ShortcutCatalog {
         append("位置与导航", [.recent, .refresh, .trash, .networkConnections])
         add("openDirectoryTab", .openDirectory(.tab), "文件操作")
         add("openDirectoryPane", .openDirectory(.pane), "文件操作")
-        append("文件操作", [.favoriteDirectory, .favoriteSelection])
+        append("文件操作", [.toggleFavorite])
         append("文件操作", [.chooseApplication, .copyFolder, .clipboardCopy, .paste, .moveHere])
         append("暂存与任务", [.chooseShelf, .copyShelf, .moveShelf, .inbox, .jobs])
         append("窗口与标签页", [.settings])

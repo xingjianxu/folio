@@ -33,7 +33,7 @@ enum MenuScope: String, CaseIterable {
             if self != .multiple { actions.append(.preview) }
             return actions + [.rename, .copyName, .copyAs, .favorite, .collect, .quickZIP,
                               .compressFiles, .copy, .move, .link, .delete]
-        case .result: return [.copy, .move]
+        case .result: return [.copy, .move, .favorite]
         case .background:
             return [.newFolder, .newFile, .newClipboardFile, .favorite, .reverseSort, .hiddenItems,
                     .selectAll, .back, .forward, .parent, .copyPath]

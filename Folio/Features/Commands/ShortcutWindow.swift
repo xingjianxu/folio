@@ -160,10 +160,8 @@ struct ShortcutWindow {
                 return browser.selectedItems.count == 1 && browser.selectedItems.first?.resource?.address.local.kind == .file
             }
             return !browser.selectedItems.isEmpty
-        case .favoriteDirectory:
-            return favoriteStore != nil && context.hasDirectory && FavoriteResource.directory(in: browser) != nil
-        case .favoriteSelection:
-            return favoriteStore != nil && context.hasDirectory && FavoriteResource.selection(in: browser) != nil
+        case .toggleFavorite:
+            return favoriteStore != nil && context.hasDirectory && FavoriteResource.keyboardTarget(in: browser) != nil
         case .chooseShelf: return context.presentation?.shelf != nil
         case .copyShelf, .moveShelf:
             guard let shelf = context.presentation?.shelf, shelf.transfer == nil else { return false }
@@ -255,10 +253,8 @@ struct ShortcutWindow {
         case .previousTab: pane.stepTab(by: -1)
         case .nextTab: pane.stepTab(by: 1)
         case .pinTab: pane.togglePin(tab.id)
-        case .favoriteDirectory:
-            if let folder = FavoriteResource.directory(in: browser) { favoriteDestination?.add([folder]) }
-        case .favoriteSelection:
-            if let items = FavoriteResource.selection(in: browser) { favoriteDestination?.add(items) }
+        case .toggleFavorite:
+            if let resource = FavoriteResource.keyboardTarget(in: browser) { favoriteDestination?.toggle(resource) }
         case .clearTag: context.tags?.clearFilter()
         case .descendants: context.tags?.toggleIncludeDescendants()
         case .leaveGroup: pane.setGroup(nil, for: tab.id)

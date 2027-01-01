@@ -262,18 +262,26 @@ struct FileMenu {
         switch action {
         case .favorite:
             guard let favoriteDestination else { return [] }
-            let background = target.items.isEmpty
-            let command = BrowserCommand.window(background ? .favoriteDirectory : .favoriteSelection)
             func resources() -> [FavoriteResource]? {
-                if background { return FavoriteResource.directory(in: browser).map { [$0] } }
+                if let result = target.result {
+                    guard result.count == 1 else { return nil }
+                    return FavoriteResource.keyboardTarget(in: browser).map { [$0] }
+                }
+                if target.items.isEmpty { return FavoriteResource.directory(in: browser).map { [$0] } }
                 return FavoriteResource.selection(in: browser, items: target.items)
             }
-            guard let captured = resources() else { return [] }
-            let item = actionItem(action.title, command, enabled: target.isCurrent) {
+            guard let captured = resources(), let resource = captured.first else { return [] }
+            let change = captured.count == 1 ? favoriteDestination.change(for: resource) : nil
+            let item = ActionItem(change?.title ?? action.title, enabled: target.isCurrent) {
                 guard target.isCurrent, resources() == captured else { return }
-                favoriteDestination.add(captured)
+                if let change { favoriteDestination.toggle(resource, expecting: change) }
+                else { favoriteDestination.add(captured) }
             }
-            item.image = NSImage(systemSymbolName: "star", accessibilityDescription: nil)
+            if change != nil, let shortcuts, target.isSource, shortcuts.context.browser === browser,
+               FavoriteResource.keyboardTarget(in: browser) == resource {
+                item.applyShortcut(shortcuts.hint(for: .window(.toggleFavorite)))
+            }
+            item.image = NSImage(systemSymbolName: change?.symbol ?? "star", accessibilityDescription: nil)
             return [item]
         case .openWith: return [openWithMenu()]
         case .quickZIP, .compressFiles:

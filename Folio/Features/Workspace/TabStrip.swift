@@ -225,10 +225,12 @@ struct TabStrip<Icon: View>: View {
                 }]
             case .favorite:
                 guard let destination, let folder = FavoriteResource.directory(in: item.browser) else { return [] }
-                return [.init(action.title, shortcut: hint(.favoriteDirectory)) {
+                let change = destination.change(for: folder)
+                let shortcut = FavoriteResource.keyboardTarget(in: item.browser) == folder ? hint(.toggleFavorite) : nil
+                return [.init(change.title, shortcut: shortcut) {
                     guard list.tabs.contains(where: { $0 === item }),
                           FavoriteResource.directory(in: item.browser) == folder else { return }
-                    destination.add([folder])
+                    destination.toggle(folder, expecting: change)
                 }]
             case .newGroup:
                 return [.init(action.title, shortcut: hint(.createGroup)) {

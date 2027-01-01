@@ -148,6 +148,46 @@ struct FavoriteStoreTests {
         #expect(try Data(contentsOf: url) == invalid)
     }
 
+    @Test func toggleRemovesOnlyMatchingVisibleReferencesAndPreservesStateOnFailure() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try FavoriteStore(url: url)
+        let current = SpaceConfiguration(favoriteScope: .combined)
+        let other = SpaceConfiguration(favoriteScope: .space)
+        let ref = try SavedResource(resource(Data("/Album".utf8)))
+        let album = FavoriteResource(saved: ref, name: "Album")
+        let group = Favorite(.group, name: "全球")
+        let grouped = Favorite(.location(ref), name: "相册", in: group.id)
+        var local = Favorite(.location(ref), name: "项目相册")
+        local.workspaceID = current.id
+        var hidden = Favorite(.location(ref), name: "另一空间")
+        hidden.workspaceID = other.id
+        let view = Favorite(.directoryView(ref, UUID()), name: "同目录视图")
+        let replacement = try SavedResource(resource(Data("/Other".utf8)))
+        let different = Favorite(.location(replacement), name: "其他目录")
+        let original = [group, grouped, local, hidden, view, different]
+        for entry in original { try store.add(entry) }
+        #expect(store.change(for: album, in: current) == .remove)
+
+        let files = FileManager.default
+        let backup = root.appending(path: "backup.json")
+        try files.moveItem(at: url, to: backup)
+        try files.createDirectory(at: url, withIntermediateDirectories: false)
+        #expect(throws: CocoaError.self) { try store.toggle(album, in: current) }
+        #expect(store.entries == original)
+        #expect(try FavoriteStore(url: backup).entries == original)
+        try files.removeItem(at: url)
+        try files.moveItem(at: backup, to: url)
+
+        try store.toggle(album, in: current)
+        #expect(store.entries == [group, hidden, view, different])
+        #expect(try FavoriteStore(url: url).entries == store.entries)
+        #expect(store.change(for: album, in: current) == .add)
+        #expect(store.change(for: album, in: other) == .remove)
+        try store.toggle(album, in: current)
+        #expect(store.entries.last?.target == .location(ref))
+        #expect(store.entries.last?.workspaceID == nil)
+    }
+
     @Test func unsupportedFavoritesDoNotRunOrInvalidateTheLibrary() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try FavoriteStore(url: url)
