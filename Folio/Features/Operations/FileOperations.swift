@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import os
 
 extension Notification.Name {
@@ -21,8 +22,9 @@ final class PendingPermanentDelete {
 
 /// A single scheduler is shared by all panes and the menu. The browser's
 /// selection never crosses a suspension point without a final check.
-@MainActor
+@MainActor @Observable
 final class FileOperations {
+    private(set) var clearedJobIDs: Set<String>?
     private unowned let context: FolioContext
     private let scheduler: Task<FileScheduler, Error>
     private let active = OSAllocatedUnfairLock(initialState: false)
@@ -172,7 +174,18 @@ final class FileOperations {
     }
 
     func listJobs(activeOnly: Bool = true) async throws -> [FolioJobSummary] {
-        try await ready.list(activeOnly: activeOnly)
+        let queue = try await ready
+        if clearedJobIDs == nil {
+            let saved = await queue.clearedJobIDs
+            if clearedJobIDs == nil { clearedJobIDs = saved }
+        }
+        return await queue.list(activeOnly: activeOnly)
+    }
+
+    func clearJobHistory() async throws {
+        let cleared = try await ready.clearJobHistory()
+        // Concurrent windows can resume out of order. The cleared set only grows.
+        if cleared.count >= (clearedJobIDs?.count ?? 0) { clearedJobIDs = cleared }
     }
 
     @discardableResult

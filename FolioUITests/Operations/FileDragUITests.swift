@@ -112,7 +112,7 @@ final class FileDragUITests: XCTestCase {
         XCUIElement.perform(withKeyModifiers: .option) {
             drag(rows[names[1]], to: rows["Artwork"])
         }
-        window.buttons["jobStatus"].click()
+        window.showJobHistory()
         XCTAssertTrue(window.jobDock.staticTexts["复制"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(window.jobDock.staticTexts["已完成"].waitForExistence(timeout: 5), app.debugDescription)
         captureWindow(window.jobDock, named: "T094 多选复制到文件夹")
@@ -177,7 +177,7 @@ final class FileDragUITests: XCTestCase {
         drag(input, to: imports)
         preview.invalidate()
         app.activate()
-        window.buttons["jobStatus"].click()
+        window.showJobHistory()
         let jobs = window.jobDock
         guard jobs.staticTexts["已完成"].waitForExistence(timeout: 5) else { return XCTFail(app.debugDescription) }
         captureWindow(jobs, named: "T094 Finder 拖入")

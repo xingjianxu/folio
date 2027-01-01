@@ -265,7 +265,14 @@ struct MainWindowShell: View {
             .focusedSceneValue(\.browserCommandFocus, pathEdit == nil ? nil : .text)
             .focusedSceneValue(workspace.layout)
             .onReceive(NotificationCenter.default.publisher(for: .folioJobSubmitted)) { notification in
-                if let job = notification.object as? FolioJobSnapshot { jobs.submitted(job) }
+                guard let job = notification.object as? FolioJobSnapshot,
+                      job.summary.instanceID == jobs.source?.context.instanceID else { return }
+                let isNew = job.summary.state == .queued && !jobs.jobs.contains { $0.summary.jobID == job.summary.jobID }
+                jobs.submitted(job)
+                #if os(macOS)
+                if let window, let active = window.policy.activeWindow, active != window.id { return }
+                #endif
+                if isNew { session.bottomPanel.showsJobs = true }
             }
             .task(id: browser.localFiles.map { ObjectIdentifier($0.context) }) {
                 await session.connect(browser.localFiles)

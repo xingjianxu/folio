@@ -56,7 +56,7 @@ final class ShelfTransferUITests: XCTestCase {
         XCTAssertTrue(status.wait(for: \.label, toEqual: "暂存区，0 项", timeout: 5))
         if app.popovers.firstMatch.exists { app.typeKey(.escape, modifierFlags: []) }
         captureWindow(window, named: "已清空引用，任务仍等待决定")
-        jobs.click()
+        window.showJobHistory()
         let keep = app.buttons["keepBoth.0"]
         XCTAssertTrue(keep.waitForExistence(timeout: 5), app.debugDescription)
         keep.click()
