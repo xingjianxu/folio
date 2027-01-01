@@ -2,6 +2,34 @@ import XCTest
 
 final class DirectoryWindowUITests: XCTestCase {
     @MainActor
+    func testPagedDirectoryKeepsNameOrderWhenAccessHeaderIsClicked() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        for index in 0...128 {
+            let file = fixture.directory.appending(path: "Item \(index).txt")
+            try Data().write(to: file)
+            let access = timeval(tv_sec: 1_700_000_000 + index, tv_usec: 0)
+            XCTAssertEqual(utimes(file.path, [access, access]), 0)
+        }
+        try fixture.start()
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows.staticTexts
+        let first = rows["Item 0.txt"].firstMatch
+        let second = rows["Item 1.txt"].firstMatch
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 8), window.debugDescription)
+        resizeWindow(window, toWidth: 900)
+        let accessed = window.fileHeader("访问时间")
+        XCTAssertTrue(accessed.wait(for: \.isHittable, toEqual: true, timeout: 4), window.debugDescription)
+        XCTAssertLessThan(first.frame.midY, second.frame.midY)
+        accessed.click()
+        XCTAssertTrue((accessed.value as? String ?? "").isEmpty)
+        XCTAssertLessThan(first.frame.midY, second.frame.midY)
+    }
+
+    @MainActor
     func testJumpToMiddleAndReverseInPagedDirectory() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
@@ -15,37 +43,28 @@ final class DirectoryWindowUITests: XCTestCase {
         defer { app.terminate() }
         let window = app.windows.firstMatch
         let first = window.outlineRows.staticTexts["Item 0.txt"].firstMatch
-        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        let accessed = window.fileHeader("访问时间")
-        XCTAssertTrue(accessed.exists)
-        XCTAssertTrue((accessed.value as? String ?? "").isEmpty)
-        let summary = window.staticTexts["browserSummary"].firstMatch
-        func selectionCount(_ expected: Int) throws -> String {
-            let prefix = "已选 \(expected) 项，共 1537 项"
-            let selection = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                (summary.value as? String)?.hasPrefix(prefix) == true
-            }, object: summary)
-            XCTAssertEqual(XCTWaiter.wait(for: [selection], timeout: 5), .completed,
-                           "期待 \(prefix)，实得 \(summary.value ?? "")")
-            return try XCTUnwrap(summary.value as? String)
-        }
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
         first.click()
-        let initial = try selectionCount(1)
+        let summary = window.staticTexts["browserSummary"].firstMatch
+        let initial = try XCTUnwrap(summary.value as? String)
+        XCTAssertTrue(initial.hasPrefix("已选 1 项，共 1537 项"), initial)
         app.menuBars.menuBarItems["浏览"].click()
         XCTAssertTrue(app.menuBars.menuItems["全选"].isEnabled)
         XCTAssertFalse(app.menuBars.menuItems["反选"].isEnabled)
         XCTAssertTrue(app.menuBars.menuItems["反选及条件选择限 768 项以内"].exists)
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey("a", modifierFlags: .command)
-        _ = try selectionCount(1537)
+        let afterShortcut = try XCTUnwrap(summary.value as? String)
+        XCTAssertTrue(afterShortcut.hasPrefix("已选 1537 项，共 1537 项"), afterShortcut)
         let second = window.outlineRows.staticTexts["Item 1.txt"].firstMatch
         let third = window.outlineRows.staticTexts["Item 2.txt"].firstMatch
         XCUIElement.perform(withKeyModifiers: .command) {
             second.click()
             third.click()
         }
-        let excluded = try selectionCount(1535)
+        let excluded = try XCTUnwrap(summary.value as? String)
         captureWindow(window, named: "T123 全选 1537 项并排除两项")
+        XCTAssertTrue(excluded.hasPrefix("已选 1535 项，共 1537 项"), excluded)
         XCTAssertTrue(window.outlineRows.containing(.staticText, identifier: "Item 0.txt").firstMatch.isSelected)
         XCTAssertFalse(window.outlineRows.containing(.staticText, identifier: "Item 1.txt").firstMatch.isSelected)
         XCTAssertFalse(window.outlineRows.containing(.staticText, identifier: "Item 2.txt").firstMatch.isSelected)
