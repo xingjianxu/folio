@@ -14,6 +14,7 @@ final class SettingsStore {
     @ObservationIgnored private var originalHistory: Data?
     private var history = SettingsHistory()
     private(set) var historyWarning: String?
+    private(set) var itemPinCleanupWarning: String?
     private var historyURL: URL? { url?.deletingPathExtension().appendingPathExtension("history.json") }
     var changes: [SettingsChange] { history.entries.filter { $0.profileID == active.id } }
 
@@ -27,21 +28,49 @@ final class SettingsStore {
 
     func reload() throws(SettingsError) {
         guard let url else { return }
+        itemPinCleanupWarning = nil
         do {
             if let bytes = try Self.read(url) {
-                let decoded = try SettingsDocument(json: bytes)
+                let decoded: SettingsDocument
+                do { decoded = try SettingsDocument(json: bytes) }
+                catch {
+                    if (try? Self.containsRetiredItemPins(bytes)) == true {
+                        recordItemPinCleanupFailure("无法清除配置方案中的旧置顶设置。")
+                    }
+                    throw error
+                }
                 original = bytes
                 document = decoded
+                do {
+                    if try Self.containsRetiredItemPins(bytes) {
+                        original = try Self.replaceAfterRead(url, original: bytes, with: decoded.json())
+                    }
+                } catch {
+                    recordItemPinCleanupFailure("无法清除配置方案中的旧置顶设置。")
+                }
             } else if original != nil {
                 document = SettingsDocument()
                 original = nil
             }
             readError = nil
             do {
-                originalHistory = try historyURL.flatMap(Self.read)
-                history = try originalHistory.map(SettingsHistory.init(json:)) ?? SettingsHistory()
+                let historyBytes = try historyURL.flatMap(Self.read)
+                originalHistory = historyBytes
+                history = try historyBytes.map(SettingsHistory.init(json:)) ?? SettingsHistory()
                 historyWarning = nil
+                if let historyURL, let bytes = originalHistory {
+                    do {
+                        if try Self.containsRetiredItemPins(bytes) {
+                            originalHistory = try Self.replaceAfterRead(historyURL, original: bytes, with: history.json())
+                        }
+                    } catch {
+                        recordItemPinCleanupFailure("无法清除变更历史中的旧置顶设置。")
+                    }
+                }
             } catch {
+                if let originalHistory, (try? Self.containsRetiredItemPins(originalHistory)) == true {
+                    recordItemPinCleanupFailure("无法清除变更历史中的旧置顶设置。")
+                }
                 history = SettingsHistory()
                 historyWarning = "无法读取变更历史。请修复历史文件后重新载入，期间的新记录只在本次运行中保留。"
             }
@@ -122,6 +151,27 @@ final class SettingsStore {
         do { return try Data(contentsOf: url) }
         catch CocoaError.fileReadNoSuchFile { return nil }
         catch { throw SettingsError.readFailed }
+    }
+
+    private func recordItemPinCleanupFailure(_ message: String) {
+        itemPinCleanupWarning = [itemPinCleanupWarning, message].compactMap { $0 }.joined(separator: "\n")
+    }
+
+    private static func containsRetiredItemPins(_ data: Data) throws -> Bool {
+        func contains(_ value: Any) -> Bool {
+            if let object = value as? [String: Any] {
+                return object["layout.sidebarPins"] != nil || object["action"] as? String == "toggleItemPin"
+                    || object.values.contains(where: contains)
+            }
+            return (value as? [Any])?.contains(where: contains) ?? false
+        }
+        return contains(try SettingsJSON.object(data))
+    }
+
+    private static func replaceAfterRead(_ url: URL, original: Data, with cleaned: Data) throws -> Data {
+        guard try read(url) == original else { throw SettingsError.changedOnDisk }
+        try cleaned.write(to: url, options: .atomic)
+        return cleaned
     }
 
     private func commit(_ next: SettingsDocument) throws {

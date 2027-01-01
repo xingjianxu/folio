@@ -29,12 +29,6 @@ struct CollectionBrowserBar: View {
                     .accessibilityIdentifier("collectionOtherReferences")
             }
             Spacer()
-            if selection.count == 1, let action = ItemPinAction(in: browser) {
-                Button(action.title, systemImage: action.symbol) {
-                    BrowserCommand.toggleItemPin.perform(in: CommandContext(browser: browser))
-                }
-                .accessibilityIdentifier("collectionPinMember")
-            }
             if !selection.isEmpty {
                 Button("移除引用", systemImage: "minus.circle") { change(selection, to: .remove) }
                     .help("从集合移除所选引用，保留源文件")
@@ -45,8 +39,7 @@ struct CollectionBrowserBar: View {
         .font(.callout)
         .padding(.horizontal, FolioVisualStyle.Spacing.medium)
         .padding(.vertical, 5)
-        .disabled(saving || browser.savingCollectionPins || browser.requestID != nil || browser.failedLocation != nil)
-        .task(id: ObjectIdentifier(browser)) { await browser.observeCollectionPins() }
+        .disabled(saving || browser.requestID != nil || browser.failedLocation != nil)
         .sheet(isPresented: $showsRule) {
             CollectionRuleSheet(collection: snapshot.collection) { json in
                 guard let localFiles = browser.localFiles, browser.collectionID == collectionID else {

@@ -29,7 +29,6 @@ struct FolioCollectionEntry: ModelValue {
     }
     var hasResource: Bool { _resource != nil }
     var origin: FolioCollectionEntry.Origin = .init()
-    var pinned: Bool = .init()
     enum Origin: Int, CaseIterable, Codable, Sendable {
         case unspecified = 0
         case manual = 1
@@ -97,8 +96,6 @@ enum CollectionEdit: Hashable, Codable, Sendable {
           case unspecified = 0
           case remove = 1
           case restore = 2
-          case pin = 3
-          case unpin = 4
           init() { self = .unspecified }
         }
     }

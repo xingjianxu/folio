@@ -31,7 +31,7 @@ enum MenuScope: String, CaseIterable {
             if self == .directory { actions += [.openDirectoryTab, .openDirectoryPane] }
             actions.append(.openWith)
             if self != .multiple { actions.append(.preview) }
-            return actions + [.rename, .copyName, .copyAs, .toggleItemPin, .favorite, .collect, .quickZIP,
+            return actions + [.rename, .copyName, .copyAs, .favorite, .collect, .quickZIP,
                               .compressFiles, .copy, .move, .link, .delete]
         case .result: return [.copy, .move]
         case .background:
@@ -59,7 +59,7 @@ extension ContextMenuTarget {
 
 enum ContextAction: String, CaseIterable {
     case open, openDirectoryTab, openDirectoryPane, openWith, preview
-    case rename, copyName, copyAs, toggleItemPin, favorite, collect, quickZIP, compressFiles, copy, move, link, delete
+    case rename, copyName, copyAs, favorite, collect, quickZIP, compressFiles, copy, move, link, delete
     case newFolder, newFile, newClipboardFile, reverseSort, hiddenItems, selectAll, back, forward, parent, copyPath
     case pin, newGroup, moveToGroup, ungroup, close, copyToHere, navigate
 
@@ -67,7 +67,6 @@ enum ContextAction: String, CaseIterable {
         switch self {
         case .openDirectoryTab: .openDirectory(.tab)
         case .openDirectoryPane: .openDirectory(.pane)
-        case .toggleItemPin: .toggleItemPin
         default: ToolbarAction(rawValue: rawValue)?.command
         }
     }

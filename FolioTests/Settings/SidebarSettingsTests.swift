@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct SidebarSettingsTests {
     private let panels: [SettingKey] = [
-        .sidebarFavorites, .sidebarPins, .sidebarRecentFiles, .sidebarCollections, .sidebarLocations, .sidebarTree
+        .sidebarFavorites, .sidebarRecentFiles, .sidebarCollections, .sidebarLocations, .sidebarTree
     ]
 
     @Test func panelChoicesAreIndependentAndPersistPerProfile() throws {

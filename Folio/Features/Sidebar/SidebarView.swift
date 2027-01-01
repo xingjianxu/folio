@@ -42,10 +42,6 @@ struct SidebarView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if profile[.sidebarFavorites] == .flag(true) { favorites }
-                if profile[.sidebarPins] == .flag(true) {
-                    SidebarPins(browser: browser, workspace: space.id)
-                        .id(space.id)
-                }
                 if profile[.sidebarRecentFiles] == .flag(true), browser.isLive,
                    browser.outlineClient == nil || browser.localFiles != nil {
                     SidebarRecentFiles(browser: browser, context: browser.localFiles?.context ?? FolioContext.initializedShared,

@@ -41,7 +41,6 @@ extension BrowserCommand {
         let split = layout?.isSplit == true
         let label: (String, String) = switch self {
         case let .window(action, _): (action.title, action.symbol)
-        case .toggleItemPin: ("置顶或取消置顶所选项目", "pin")
         case .collect: ("加入暂存区", "tray.and.arrow.down")
         case .shelfPopover: ("显示暂存区", "tray")
         case .shelfPanel: ("新建暂存面板", "rectangle.split.2x1")
