@@ -89,11 +89,11 @@ final class TagInterfaceUITests: XCTestCase {
         XCTAssertTrue(photo2.exists)
         XCTAssertTrue(report.waitForNonExistence(timeout: 3))
         let summary = window.staticTexts["browserSummary"]
-        expectation(for: NSPredicate(format: "value BEGINSWITH %@", "已选 1 项，共 2 项"), evaluatedWith: summary)
+        expectation(for: NSPredicate(format: "value BEGINSWITH %@", "共 2 项 · 已选 1 项目"), evaluatedWith: summary)
         waitForExpectations(timeout: 3)
         notes.click()
         app.typeKey("a", modifierFlags: .command)
-        expectation(for: NSPredicate(format: "value BEGINSWITH %@", "已选 2 项，共 2 项"), evaluatedWith: summary)
+        expectation(for: NSPredicate(format: "value BEGINSWITH %@", "共 2 项 · 已选 2 项目"), evaluatedWith: summary)
         waitForExpectations(timeout: 3)
         captureWindow(window, named: "T166 侧栏标签筛选")
 

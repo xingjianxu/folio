@@ -73,6 +73,33 @@ final class BrowserStatusBarUITests: XCTestCase {
     }
 
     @MainActor
+    func testLiveCapacityStaysAfterClearingSelection() throws {
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try Data().write(to: fixture.directory.appending(path: "Example.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let file = window.outlineRows.staticTexts["Example.txt"]
+        XCTAssertTrue(file.waitForExistence(timeout: 8))
+        let summary = window.staticTexts["browserSummary"]
+        let values = try fixture.directory.resourceValues(forKeys: [.volumeTotalCapacityKey])
+        let total = Int64(try XCTUnwrap(values.volumeTotalCapacity)).formatted(.byteCount(style: .file))
+        func check(_ counts: String) {
+            let predicate = NSPredicate(format: "value BEGINSWITH %@ AND value ENDSWITH %@", counts + " · ", " / " + total)
+            expectation(for: predicate, evaluatedWith: summary)
+            waitForExpectations(timeout: 5)
+            XCTAssertEqual((summary.value as? String)?.components(separatedBy: " · ").dropLast().joined(separator: " · "), counts)
+        }
+        check("共 1 项")
+        file.click()
+        check("共 1 项 · 已选 1 项目")
+        XCUIElement.perform(withKeyModifiers: .command) { file.click() }
+        check("共 1 项")
+    }
+
+    @MainActor
     func testSummaryFollowsTheSourceAndKeepsCountsInNarrowLayouts() {
         let app = launchFolio(arguments: ["-FolioTestWindowSizes"])
         let window = app.windows.firstMatch
@@ -83,21 +110,31 @@ final class BrowserStatusBarUITests: XCTestCase {
         window.buttons["sidebar.projects"].click()
         let album = window.outlineRows.staticTexts["画册"]
         album.click()
-        XCTAssertEqual(summary.value as? String, "已选 1 项，共 2 项 · 大小未知")
+        XCTAssertEqual(summary.value as? String, "共 2 项 · 已选 1 项目")
         XCUIElement.perform(withKeyModifiers: .command) { window.outlineRows.staticTexts["Notes.md"].click() }
-        XCTAssertTrue((summary.value as? String)?.contains("另有 1 项大小未知") == true)
-        captureWindow(window, named: "T023 混合选区单列未知大小")
+        XCTAssertEqual(summary.value as? String, "共 2 项 · 已选 2 项目")
+        captureWindow(window, named: "混合选区仅显示总数和已选数量")
 
         window.toolbars.buttons["toggleSplitPane"].click()
         window.outlineRows.staticTexts["Report.pdf"].click()
-        XCTAssertTrue((summary.value as? String)?.hasPrefix("已选 1 项，共 4 项") == true)
+        XCTAssertTrue((summary.value as? String)?.hasPrefix("共 4 项 · 已选 1 项目") == true)
         captureWindow(window, named: "T023 活跃右栏已选一项")
         window.descendants(matching: .any)["paneDirection"].click()
         app.menuItems["交换源和目标"].click()
         window.toolbars.buttons["toggleSplitPane"].click()
         window.toolbars.buttons["toggleInspector"].click()
         XCTAssertTrue(window.staticTexts["windowInspectorTitle"].waitForExistence(timeout: 3))
-        XCTAssertTrue((summary.value as? String)?.hasPrefix("已选 2 项，共 2 项") == true)
+        XCTAssertTrue((summary.value as? String)?.hasPrefix("共 2 项 · 已选 2 项目") == true)
         captureWindow(window, named: "T023 恢复左栏选区后收窄文件区")
+    }
+}
+
+extension XCUIElement {
+    @MainActor
+    func assertBrowserCounts(_ counts: String, file: StaticString = #filePath, line: UInt = #line) {
+        let predicate = NSPredicate(format: "value == %@ OR value BEGINSWITH %@", counts, counts + " · ")
+        let condition = XCTNSPredicateExpectation(predicate: predicate, object: self)
+        XCTAssertEqual(XCTWaiter.wait(for: [condition], timeout: 5), .completed,
+                       "第 \(line) 行预期 \(counts)，实际 \(String(describing: value))", file: file, line: line)
     }
 }

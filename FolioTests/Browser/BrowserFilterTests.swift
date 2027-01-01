@@ -62,7 +62,7 @@ struct BrowserFilterTests {
             BrowserItem(id: "folder", name: ".Cache", kind: .directory)
         ])
         #expect(browser.visibleItems.map(\.id) == ["visible"])
-        #expect(BrowserSummary(browser: browser).hiddenCount == 2)
+        #expect(browser.hiddenCount == 2)
         browser.updateFilter("jpg")
         #expect(browser.hiddenCount == 1)
         browser.toggleHiddenItems()

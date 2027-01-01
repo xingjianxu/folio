@@ -65,7 +65,7 @@ final class DirectorySizeUITests: XCTestCase {
         XCTAssertFalse(menus["treeSize.Large"].exists)
         XCTAssertFalse(names[Int64(8000).formatted(.byteCount(style: .file))].exists)
         let summary = window.staticTexts["browserSummary"]
-        XCTAssertTrue((summary.value as? String)?.contains("另有 2 项大小未知") == true, window.debugDescription)
+        XCTAssertTrue((summary.value as? String)?.hasPrefix("共 4 项") == true, window.debugDescription)
         captureWindow(window, named: "大小降序仅显示文件大小，目录树保持名称顺序")
         sizeHeader.click()
         XCTAssertEqual(sizeHeader.value as? String, "升序")

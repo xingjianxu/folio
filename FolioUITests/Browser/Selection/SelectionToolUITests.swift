@@ -62,29 +62,29 @@ final class SelectionToolUITests: XCTestCase {
         let app = fixture.launch()
         defer { app.terminate() }
         let window = app.windows.firstMatch
-        let first = window.outlineRows.staticTexts["File0.txt"]
-        XCTAssertTrue(first.waitForExistence(timeout: 8))
-        first.click()
+        let initial = window.outlineRows.staticTexts["File3.txt"].firstMatch
+        XCTAssertTrue(initial.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        initial.click()
+        let row = window.outlineRows.containing(.staticText, identifier: "File3.txt").firstMatch
+        XCTAssertTrue(row.wait(for: \.isSelected, toEqual: true, timeout: 4))
         let summary = window.staticTexts["browserSummary"]
-        let original = try XCTUnwrap(summary.value as? String)
-        XCTAssertTrue(original.hasPrefix("已选 1 项，共 260 项"), original)
+        summary.assertBrowserCounts("共 260 项 · 已选 1 项目")
         app.typeKey("a", modifierFlags: .command)
-        let selected = try XCTUnwrap(summary.value as? String)
         captureWindow(window, named: "T108 三页结果快捷键后")
-        XCTAssertTrue(selected.hasPrefix("已选 260 项，共 260 项"), selected)
+        summary.assertBrowserCounts("共 260 项 · 已选 260 项目")
         app.menuBars.menuBarItems["浏览"].click()
         app.menuBars.menuItems["撤销选择"].click()
-        XCTAssertEqual(summary.value as? String, original)
+        summary.assertBrowserCounts("共 260 项 · 已选 1 项目")
         app.menuBars.menuBarItems["浏览"].click()
         app.menuBars.menuItems["重做选择"].click()
-        XCTAssertEqual(summary.value as? String, selected)
+        summary.assertBrowserCounts("共 260 项 · 已选 260 项目")
         app.menuBars.menuBarItems["浏览"].click()
         app.menuBars.menuItems["反选"].click()
-        XCTAssertTrue((summary.value as? String)?.hasPrefix("已选 0 项，共 260 项") == true)
+        summary.assertBrowserCounts("共 260 项")
+        XCTAssertFalse((summary.value as? String)?.contains("已选") == true)
         app.menuBars.menuBarItems["Edit"].click()
         app.menuBars.menuItems["Select All"].click()
-        let fromMenu = try XCTUnwrap(summary.value as? String)
         captureWindow(window, named: "T108 编辑菜单三页全选")
-        XCTAssertTrue(fromMenu.hasPrefix("已选 260 项，共 260 项"), fromMenu)
+        summary.assertBrowserCounts("共 260 项 · 已选 260 项目")
     }
 }
