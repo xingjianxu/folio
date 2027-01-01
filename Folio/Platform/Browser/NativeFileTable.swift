@@ -578,6 +578,20 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
 
     override func keyDown(with event: NSEvent) {
         let key = Int(event.keyCode)
+        // The window's shortcut monitor handles custom bindings before the list receives the event.
+        if event.shortcut == KeyboardShortcut(.return, modifiers: []), !event.modifierFlags.contains(.function),
+           let window, window.firstResponder === self, window.attachedSheet == nil, !window.isSheet,
+           !ShortcutInput.protectsInput(in: window),
+           let source, source.browser.listing === source.listing {
+            let browser = source.browser
+            let context = CommandContext(browser: browser.archiveOwner ?? browser)
+            // A whole-result selection has no explicit row to pass to the Open command.
+            if !event.isARepeat, context.displayedList === browser, browser.filterError == nil,
+               browser.selectionMode.separatesFocus || browser.selectedIDs.count == 1 {
+                BrowserCommand.open.perform(in: context)
+            }
+            return
+        }
         guard key == kVK_RightArrow || key == kVK_LeftArrow,
               let source, source.browser.listing === source.listing, source.browser.outlineEnabled,
               window?.firstResponder === self, !BrowserFilterInput.isComposing(in: self),
