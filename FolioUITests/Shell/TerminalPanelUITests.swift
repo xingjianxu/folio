@@ -54,7 +54,7 @@ final class TerminalPanelUITests: XCTestCase {
         app.typeKey("v", modifierFlags: .command)
         app.typeKey(.return, modifierFlags: [])
         check("中文")
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         XCTAssertFalse(app.textFields["commandQuery"].exists, "终端输入触发了命令中心")
         captureWindow(window, named: "T131 终端输入与粘贴，文件列表未过滤")
 

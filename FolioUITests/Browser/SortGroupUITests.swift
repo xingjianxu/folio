@@ -100,7 +100,7 @@ final class SortGroupUITests: XCTestCase {
         XCTAssertTrue(readme.waitForExistence(timeout: 3))
 
         // Open Command Center and clear grouping via command.
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         let query = app.textFields["commandQuery"]
         XCTAssertTrue(query.waitForExistence(timeout: 3))
         query.typeText("> 取消分组")

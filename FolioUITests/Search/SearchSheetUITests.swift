@@ -16,7 +16,7 @@ final class SearchSheetUITests: XCTestCase {
         let window = app.windows.firstMatch
         resizeWindow(window, toWidth: 720)
         XCTAssertTrue(window.outlineRows.staticTexts["Nested"].waitForExistence(timeout: 8))
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         let command = app.textFields["commandQuery"]
         XCTAssertTrue(command.waitForExistence(timeout: 5))
         command.typeText("Draft")

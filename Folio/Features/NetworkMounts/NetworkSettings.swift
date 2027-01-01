@@ -13,7 +13,7 @@ struct NetworkSettings: View {
                 if mounts.unreadable {
                     Text("无法读取网络连接文件。请检查 network-connections.json。").foregroundStyle(.red)
                 } else if mounts.connections.isEmpty {
-                    Text("添加服务器后，可从侧边栏的网络卷连接。").foregroundStyle(.secondary)
+                    Text("连接到服务器后，网络卷会显示在侧边栏。").foregroundStyle(.secondary)
                 }
                 ForEach(mounts.connections) { spec in
                     connection(spec)
@@ -22,7 +22,7 @@ struct NetworkSettings: View {
                     editing = NetworkConnection(profile: settings.active.id)
                 }
                 .accessibilityIdentifier("network-add")
-                .disabled(mounts.unreadable || settings.readError != nil)
+                .disabled(!mounts.canAdd)
             } header: {
                 Text("我的连接 · \(settings.active.name)")
             } footer: {
@@ -46,13 +46,6 @@ struct NetworkSettings: View {
         }
         .formStyle(.grouped)
         .onAppear { mounts.refresh() }
-        .onChange(of: mounts.addRequested, initial: true) {
-            guard mounts.addRequested else { return }
-            mounts.addRequested = false
-            if !mounts.unreadable, settings.readError == nil, editing == nil {
-                editing = NetworkConnection(profile: settings.active.id)
-            }
-        }
         .sheet(item: $editing) { draft in ConnectionEditor(mounts: mounts, draft: draft) }
         .confirmationDialog("删除这个连接及其已存密码？", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
@@ -133,9 +126,11 @@ struct NetworkSettings: View {
     }
 }
 
-private struct ConnectionEditor: View {
+struct ConnectionEditor: View {
     let mounts: NetworkMounts
     @State var draft: NetworkConnection
+    var browser: BrowserState? = nil
+    var onConnectionIssue: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var port = ""
     @State private var password = ""
@@ -255,7 +250,7 @@ private struct ConnectionEditor: View {
             do {
                 let connection = try await mounts.save(draft, password: password)
                 dismiss()
-                if connect { mounts.connect(connection) }
+                if connect { mounts.connect(connection, in: browser, onIssue: onConnectionIssue) }
             } catch { failure = error.localizedDescription; saving = false }
         }
     }

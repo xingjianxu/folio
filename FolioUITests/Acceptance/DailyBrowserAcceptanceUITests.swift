@@ -69,7 +69,7 @@ final class DailyBrowserAcceptanceUITests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: original), bytes)
         captureWindow(window, named: "T109 两面板均显示文件")
 
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         XCTAssertTrue(app.textFields["commandQuery"].waitForExistence(timeout: 4))
         let undo = app.buttons["撤销最近的文件操作"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5), app.debugDescription)

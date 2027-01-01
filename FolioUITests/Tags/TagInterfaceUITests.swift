@@ -100,8 +100,8 @@ final class TagInterfaceUITests: XCTestCase {
         window.buttons["clearTagFilter"].click()
         XCTAssertTrue(report.waitForExistence(timeout: 3))
 
-        // 5. `#` navigation via Command Center (⌘K).
-        app.typeKey("k", modifierFlags: .command)
+        // 5. `#` navigation via Command Center (⇧⌘P).
+        app.typeKey("p", modifierFlags: [.command, .shift])
         let commandQuery = app.textFields["commandQuery"]
         XCTAssertTrue(commandQuery.waitForExistence(timeout: 3))
         commandQuery.typeText("#delivery")

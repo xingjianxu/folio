@@ -100,7 +100,7 @@ final class PaneSymlinkUITests: XCTestCase {
                 XCTAssertTrue(link.waitForExistence(timeout: 4), window.debugDescription)
                 link.click()
             default:
-                app.typeKey("k", modifierFlags: .command)
+                app.typeKey("p", modifierFlags: [.command, .shift])
                 XCTAssertTrue(app.textFields["commandQuery"].waitForExistence(timeout: 4))
                 let command = app.buttons[title]
                 XCTAssertTrue(command.waitForExistence(timeout: 4))

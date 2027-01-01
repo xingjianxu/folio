@@ -122,7 +122,7 @@ final class CollectionBrowserUITests: XCTestCase {
 
         root.click()
         XCTAssertTrue(ruleButton.waitForNonExistence(timeout: 5))
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         let command = app.textFields["commandQuery"]
         XCTAssertTrue(command.waitForExistence(timeout: 3))
         command.typeText(":Art Board")

@@ -55,6 +55,7 @@ struct ShortcutPresetTests {
         }
         for (key, command) in [("⌘W", BrowserCommand.window(.closeTab)), ("⇧⌘W", .window(.closePane)),
                                ("⌘Q", .window(.closeWindow)),
+                               ("⌘K", .window(.addRemoteStorage)), ("⇧⌘P", .commandCenter),
                                ("⌘2", .window(.view(.list))), ("⌘Y", .window(.preview)),
                                ("F2", .name(.rename)), ("⌘↓", .open)] {
             #expect(rows.first { $0.keyTitle == key }?.command == command)
@@ -64,6 +65,29 @@ struct ShortcutPresetTests {
         #expect(BrowserCommand.window(.space).targeting("Studio") == nil)
         #expect(BrowserCommand.open.targeting(UUID().uuidString) == nil)
         #expect(try ShortcutArchive(json: ShortcutArchive.export(store.active)).rows == rows)
+    }
+
+    @Test func remoteStorageShortcutPreservesExistingBindingsAndCommandCenterUnbinding() throws {
+        let add = ShortcutPreset.addRemoteStorage
+        let center = ShortcutPreset.commandCenter
+        let legacyCenter = ShortcutBinding(.commandCenter, add.keys)
+        let reboundCenter = ShortcutBinding(.commandCenter, [.init("j", modifiers: [.option, .command])])
+        for additions in [[], [reboundCenter], [center]] {
+            let overrides = try #require(ShortcutOverrides(fields: [
+                "removed": [legacyCenter.fields], "added": additions.map(\.fields)
+            ]))
+            #expect(overrides.rows.filter { $0.command == .commandCenter } == additions)
+            #expect(overrides.rows.contains(add))
+            #expect(ShortcutOverrides(fields: overrides.fields) == overrides)
+        }
+        for binding in [add, center] {
+            let custom = ShortcutBinding(.reverseSort, binding.keys + [.init("g", modifiers: [])])
+            let removals = binding == add ? [legacyCenter.fields] : []
+            let overrides = try #require(ShortcutOverrides(fields: ["removed": removals, "added": [custom.fields]]))
+            #expect(overrides.rows.contains(custom))
+            #expect(!overrides.rows.contains(binding))
+            #expect(ShortcutOverrides(fields: overrides.fields) == overrides)
+        }
     }
 
     @Test func closeDefaultsPreserveLegacyUnbindingAndCustomKeys() throws {

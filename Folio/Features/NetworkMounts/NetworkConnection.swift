@@ -1,6 +1,6 @@
 import Foundation
 
-enum NetworkProtocol: String, Codable, CaseIterable, Identifiable {
+enum NetworkProtocol: String, Codable, CaseIterable, Identifiable, Sendable {
     case smb = "SMB", ftp = "FTP", sftp = "SFTP"
     var id: Self { self }
 }

@@ -44,35 +44,77 @@ final class NetworkMountUITests: XCTestCase {
     }
 
     @MainActor
-    func testSidebarAddsSFTPAndRejectsInvalidHostBeforeConnecting() throws {
+    func testAddRemoteStorageFromBrowserShortcutAndMenu() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
         try fixture.start()
         let app = fixture.launch()
         defer { app.terminate() }
-        let add = app.buttons["network-sidebar-add"]
-        XCTAssertTrue(add.waitForExistence(timeout: 8), app.debugDescription)
-        add.click()
-        let host = app.textFields["network-host"]
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 8), "浏览器窗口未出现")
+        XCTAssertFalse(window.buttons["network-sidebar-add"].exists)
+        let sheet = window.sheets.firstMatch
+        let host = sheet.textFields["network-host"]
+        app.typeKey("k", modifierFlags: .command)
         XCTAssertTrue(host.waitForExistence(timeout: 8), app.debugDescription)
-        app.radioButtons["SFTP"].click()
+        XCTAssertFalse(app.settingsWindow.exists)
+        sheet.buttons["取消"].click()
+        XCTAssertTrue(host.waitForNonExistence(timeout: 6), "取消后添加表单仍可见")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.data.appending(path: "network-connections.json").path))
+
+        app.menuBars.menuBarItems["浏览"].click()
+        app.menuItems["添加远程存储…"].firstMatch.click()
+        XCTAssertTrue(host.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.settingsWindow.exists)
+        sheet.radioButtons["SFTP"].click()
         host.click()
         host.typeText("bad host")
-        app.buttons["network-save-connect"].click()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'SSH 别名' OR value CONTAINS 'SSH 别名'"))
+        sheet.buttons["network-save-connect"].click()
+        XCTAssertTrue(sheet.staticTexts.containing(NSPredicate(format: "label CONTAINS 'SSH 别名' OR value CONTAINS 'SSH 别名'"))
             .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         host.click()
         host.typeKey("a", modifierFlags: .command)
         host.typeText("work-sftp")
-        app.buttons["network-save"].click()
-        XCTAssertTrue(app.buttons["network-sidebar-work-sftp"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.buttons["network-connect-work-sftp"].exists)
+        XCTAssertEqual(host.value as? String, "work-sftp", "⌘A 应选中表单中的主机地址")
+        sheet.buttons["network-save"].click()
+        XCTAssertTrue(host.waitForNonExistence(timeout: 6), "仅保存后添加表单仍可见")
+        XCTAssertFalse(app.settingsWindow.exists)
+        XCTAssertFalse(window.buttons["network-sidebar-work-sftp"].exists)
+        app.menuBars.menuBarItems["浏览"].click()
+        app.menuItems["网络连接…"].firstMatch.click()
+        let settings = app.settingsWindow
+        XCTAssertTrue(settings.waitForExistence(timeout: 8), "浏览菜单未打开网络连接设置")
+        app.activate()
+        XCTAssertTrue(settings.buttons["network-connect-work-sftp"].wait(for: \.isHittable, toEqual: true, timeout: 8),
+                      "网络连接设置中没有已保存的 SFTP 连接")
         let data = try Data(contentsOf: fixture.data.appending(path: "network-connections.json"))
         let records = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
         XCTAssertEqual(records.count, 1)
         XCTAssertNil(records.first?["receipt"])
         XCTAssertEqual((records.first?["connection"] as? [String: Any])?["kind"] as? String, "SFTP")
+    }
+
+    @MainActor
+    func testAddRemoteStorageReportsConnectionFailureInBrowser() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 8))
+        app.typeKey("k", modifierFlags: .command)
+        let sheet = window.sheets.firstMatch
+        let host = sheet.textFields["network-host"]
+        XCTAssertTrue(host.waitForExistence(timeout: 8), app.debugDescription)
+        sheet.radioButtons["SFTP"].click()
+        host.click()
+        host.typeText("sftp://127.0.0.1:1")
+        sheet.buttons["network-save-connect"].click()
+        XCTAssertTrue(window.staticTexts["远程存储连接"].waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertFalse(app.settingsWindow.exists)
     }
 
     @MainActor

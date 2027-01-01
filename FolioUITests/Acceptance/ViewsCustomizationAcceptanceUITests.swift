@@ -115,7 +115,7 @@ final class ViewsCustomizationAcceptanceUITests: XCTestCase {
     }
 
     private func checkCommandShortcut(in app: XCUIApplication) {
-        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("p", modifierFlags: [.command, .shift])
         let query = app.textFields["commandQuery"]
         XCTAssertTrue(query.waitForExistence(timeout: 5), app.debugDescription)
         app.typeKey(.escape, modifierFlags: [])

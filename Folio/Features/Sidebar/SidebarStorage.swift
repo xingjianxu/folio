@@ -1,12 +1,33 @@
 import DiskArbitration
 import Foundation
 
+extension NetworkProtocol {
+    init?(fileSystemType: String?) {
+        switch fileSystemType {
+        case "smbfs": self = .smb
+        case "ftp", "ftpfs": self = .ftp
+        case "sshfs": self = .sftp
+        default: return nil
+        }
+    }
+
+    var sidebarSymbol: String {
+        switch self {
+        case .smb: "server.rack"
+        case .ftp: "arrow.up.arrow.down.circle"
+        case .sftp: "lock.shield"
+        }
+    }
+}
+
 struct SidebarStorage {
     struct Entry: Identifiable, Sendable {
         let place: SidebarPlace
         let url: URL
         let title: String
+        let networkProtocol: NetworkProtocol?
         var id: URL { url }
+        var symbol: String { networkProtocol?.sidebarSymbol ?? place.symbol }
     }
 
     private var entries: [SidebarPlace: [Entry]] = [:]
@@ -43,7 +64,8 @@ struct SidebarStorage {
 
     private static func mountedVolumes(_ enabled: Set<SidebarPlace>) -> [Entry] {
         let keys: Set<URLResourceKey> = [
-            .volumeIsBrowsableKey, .volumeIsLocalKey, .volumeIsInternalKey, .volumeIsRemovableKey, .volumeLocalizedNameKey
+            .volumeIsBrowsableKey, .volumeIsLocalKey, .volumeIsInternalKey, .volumeIsRemovableKey,
+            .volumeLocalizedNameKey, .volumeTypeNameKey
         ]
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys),
                                                          options: .skipHiddenVolumes) ?? []
@@ -60,7 +82,8 @@ struct SidebarStorage {
             let place = category(local: local, internalDrive: info.volumeIsInternal == true,
                                  removable: info.volumeIsRemovable == true, model: model)
             guard enabled.contains(place) else { return nil }
-            return Entry(place: place, url: url, title: info.volumeLocalizedName ?? url.lastPathComponent)
+            return Entry(place: place, url: url, title: info.volumeLocalizedName ?? url.lastPathComponent,
+                         networkProtocol: place == .network ? NetworkProtocol(fileSystemType: info.volumeTypeName) : nil)
         }
     }
 
@@ -69,7 +92,7 @@ struct SidebarStorage {
         if enabled.contains(.iCloud) {
             let url = library.appending(path: "Mobile Documents/com~apple~CloudDocs", directoryHint: .isDirectory)
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
-                entries.append(Entry(place: .iCloud, url: url, title: SidebarPlace.iCloud.title))
+                entries.append(Entry(place: .iCloud, url: url, title: SidebarPlace.iCloud.title, networkProtocol: nil))
             }
         }
         if enabled.contains(.cloudStorage) {
@@ -79,7 +102,8 @@ struct SidebarStorage {
                                                                    options: .skipsHiddenFiles)
             for url in urls ?? [] {
                 guard let info = try? url.resourceValues(forKeys: keys), info.isDirectory == true else { continue }
-                entries.append(Entry(place: .cloudStorage, url: url, title: info.localizedName ?? url.lastPathComponent))
+                entries.append(Entry(place: .cloudStorage, url: url, title: info.localizedName ?? url.lastPathComponent,
+                                     networkProtocol: nil))
             }
         }
         return entries
