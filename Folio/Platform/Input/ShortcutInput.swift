@@ -17,6 +17,14 @@ extension NSEvent {
         let flags = modifierFlags.intersection([.command, .option, .control, .function])
         return flags == .command && (keyCode == kVK_ANSI_W || charactersIgnoringModifiers?.lowercased() == "w")
     }
+
+    // The menu displays the current window binding. Unhandled logical matches must
+    // not bypass the resolver's physical keys or its command availability checks.
+    func wouldTriggerCloseWindowMenu(_ binding: KeyboardShortcut?) -> Bool {
+        guard let binding, !modifierFlags.contains(.function),
+              charactersIgnoringModifiers?.lowercased() == String(binding.key.character).lowercased() else { return false }
+        return PhysicalShortcut.modifiers(in: modifierFlags) == binding.modifiers
+    }
 }
 
 extension CommandContext {
@@ -81,7 +89,8 @@ struct ShortcutInput: NSViewRepresentable {
             } else {
                 host.cancel()
             }
-            return event.wouldCloseBrowserWindow ? nil : event
+            let closeWindow = host.source?.profile.shortcut(for: .window(.closeWindow))
+            return event.wouldCloseBrowserWindow || event.wouldTriggerCloseWindowMenu(closeWindow) ? nil : event
         }
         let center = NotificationCenter.default
         center.addObserver(host, selector: #selector(Host.resigning), name: NSApplication.willResignActiveNotification,

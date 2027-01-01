@@ -55,11 +55,15 @@ enum PhysicalShortcut {
         guard let key = specialKeys[Int(code)] ?? (flags.contains(.function) ? nil : printable[Int(code)]) else {
             return nil
         }
+        return KeyboardShortcut(key, modifiers: modifiers(in: flags))
+    }
+
+    static func modifiers(in flags: NSEvent.ModifierFlags) -> SwiftUI.EventModifiers {
         var modifiers: SwiftUI.EventModifiers = []
         if flags.contains(.command) { modifiers.insert(.command) }
         if flags.contains(.control) { modifiers.insert(.control) }
         if flags.contains(.option) { modifiers.insert(.option) }
         if flags.contains(.shift) { modifiers.insert(.shift) }
-        return KeyboardShortcut(key, modifiers: modifiers)
+        return modifiers
     }
 }

@@ -22,8 +22,18 @@ final class FolioApplicationDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // Ask document-modal editors before AppKit starts the termination process.
+    @MainActor static func quitFromMenu() {
+        guard canCloseEditors() else { return }
+        NSApp.terminate(nil)
+    }
+
+    @MainActor private static func canCloseEditors() -> Bool {
+        EditableSourceText.canTerminate() && ImageEditActivity.canTerminate()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard EditableSourceText.canTerminate(), ImageEditActivity.canTerminate() else { return .terminateCancel }
+        guard Self.canCloseEditors() else { return .terminateCancel }
         guard !FolioConfiguration.usesSamples else { return .terminateNow }
         guard FolioContext.shared.network.canTerminate else {
             let alert = NSAlert()

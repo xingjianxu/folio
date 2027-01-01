@@ -88,6 +88,9 @@ private struct MainWindowCommands: Commands {
             }
             .keyboardShortcut(SettingsStore.shared.active.shortcut(for: .window(.newWindow)))
         }
+        CommandGroup(replacing: .appTermination) {
+            Button("退出 Folio", action: FolioApplicationDelegate.quitFromMenu)
+        }
         CommandGroup(after: .appSettings) {
             if MenuBarConfiguration.isAvailable {
                 Button("显示 Folio 菜单栏", action: MenuBarConfiguration.show)

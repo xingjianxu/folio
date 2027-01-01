@@ -92,7 +92,6 @@ struct EditableSourceText: NSViewRepresentable {
             switch shortcut.key.character {
             case "a" where window.firstResponder === text: text.selectAll(nil)
             case "w": close()
-            case "q" where document.changed || document.saving: close()
             default: return event
             }
             return nil

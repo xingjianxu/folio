@@ -110,7 +110,7 @@ final class LayoutPresetUITests: XCTestCase {
         XCTAssertEqual(space.value as? String, "Studio")
         captureWindow(window, named: "T117 原空间不变，恢复指定的两个目录")
 
-        app.typeKey("q", modifierFlags: .command)
+        quitFolio(in: app)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 6))
         try files.moveItem(at: fixture.directory.appending(path: "Design"),
                            to: fixture.root.appending(path: "Moved"))

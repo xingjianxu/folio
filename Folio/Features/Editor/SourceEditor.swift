@@ -86,6 +86,7 @@ private struct SourceEditor: View {
         .padding()
         .frame(width: 600, height: 400)
         .interactiveDismissDisabled()
+        .background(EditorTerminationAccess())
         .task {
             do {
                 document = try await TextEditDocument.begin(request.item, using: request.localFiles, encoding: request.encoding)

@@ -23,11 +23,14 @@ enum ShortcutPreset {
 
     static let newClipboardFile = ShortcutBinding(.name(.newClipboardFile), ShortcutNotation.parse("⌃⌘N")!)
     static let reopenClosedTab = ShortcutBinding(.window(.reopenClosedTab), [.init("t", modifiers: [.shift, .command])])
-    static let migrated = [rename] + terminal + [itemPin] + favorites + [newClipboardFile, reopenClosedTab]
+    static let closeWindow = ShortcutBinding(.window(.closeWindow), [.init("q")])
+    static let closePane = ShortcutBinding(.window(.closePane), [.init("w", modifiers: [.shift, .command])])
+    static let migrated = [rename] + terminal + [itemPin] + favorites + [newClipboardFile, reopenClosedTab,
+                                                                          closeWindow, closePane]
 
     static let defaults: [ShortcutBinding] = {
         let table: [(BrowserCommand, String)] = [
-            (.window(.newWindow), "⌘N"), (.window(.closeWindow), "⇧⌘W"),
+            (.window(.newWindow), "⌘N"),
             (.window(.newTab), "⌘T"), (.window(.closeTab), "⌘W"),
             (.window(.previousTab), "⇧⌘["), (.window(.nextTab), "⇧⌘]"),
             (.window(.view(.grid)), "⌘1"), (.window(.view(.list)), "⌘2"),
@@ -72,7 +75,7 @@ extension ShortcutBinding {
             if SpaceConfiguration.shortcuts.contains(title) { return "“\(title)”用于切换工作空间，请在工作空间中分配。" }
             switch title {
             case "⌘Space", "⌥⌘Space", "⌘⇥", "⇧⌘⇥", "⌃Space", "⌃⌥Space", "⇧⌘3", "⇧⌘4", "⇧⌘5",
-                 "⌘Q", "⌘H", "⌥⌘H", "⌘M", "⌘,", "⌘Z", "⇧⌘Z", "⌘X", "⌘C", "⌘V", "⌥⌘V":
+                 "⌘H", "⌥⌘H", "⌘M", "⌘,", "⌘Z", "⇧⌘Z", "⌘X", "⌘C", "⌘V", "⌥⌘V":
                 return "“\(title)”已由系统或应用菜单占用，请换一个键位。"
             default: break
             }
@@ -196,6 +199,11 @@ struct ShortcutOverrides: Equatable {
         if removed.contains(legacyRename) {
             removed.removeAll { $0 == legacyRename }
             if !removed.contains(ShortcutPreset.rename) { removed.append(ShortcutPreset.rename) }
+        }
+        let legacyCloseWindow = ShortcutBinding(ShortcutPreset.closeWindow.command, ShortcutPreset.closePane.keys)
+        if removed.contains(legacyCloseWindow) {
+            removed.removeAll { $0 == legacyCloseWindow }
+            if !removed.contains(ShortcutPreset.closeWindow) { removed.append(ShortcutPreset.closeWindow) }
         }
         // Older profiles may already own a new default key (or its chord prefix).
         // Keep their explicit bindings and respect the 256-row limit.

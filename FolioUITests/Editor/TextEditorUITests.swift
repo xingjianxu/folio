@@ -75,6 +75,8 @@ final class TextEditorUITests: XCTestCase {
         app.buttons["好"].firstMatch.click()
         XCTAssertEqual(body.value as? String, "draft")
         body.typeKey("q", modifierFlags: .command)
+        XCTAssertFalse(keep.exists)
+        quitFolio(in: app)
         XCTAssertTrue(keep.waitForExistence(timeout: 4), app.debugDescription)
         keep.click()
         XCTAssertEqual(body.value as? String, "draft")

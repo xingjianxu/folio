@@ -101,7 +101,7 @@ final class PanelHostUITests: XCTestCase {
         XCTAssertEqual(window.staticTexts.matching(identifier: "panePreviewTitle").count, 2)
         XCTAssertFalse(window.staticTexts["paneTarget"].exists)
         captureWindow(window, named: "T115 两份独立的本机预览")
-        app.typeKey("q", modifierFlags: .command)
+        quitFolio(in: app)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 6))
         try FileManager.default.moveItem(at: first, to: fixture.root.appending(path: "original"))
         try Data("Replacement".utf8).write(to: first)

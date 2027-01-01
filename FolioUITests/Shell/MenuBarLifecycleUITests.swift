@@ -23,7 +23,7 @@ final class MenuBarLifecycleUITests: XCTestCase {
         app.buttons["关闭菜单栏"].click()
         XCTAssertTrue(item.waitForNonExistence(timeout: 5))
         XCTAssertTrue(window.exists)
-        app.typeKey("q", modifierFlags: .command)
+        quitFolio(in: app)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 6))
     }
 }

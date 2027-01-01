@@ -40,7 +40,7 @@ final class ComplexSessionUITests: XCTestCase {
             XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         }
         func restart(whileClosed: () throws -> Void = {}) throws {
-            app.typeKey("q", modifierFlags: .command)
+            quitFolio(in: app)
             XCTAssertTrue(app.wait(for: .notRunning, timeout: 6))
             try whileClosed()
             app.launch()
