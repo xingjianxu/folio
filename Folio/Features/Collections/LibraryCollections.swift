@@ -38,17 +38,12 @@ extension Catalog {
                 $0.name = files[id]?.resource.displayName ?? ""
                 if let current = current(id) { $0.resource = current }
                 $0.origin = matching.contains(id) ? (manual.contains(id) ? .both : .dynamic) : .manual
-                $0.pinned = album.pinned.contains(id)
             }
         }
     }
 }
 
 extension FileInformation {
-    func pinnedMembers(in id: String) -> Set<String> {
-        catalog.albums.first { $0.record.id == id }?.pinned ?? []
-    }
-
     func collections(in workspace: UUID) throws -> [FolioCollectionRecord] {
         try open()
         return catalog.albums.filter { $0.workspace == nil || $0.workspace == workspace.uuidString }.map(\.record)
@@ -127,12 +122,9 @@ extension FileInformation {
                 switch input.action {
                 case .remove:
                     album.manual.removeAll { $0 == key }
-                    album.pinned.remove(key)
                     if state.matches(album, id: key) { album.excluded.insert(key) }
                     state.files[key]?.fields.removeAll { $0.scope == .collectionMember(collectionID: id) }
                 case .restore: album.excluded.remove(key)
-                case .pin: album.pinned.insert(key)
-                case .unpin: album.pinned.remove(key)
                 default: throw InformationError.invalid
                 }
             case .move(let input):
@@ -156,31 +148,6 @@ extension FileInformation {
             }
             state.albums[i] = album
             return id
-        }
-    }
-}
-
-extension FileInformation {
-    /// Validate membership again inside the same transaction as the batch edit.
-    func setPinned(_ pinned: Bool, members: [FolioCollectionEntry], in id: String) throws -> Set<String> {
-        try change { state in
-            guard let index = state.albums.firstIndex(where: { $0.record.id == id }) else {
-                throw InformationError.unavailable
-            }
-            let album = state.albums[index]
-            let manual = Set(album.manual).subtracting(album.excluded)
-            for member in members {
-                guard manual.contains(member.folioID), member.hasResource,
-                      let current = state.current(member.folioID), current.id == member.resource.id,
-                      current.address == member.resource.address else { throw InformationError.stale }
-            }
-            let keys = members.map(\.folioID)
-            if pinned {
-                state.albums[index].pinned.formUnion(keys)
-            } else {
-                state.albums[index].pinned.subtract(keys)
-            }
-            return state.albums[index].pinned
         }
     }
 }

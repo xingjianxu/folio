@@ -174,7 +174,7 @@ enum SettingsJSON {
             }
         }
         // Workspace switching moved to the title bar. Neither old visibility flag applies there.
-        for key in ["appearance.reduceTransparency", "layout.showSingleSpace", "layout.sidebarWorkspace"] {
+        for key in ["appearance.reduceTransparency", "layout.showSingleSpace", "layout.sidebarWorkspace", "layout.sidebarPins"] {
             if let field = fields.removeValue(forKey: key) {
                 guard let flag = field as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
                     throw SettingsError.invalid("\(path).\(key)")

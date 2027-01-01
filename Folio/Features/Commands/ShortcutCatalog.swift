@@ -178,7 +178,6 @@ enum ShortcutCatalog {
         append("位置与导航", [.recent, .refresh, .trash, .networkConnections])
         add("openDirectoryTab", .openDirectory(.tab), "文件操作")
         add("openDirectoryPane", .openDirectory(.pane), "文件操作")
-        add("toggleItemPin", .toggleItemPin, "文件操作")
         append("文件操作", [.favoriteDirectory, .favoriteSelection])
         append("文件操作", [.chooseApplication, .copyFolder, .clipboardCopy, .paste, .moveHere])
         append("暂存与任务", [.chooseShelf, .copyShelf, .moveShelf, .inbox, .jobs])

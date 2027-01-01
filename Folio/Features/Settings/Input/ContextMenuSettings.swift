@@ -36,16 +36,21 @@ struct ContextMenuSettings: Equatable {
             guard let scope = MenuScope(rawValue: name), let object = value as? [String: Any],
                   object.count == 2, let services = object["services"] as? NSNumber,
                   CFGetTypeID(services) == CFBooleanGetTypeID(),
-                  let rows = object["items"] as? [[String: String]], rows.count <= scope.actions.count
+                  let rows = object["items"] as? [[String: String]]
             else { return nil }
+            let retired = rows.filter { $0["action"] == "toggleItemPin" }
+            guard retired.count <= 1, retired.isEmpty || scope.supportsServices,
+                  rows.count - retired.count <= scope.actions.count else { return nil }
             var layout = ContextMenuLayout(scope)
             layout.services = services.boolValue
             layout.rows = []
             for row in rows {
-                guard row.count == 3, let id = row["action"], let action = ContextAction(rawValue: id),
+                guard row.count == 3, let id = row["action"],
                       let group = row["group"].flatMap(ContextMenuLayout.Group.init(rawValue:)),
                       let display = row["display"].flatMap(ContextMenuLayout.Display.init(rawValue:))
                 else { return nil }
+                if id == "toggleItemPin" { continue }
+                guard let action = ContextAction(rawValue: id) else { return nil }
                 layout.rows.append(.init(action: action, group: group, display: display))
             }
             // A valid older file menu contains every other slot exactly once.
@@ -54,10 +59,6 @@ struct ContextMenuSettings: Equatable {
                let index = layout.rows.firstIndex(where: { $0.action == .open }) {
                 layout.rows.insert(contentsOf: [.init(action: .openDirectoryTab), .init(action: .openDirectoryPane)],
                                    at: index + 1)
-            }
-            if scope.actions.contains(.toggleItemPin), !layout.rows.contains(where: { $0.action == .toggleItemPin }),
-               let index = layout.rows.firstIndex(where: { $0.action == .collect }) {
-                layout.rows.insert(.init(action: .toggleItemPin), at: index)
             }
             if scope.actions.contains(.compressFiles), !layout.rows.contains(where: { $0.action == .compressFiles }),
                let index = layout.rows.firstIndex(where: { $0.action == .collect }) {
@@ -68,9 +69,9 @@ struct ContextMenuSettings: Equatable {
                 layout.rows.insert(.init(action: .quickZIP), at: index)
             }
             if scope.actions.contains(.favorite), !layout.rows.contains(where: { $0.action == .favorite }) {
-                let anchor: ContextAction = scope == .tab ? .pin : scope == .background ? .newFile : .toggleItemPin
+                let anchor: ContextAction = scope == .tab ? .pin : scope == .background ? .newFile : .collect
                 guard let index = layout.rows.firstIndex(where: { $0.action == anchor }) else { return nil }
-                layout.rows.insert(.init(action: .favorite), at: index + 1)
+                layout.rows.insert(.init(action: .favorite), at: scope.supportsServices ? index : index + 1)
             }
             if scope == .background, !layout.rows.contains(where: { $0.action == .newClipboardFile }),
                let index = layout.rows.firstIndex(where: { $0.action == .newFile }) {

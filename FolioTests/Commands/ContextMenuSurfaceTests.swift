@@ -89,23 +89,4 @@ struct ContextMenuSurfaceTests {
         #expect(hints == [nil, .single(KeyboardShortcut(.upArrow, modifiers: .command)), nil])
         #expect(browser.currentLocation == destination)
     }
-
-    @Test func sidebarUnpinRequiresOneMatchingOriginAndSelection() async throws {
-        try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.txt"]) { browser, _ in
-            let file = try #require(browser.visibleItems.first { $0.name == "A.txt" })
-            let other = try #require(browser.visibleItems.first { $0.name == "B.txt" })
-            browser.select([file.id])
-            let action = try #require(ItemPinAction(in: browser))
-            action.perform(in: browser)
-            let pins = browser.pinStore.sidebarPins(for: file.resource?.id.source)
-            let pin = try #require(pins.first { $0.matchesUnpin(in: browser) })
-            #expect(pin.matchesUnpin(in: browser))
-            let extra = SidebarPin(name: pin.name, resource: pin.resource, origin: .collection("album", "member"))
-            let merged = try #require(SidebarPin.merged([pin, extra]).first)
-            #expect(!merged.matchesUnpin(in: browser))
-            browser.select([file.id, other.id])
-            #expect(!pin.matchesUnpin(in: browser))
-            #expect(browser.isPinned(file.id))
-        }
-    }
 }

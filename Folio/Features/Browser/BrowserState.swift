@@ -18,14 +18,9 @@ final class BrowserState {
     @Observable fileprivate final class SharedSource {
         var client: (any DirectoryClient)?
         var initialLocation: BrowserLocation?
-        var pins = DirectoryPinStore()
     }
     private let sharedSource: SharedSource
     private var client: (any DirectoryClient)? { sharedSource.client }
-    var pinStore: DirectoryPinStore { sharedSource.pins }
-    var observedCollectionPins: (collection: String, members: Set<String>)?
-    var savingCollectionPins = false
-    var pinError: String?
     @MainActor var localFiles: LocalDirectorySource? { client as? LocalDirectorySource }
     @MainActor var sizeClient: (any DirectorySizeClient)? { client as? any DirectorySizeClient }
     let directorySizes = DirectorySizes()
@@ -89,7 +84,6 @@ final class BrowserState {
         let previous = listing.location
         listing = DirectoryListing(next)
         if previous != next?.location {
-            observedCollectionPins = nil
             if next?.location.collectionID == nil, sortSpec.keys.contains(where: { $0.key == .manual }) {
                 sortSpec = sortSpec.forDirectory
             }
@@ -973,9 +967,6 @@ final class BrowserState {
             context: .shared
         )
         if self.client == nil { sharedSource.client = client }
-        if let localFiles, sharedSource.pins !== localFiles.context.directoryPins {
-            sharedSource.pins = localFiles.context.directoryPins
-        }
         let output = request.origin ?? pendingOutput
         func readDirectory() async throws -> BrowserDirectory {
             if let output, let events = client as? any DirectoryEventClient,
@@ -1570,21 +1561,6 @@ extension BrowserState {
 extension BrowserState {
     func manualOrder(for itemID: BrowserItem.ID) -> Int64? {
         directory?.collectionItems[itemID]?.order
-    }
-
-    func isPinned(_ itemID: BrowserItem.ID) -> Bool {
-        guard let member = directory?.collectionItems[itemID]?.reference else {
-            guard let scope = pinScope else { return false }
-            return pinStore.snapshot(for: scope).isPinned(itemID)
-        }
-        return isPinned(member)
-    }
-
-    func isPinned(_ member: FolioCollectionEntry) -> Bool {
-        if let observedCollectionPins, observedCollectionPins.collection == collectionID {
-            return observedCollectionPins.members.contains(member.folioID)
-        }
-        return member.pinned
     }
 }
 

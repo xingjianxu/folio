@@ -14,7 +14,6 @@ enum ShortcutPreset {
     ]
 
     static let rename = ShortcutBinding(.name(.rename), ShortcutNotation.parse("F2")!)
-    static let itemPin = ShortcutBinding(.toggleItemPin, [.init("p", modifiers: [.option, .command])])
 
     static let favorites: [ShortcutBinding] = [
         .init(.window(.favoriteDirectory), [.init("d")]),
@@ -25,8 +24,8 @@ enum ShortcutPreset {
     static let reopenClosedTab = ShortcutBinding(.window(.reopenClosedTab), [.init("t", modifiers: [.shift, .command])])
     static let closeWindow = ShortcutBinding(.window(.closeWindow), [.init("q")])
     static let closePane = ShortcutBinding(.window(.closePane), [.init("w", modifiers: [.shift, .command])])
-    static let migrated = [rename] + terminal + [itemPin] + favorites + [newClipboardFile, reopenClosedTab,
-                                                                          closeWindow, closePane]
+    static let migrated = [rename] + terminal + favorites + [newClipboardFile, reopenClosedTab,
+                                                           closeWindow, closePane]
 
     static let defaults: [ShortcutBinding] = {
         let table: [(BrowserCommand, String)] = [
@@ -113,7 +112,7 @@ extension ShortcutBinding {
         var rows: [Self] = []
         for var field in fields {
             guard let id = field["action"] else { return nil }
-            let retired = ["window.closeTask", "window.taskBar", "window.favorites"].contains(id)
+            let retired = ["window.closeTask", "window.taskBar", "window.favorites", "toggleItemPin"].contains(id)
             // Validate retired rows with the same no-target schema before discarding them.
             field["action"] = retired ? "window.closeTab" : replacements[id] ?? id
             guard let row = Self(fields: field) else { return nil }

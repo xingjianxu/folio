@@ -326,21 +326,17 @@ struct FileMenu {
         }
         guard let command = action.command else { return [] }
         let label = command.result(in: context.layout)
-        let pinAction = command == .toggleItemPin ? ItemPinAction(in: browser, items: target.items) : nil
-        guard command != .toggleItemPin || pinAction != nil else { return [] }
         let title = switch command {
         case .open where target.menuScope == .directory: "打开文件夹"
         case .delete: target.deletionTitle
         case .toggleHiddenItems: action.title
         case .name, .transfer: label.title + "…"
-        default: pinAction?.title ?? label.title
+        default: label.title
         }
         let item = actionItem(title, command, enabled: target.allows(command)) {
-            // A pin changed in another window must not reverse the displayed action.
-            if let pinAction, ItemPinAction(in: browser, items: target.items)?.pin != pinAction.pin { return }
             target.perform(command)
         }
-        item.image = NSImage(systemSymbolName: pinAction?.symbol ?? label.symbol, accessibilityDescription: nil)
+        item.image = NSImage(systemSymbolName: label.symbol, accessibilityDescription: nil)
         if action == .hiddenItems { item.state = browser.showsHiddenItems ? .on : .off }
         return [item]
     }

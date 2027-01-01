@@ -104,7 +104,6 @@ struct Album: Codable, Equatable, Sendable {
     var workspace: String?
     var manual: [String] = []
     var excluded: Set<String> = []
-    var pinned: Set<String> = []
 }
 
 struct Catalog: Equatable, Sendable {
@@ -200,10 +199,17 @@ actor FileInformation {
                 try decoder.decode(FileRecord.self, from: CatalogDatabase.data(row, 1))
         }
         var initialized = false
+        var legacyAlbums: (original: Data, cleaned: Data)?
         try database.execute("SELECT name, value FROM library") { row in
             let value = try CatalogDatabase.data(row, 1)
             switch String(cString: sqlite3_column_text(row, 0)) {
-            case "albums": state.albums = try decoder.decode([Album].self, from: value)
+            case "albums":
+                state.albums = try decoder.decode([Album].self, from: value)
+                if var albums = try JSONSerialization.jsonObject(with: value) as? [[String: Any]],
+                   albums.contains(where: { $0.keys.contains("pinned") }) {
+                    for index in albums.indices { albums[index].removeValue(forKey: "pinned") }
+                    legacyAlbums = (value, try JSONSerialization.data(withJSONObject: albums))
+                }
             case "tags": state.tags = try decoder.decode([String: String].self, from: value)
             case "definitions":
                 state.definitions = try decoder.decode([AttributeDefinitionRecord].self, from: value)
@@ -216,6 +222,14 @@ actor FileInformation {
                 settings = saved
             default: break
             }
+        }
+        if let legacyAlbums {
+            var updated = false
+            try database.execute(
+                "UPDATE library SET value = ? WHERE name = 'albums' AND value = ? RETURNING name",
+                [.blob(legacyAlbums.cleaned), .blob(legacyAlbums.original)]
+            ) { _ in updated = true }
+            guard updated else { throw InformationError.stale }
         }
         if !initialized {
             try database.execute("INSERT INTO library VALUES ('definitions', ?)", [.blob(try JSONEncoder().encode(state.definitions))])

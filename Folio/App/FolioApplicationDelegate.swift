@@ -16,9 +16,22 @@ final class FolioApplicationDelegate: NSObject, NSApplicationDelegate {
         MacInbox.shared.start()
         MenuBarConfiguration.startIfEnabled()
         if !FolioConfiguration.usesSamples {
-            let network = FolioContext.shared.network
-            Task { await network.monitor() }
-            Task { await FolioContext.shared.information.startIndex() }
+            let context = FolioContext.shared
+            Task { await context.network.monitor() }
+            Task {
+                var failures = await context.information.retireItemPins()
+                if let warning = SettingsStore.shared.itemPinCleanupWarning {
+                    failures.append(warning)
+                }
+                if !failures.isEmpty {
+                    let alert = NSAlert()
+                    alert.messageText = "旧置顶数据清理未完成"
+                    alert.informativeText = (failures + ["请处理上述问题后重新打开 Folio。"]).joined(separator: "\n")
+                    alert.addButton(withTitle: "好")
+                    alert.runModal()
+                }
+                await context.information.startIndex()
+            }
         }
     }
 

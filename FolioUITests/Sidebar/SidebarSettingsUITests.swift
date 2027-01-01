@@ -8,10 +8,13 @@ final class SidebarSettingsUITests: XCTestCase {
         defer { fixture.cleanUp() }
         try Data().write(to: fixture.directory.appending(path: "Keep.txt"))
         try fixture.start()
+        let legacyPins = fixture.data.appending(path: "manual-order.json")
+        try Data(#"{"version":1,"scopes":{"dir:legacy":{"entries":{"Keep.txt":{"isPinned":true}}}}}"#.utf8)
+            .write(to: legacyPins)
         let first = UUID()
         let json = """
         {"version":2,"activeProfile":"\(first)","profiles":[
-          {"id":"\(first)","name":"原方案","values":{"layout.sidebarWorkspace":false}},
+          {"id":"\(first)","name":"原方案","values":{"layout.sidebarWorkspace":false,"layout.sidebarPins":true}},
           {"id":"\(UUID())","name":"工作","values":{}}
         ]}
         """
@@ -25,7 +28,6 @@ final class SidebarSettingsUITests: XCTestCase {
         XCTAssertTrue(switcher.wait(for: \.isHittable, toEqual: true, timeout: 4), main.toolbars.debugDescription)
         let panels = [
             ("layout.sidebarFavorites", "sidebar.section.favorites"),
-            ("layout.sidebarPins", "sidebar.section.pins"),
             ("layout.sidebarRecentFiles", "sidebar.section.recentFiles"),
             ("layout.sidebarCollections", "sidebar.section.collections"),
             ("layout.sidebarLocations", "sidebar.section.locations"),
@@ -38,6 +40,8 @@ final class SidebarSettingsUITests: XCTestCase {
         settings.selectSettingsPage("外观")
         settings.radioButtons["侧边栏"].click()
         XCTAssertFalse(settings.checkBoxes["layout.sidebarWorkspace"].exists)
+        XCTAssertFalse(settings.checkBoxes["layout.sidebarPins"].exists)
+        XCTAssertFalse(sidebar["sidebar.section.pins"].exists)
         let tagToggle = settings.checkBoxes["layout.sidebarTagRules"]
         let tagButton = main.buttons["statusTagRules"]
         XCTAssertFalse(tagToggle.exists)
@@ -85,6 +89,8 @@ final class SidebarSettingsUITests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(file.waitForExistence(timeout: 8), "重启后载入文件")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyPins.path))
+        XCTAssertFalse(sidebar["sidebar.section.pins"].exists)
         for (key, identifier) in panels {
             XCTAssertEqual(sidebar[identifier].exists, key == "layout.sidebarLocations", identifier)
         }
@@ -99,6 +105,7 @@ final class SidebarSettingsUITests: XCTestCase {
         XCTAssertTrue(app.popovers.buttons["sidebar.trash"].waitForExistence(timeout: 4), app.debugDescription)
         XCTAssertFalse(app.popovers.buttons["sidebar.tag.rules"].exists)
         XCTAssertFalse(app.popovers.buttons["sidebar.section.tree"].exists)
+        XCTAssertFalse(app.popovers.descendants(matching: .any)["sidebar.section.pins"].exists)
         XCTAssertFalse(app.popovers.descendants(matching: .any)["sidebarWorkspace"].exists)
     }
 }

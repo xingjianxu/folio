@@ -73,7 +73,7 @@ struct ContextMenuLayoutTests {
     @Test func builtInActionsAndConditionalDynamicGroups() throws {
         let commands: [ContextAction: BrowserCommand] = [
             .openDirectoryTab: .openDirectory(.tab), .openDirectoryPane: .openDirectory(.pane),
-            .open: .open, .rename: .name(.rename), .collect: .collect, .toggleItemPin: .toggleItemPin, .delete: .delete,
+            .open: .open, .rename: .name(.rename), .collect: .collect, .delete: .delete,
             .copy: .transfer(.copy), .move: .transfer(.move), .link: .transfer(.createSymlink),
             .newFolder: .name(.newFolder), .newFile: .name(.newFile), .newClipboardFile: .name(.newClipboardFile),
             .hiddenItems: .toggleHiddenItems,
@@ -219,23 +219,26 @@ struct ContextMenuLayoutTests {
         }
     }
 
-    @Test func legacyFileLayoutsGainPinWithoutResettingCustomization() throws {
+    @Test func legacyFileLayoutsDiscardOnlyItemPinAndKeepCustomization() throws {
         for scope in [MenuScope.file, .image, .directory, .archive, .multiple] {
             var settings = ContextMenuSettings()
-            var old = ContextMenuLayout(scope)
-            old.rows.removeAll { $0.action == .toggleItemPin }
-            old.rows.reverse()
-            old.rows[0].display = .hidden
-            old.rows[1].group = .organize
-            old.services = false
-            settings[scope] = old
-            let restored = try #require(ContextMenuSettings(fields: settings.fields))
-            let index = try #require(old.rows.firstIndex { $0.action == .collect })
-            old.rows.insert(.init(action: .toggleItemPin), at: index)
-            #expect(restored[scope] == old)
-            #expect(ContextMenuSettings(fields: restored.fields) == restored)
-            settings[scope].rows.removeLast()
-            #expect(ContextMenuSettings(fields: settings.fields) == nil)
+            var expected = ContextMenuLayout(scope)
+            expected.rows.reverse()
+            expected.rows[0].display = .hidden
+            expected.rows[1].group = .organize
+            expected.services = false
+            settings[scope] = expected
+            let layout = try #require(settings.fields[scope.rawValue] as? [String: Any])
+            var rows = try #require(layout["items"] as? [[String: String]])
+            let retired = ["action": "toggleItemPin", "group": ContextMenuLayout.Group.organize.rawValue,
+                           "display": ContextMenuLayout.Display.hidden.rawValue]
+            rows.insert(retired, at: 1)
+            let fields = [scope.rawValue: ["services": false, "items": rows]]
+            let migrated = try #require(ContextMenuSettings(fields: fields))
+            #expect(migrated[scope] == expected)
+            #expect(ContextMenuSettings(fields: migrated.fields) == migrated)
+            rows.append(retired)
+            #expect(ContextMenuSettings(fields: [scope.rawValue: ["services": false, "items": rows]]) == nil)
         }
     }
 }

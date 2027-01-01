@@ -197,7 +197,7 @@ struct CommandContext {
 
 enum BrowserCommand: Hashable {
     case window(WindowAction, String? = nil)
-    case toggleItemPin, collect, shelfPopover, shelfPanel
+    case collect, shelfPopover, shelfPanel
     case back, forward, parent, reverseSort
     case activateSpace(UUID)
     case navigateTag(TagID)
@@ -285,8 +285,6 @@ enum BrowserCommand: Hashable {
         switch self {
         case .openDirectory:
             return DirectoryOpen(in: browser, layout: context.layout, items: items) != nil
-        case .toggleItemPin:
-            return ItemPinAction(in: browser, items: items) != nil
         case .collect:
             return context.presentation?.shelf != nil && ShelfSession.canCollect(from: browser, items: items)
         case .parent: return context.parent != nil
@@ -337,8 +335,6 @@ enum BrowserCommand: Hashable {
             context.window?.run(action, target: target, in: context)
         case let .openDirectory(destination):
             DirectoryOpen(in: browser, layout: context.layout)?.perform(destination)
-        case .toggleItemPin:
-            ItemPinAction(in: browser)?.perform(in: browser)
         case .collect:
             if let shelf = context.presentation?.shelf {
                 shelf.collect(browser.selectedItems, into: shelf.current.id)

@@ -42,7 +42,7 @@ final class BrowserGridUITests: XCTestCase {
         }
     }
 
-    func testThumbnailMenusShareFileActionsAndPinState() throws {
+    func testThumbnailMenusShareFileActionsWithoutItemPinning() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
@@ -54,18 +54,17 @@ final class BrowserGridUITests: XCTestCase {
         let first = window.outlineRows.staticTexts["A.txt"]
         XCTAssertTrue(first.waitForExistence(timeout: 8))
         first.click()
-        let pin = window.buttons["sidebar.pin.B.txt"]
         for kind in ["图标网格", "紧凑排列", "画廊", "瀑布流"] {
             choose(kind, in: app)
             let item = window.buttons["gridItem.B.txt"]
             XCTAssertTrue(item.waitForExistence(timeout: 5))
             XCTAssertFalse(window.menuButtons["manualOrderMenu"].exists)
-            let wasPinned = pin.exists
             item.rightClick()
             XCTAssertTrue(app.menuItems["打开方式"].waitForExistence(timeout: 3), kind)
-            app.menuItems[wasPinned ? "取消置顶" : "置顶"].click()
-            XCTAssertTrue(pin.wait(for: \.exists, toEqual: !wasPinned, timeout: 4), kind)
-            XCTAssertFalse(window.buttons["sidebar.pin.A.txt"].exists)
+            XCTAssertTrue(app.menuItems["收藏"].exists)
+            XCTAssertFalse(app.menuItems["置顶"].exists)
+            XCTAssertFalse(app.menuItems["取消置顶"].exists)
+            app.typeKey(.escape, modifierFlags: [])
         }
     }
 

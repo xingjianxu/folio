@@ -400,41 +400,5 @@ struct ContextMenuTests {
         #expect(!left.isAscending)
         #expect(table(left).pointerHit(at: 1500) == nil)
     }
-
-    @Test func pinMenuUsesClickedItemsAndRechecksSelectionBeforeWriting() async throws {
-        try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.jpg"]) { browser, _ in
-            let file = try #require(browser.visibleItems.first { $0.name == "A.txt" })
-            let image = try #require(browser.visibleItems.first { $0.name == "B.jpg" })
-            let folder = try #require(browser.visibleItems.first { $0.kind == .directory })
-            @MainActor func menu(_ item: BrowserItem?) throws -> NSMenu {
-                let target = try #require(ContextMenuTarget(browser: browser, item: item, layout: nil, presentation: nil))
-                return FileMenu(target: target, preview: nil).makeMenu(settings: .init())
-            }
-            browser.select([file.id])
-            let single = try menu(image)
-            let pin = try #require(single.item(withTitle: "置顶"))
-            #expect(pin.isEnabled && pin.image != nil)
-            #expect(browser.selectedIDs == [file.id])
-            single.performActionForItem(at: single.index(of: pin))
-            #expect(browser.isPinned(image.id) && !browser.isPinned(file.id))
-            let earlier = try menu(image)
-            let unpin = try #require(earlier.item(withTitle: "取消置顶"))
-            BrowserCommand.toggleItemPin.perform(in: CommandContext(browser: browser))
-            earlier.performActionForItem(at: earlier.index(of: unpin))
-            #expect(!browser.isPinned(image.id))
-            BrowserCommand.toggleItemPin.perform(in: CommandContext(browser: browser))
-            #expect(try menu(nil).item(withTitle: "置顶") == nil)
-            browser.select([image.id, folder.id])
-            let mixed = try menu(folder)
-            let pinBoth = try #require(mixed.item(withTitle: "置顶"))
-            mixed.performActionForItem(at: mixed.index(of: pinBoth))
-            #expect(browser.isPinned(folder.id) && browser.isPinned(image.id))
-            let stale = try menu(image)
-            let cancel = try #require(stale.item(withTitle: "取消置顶"))
-            browser.select([file.id])
-            stale.performActionForItem(at: stale.index(of: cancel))
-            #expect(browser.isPinned(folder.id) && browser.isPinned(image.id) && !browser.isPinned(file.id))
-        }
-    }
 }
 #endif

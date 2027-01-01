@@ -51,11 +51,6 @@ struct BrowserView: View {
             .sheet(item: $browser.archiveSheet) { plan in
                 ArchiveSheet(plan: plan)
             }
-            .alert("置顶", isPresented: Binding(get: { browser.pinError != nil }, set: {
-                if !$0 { browser.pinError = nil }
-            })) { Button("好") { browser.pinError = nil } } message: {
-                Text(browser.pinError ?? "")
-            }
             .alert("压缩包", isPresented: Binding(get: { browser.archiveError != nil }, set: {
                 if !$0 { browser.archiveError = nil }
             })) { Button("好") { browser.archiveError = nil } } message: {
