@@ -169,6 +169,31 @@ extension FavoriteStore {
         return rows
     }
 
+    private func matchingIDs(for resource: FavoriteResource, in space: SpaceConfiguration) -> [UUID] {
+        rows(space: space).compactMap { row in
+            switch row.entry.target {
+            case .location(let ref), .file(let ref):
+                return ref.reference == resource.saved.reference ? row.id : nil
+            default:
+                return nil
+            }
+        }
+    }
+
+    func change(for resource: FavoriteResource, in space: SpaceConfiguration) -> FavoriteChange {
+        matchingIDs(for: resource, in: space).isEmpty ? .add : .remove
+    }
+
+    func toggle(_ resource: FavoriteResource, in space: SpaceConfiguration, expecting expected: FavoriteChange? = nil) throws {
+        let matches = Set(matchingIDs(for: resource, in: space))
+        let change: FavoriteChange = matches.isEmpty ? .add : .remove
+        guard expected == nil || expected == change else { return }
+        switch change {
+        case .add: try add([resource], in: space)
+        case .remove: try save(entries.filter { !matches.contains($0.id) })
+        }
+    }
+
     /// Save a mixed selection in one write, including only new roots visible in this space.
     func add(_ resources: [FavoriteResource], in space: SpaceConfiguration) throws {
         var known = Set<FolioActionSource>()

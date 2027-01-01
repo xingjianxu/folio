@@ -15,17 +15,14 @@ enum ShortcutPreset {
 
     static let rename = ShortcutBinding(.name(.rename), ShortcutNotation.parse("F2")!)
 
-    static let favorites: [ShortcutBinding] = [
-        .init(.window(.favoriteDirectory), [.init("d")]),
-        .init(.window(.favoriteSelection), [.init("d", modifiers: [.shift, .command])])
-    ]
+    static let favorite = ShortcutBinding(.window(.toggleFavorite), [.init("d")])
 
     static let newClipboardFile = ShortcutBinding(.name(.newClipboardFile), ShortcutNotation.parse("⌃⌘N")!)
     static let reopenClosedTab = ShortcutBinding(.window(.reopenClosedTab), [.init("t", modifiers: [.shift, .command])])
     static let closeWindow = ShortcutBinding(.window(.closeWindow), [.init("q")])
     static let closePane = ShortcutBinding(.window(.closePane), [.init("w", modifiers: [.shift, .command])])
-    static let migrated = [rename] + terminal + favorites + [newClipboardFile, reopenClosedTab,
-                                                           closeWindow, closePane]
+    static let migrated = [rename] + terminal + [favorite, newClipboardFile, reopenClosedTab,
+                                                closeWindow, closePane]
 
     static let defaults: [ShortcutBinding] = {
         let table: [(BrowserCommand, String)] = [
@@ -100,6 +97,10 @@ extension ShortcutBinding {
     }
 
     static func validated(_ fields: [[String: String]]) -> [Self]? {
+        decode(fields)?.archiveRows
+    }
+
+    fileprivate static func decode(_ fields: [[String: String]]) -> DecodedShortcutRows? {
         guard fields.count <= 256 else { return nil }
         // Keep unrelated customizations when importing an older profile.
         // Never reinterpret closing a view as deleting a shared workspace.
@@ -109,21 +110,28 @@ extension ShortcutBinding {
             "window.taskGroup": "window.spaceGroup", "window.leaveTaskGroup": "window.leaveSpaceGroup",
             "window.createTaskGroup": "window.createSpaceGroup"
         ]
-        var rows: [Self] = []
+        var decoded = DecodedShortcutRows()
         for var field in fields {
             guard let id = field["action"] else { return nil }
             let retired = ["window.closeTask", "window.taskBar", "window.favorites", "toggleItemPin"].contains(id)
-            // Validate retired rows with the same no-target schema before discarding them.
-            field["action"] = retired ? "window.closeTab" : replacements[id] ?? id
+            // Validate legacy rows using the corresponding current command schema.
+            switch id {
+            case DecodedShortcutRows.directoryID, DecodedShortcutRows.selectionID:
+                field["action"] = ShortcutPreset.favorite.fields["action"]
+            default:
+                field["action"] = retired ? "window.closeTab" : replacements[id] ?? id
+            }
             guard let row = Self(fields: field) else { return nil }
-            if retired {
+            switch id {
+            case DecodedShortcutRows.directoryID: decoded.directory.append(row)
+            case DecodedShortcutRows.selectionID: decoded.selection.append(row)
+            case _ where retired:
                 guard valid([row]) else { return nil }
-            } else {
-                rows.append(row)
+            default: decoded.current.append(row)
             }
         }
-        guard valid(rows) else { return nil }
-        return rows
+        guard valid(decoded.current + decoded.directory + decoded.selection) else { return nil }
+        return decoded
     }
 
     static func valid(_ rows: [Self]) -> Bool {
@@ -135,6 +143,31 @@ extension ShortcutBinding {
                   reserved(row.keys) == nil, !rows.prefix(i).contains(where: row.conflicts) else { return false }
         }
         return true
+    }
+}
+
+/// Keep the old action identities until the archive or profile has resolved their priority.
+private struct DecodedShortcutRows {
+    static let directoryID = "window.favoriteDirectory"
+    static let selectionID = "window.favoriteSelection"
+    private static let selectionDefault = ShortcutBinding(.window(.toggleFavorite),
+                                                          [.init("d", modifiers: [.shift, .command])])
+
+    var current: [ShortcutBinding] = []
+    var directory: [ShortcutBinding] = []
+    var selection: [ShortcutBinding] = []
+
+    var customSelection: [ShortcutBinding] { selection.filter { $0 != Self.selectionDefault } }
+
+    var archiveRows: [ShortcutBinding] {
+        let favorite = ShortcutPreset.favorite
+        guard !current.contains(where: { $0.command == favorite.command }) else { return current }
+        // An archive contains all active bindings. A missing directory row
+        // means the old directory shortcut was unbound.
+        if directory == [favorite], !customSelection.isEmpty {
+            return current + customSelection
+        }
+        return current + directory
     }
 }
 
@@ -191,8 +224,22 @@ struct ShortcutOverrides: Equatable {
 
     init?(fields: Fields) {
         guard fields.count == 2, let removals = fields["removed"], let additions = fields["added"],
-              var removed = ShortcutBinding.validated(removals), let added = ShortcutBinding.validated(additions)
+              let decodedRemovals = ShortcutBinding.decode(removals), let decodedAdditions = ShortcutBinding.decode(additions)
         else { return nil }
+        var removed = decodedRemovals.current
+        var added = decodedAdditions.current
+        let favorite = ShortcutPreset.favorite
+        if !removed.contains(favorite), !added.contains(where: { $0.command == favorite.command }) {
+            if decodedRemovals.directory.contains(favorite) {
+                removed.append(favorite)
+                added += decodedAdditions.directory
+            } else if !decodedAdditions.directory.isEmpty {
+                added += decodedAdditions.directory
+            } else if !decodedAdditions.customSelection.isEmpty {
+                removed.append(favorite)
+                added += decodedAdditions.customSelection
+            }
+        }
         // A removed Return meant the user unbound or replaced Rename.
         let legacyRename = ShortcutBinding(.name(.rename), [.init(.return, modifiers: [])])
         if removed.contains(legacyRename) {

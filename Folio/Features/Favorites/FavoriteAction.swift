@@ -21,8 +21,21 @@ struct FavoriteResource: Equatable {
     }
 
     @MainActor
+    static func keyboardTarget(in browser: BrowserState) -> Self? {
+        guard browser.selectionIsCurrent else { return nil }
+        switch browser.selectedCount {
+        case 0: return directory(in: browser)
+        case 1:
+            if browser.resultSelection == nil { return selection(in: browser)?.first }
+            guard let row = browser.selectedPositions.first, let item = browser.item(at: row) else { return nil }
+            return selection(in: browser, items: [item])?.first
+        default: return nil
+        }
+    }
+
+    @MainActor
     static func selection(in browser: BrowserState, items: [BrowserItem]? = nil) -> [Self]? {
-        guard browser.archive == nil, browser.selectionIsCurrent, browser.resultSelection == nil,
+        guard browser.archive == nil, browser.selectionIsCurrent, items != nil || browser.resultSelection == nil,
               let source = browser.localFiles?.context.source else { return nil }
         let selection = items ?? browser.selectedItems
         guard !selection.isEmpty, items != nil || selection.count == browser.selectedIDs.count else { return nil }
@@ -40,6 +53,13 @@ struct FavoriteResource: Equatable {
     }
 }
 
+enum FavoriteChange {
+    case add, remove
+
+    var title: String { self == .add ? "收藏" : "取消收藏" }
+    var symbol: String { self == .add ? "star" : "star.slash" }
+}
+
 extension EnvironmentValues {
     @Entry var favoriteDestination: FavoriteDestination?
 }
@@ -49,6 +69,18 @@ struct FavoriteDestination {
     let store: FavoriteStore
     let space: SpaceConfiguration
     let presentation: FavoritePresentation
+
+    func change(for resource: FavoriteResource) -> FavoriteChange {
+        store.change(for: resource, in: space)
+    }
+
+    func toggle(_ resource: FavoriteResource, expecting change: FavoriteChange? = nil) {
+        do {
+            try store.toggle(resource, in: space, expecting: change)
+        } catch {
+            presentation.message = "无法保存收藏，请重试。"
+        }
+    }
 
     func add(_ resources: [FavoriteResource]) {
         do {
