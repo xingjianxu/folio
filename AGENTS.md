@@ -33,20 +33,20 @@
 
 ## 任务 Worktree
 
-已有任务先确认交接，核对本地改动和远端进度后复用原 Worktree。新任务先确认远端已有 `master`，将 `ISSUE` 设为已领取的真实编号，在主仓库根目录创建独立工作区。
+已有任务先确认交接，核对本地改动和远端进度后复用原 Worktree。新任务先确认远端已有 `master`，将 `ISSUE` 设为已领取的真实编号，在主仓库的 `.worktrees/` 下创建独立工作区。
 
 ```sh
 ISSUE=$(gh issue view "${ISSUE:?请设置 Issue 编号}" --repo xingjianxu/folio --json number --jq .number) &&
   git fetch origin &&
-  git worktree add --no-track -b "issue/$ISSUE" ".worktree/issue-$ISSUE" origin/master
+  git worktree add --no-track -b "issue/$ISSUE" ".worktrees/issue-$ISSUE" origin/master
 ```
 
 ### 清理任务工作区
 
-确认任务分支已合并，工作区没有需保留的未提交、未跟踪或被忽略文件后，从主仓库根目录使用同一编号清理。禁止强制移除、删除整个 `.worktree/` 或影响其他任务。
+确认任务分支已合并，工作区没有需保留的未提交、未跟踪或被忽略文件后，从主仓库根目录使用同一编号清理。沿用旧路径的任务以 `git worktree list` 登记的实际路径为准。禁止强制移除、删除整个 `.worktrees/` 或影响其他任务。
 
 ```sh
-git worktree remove ".worktree/issue-${ISSUE:?请核对任务编号}" &&
+git worktree remove ".worktrees/issue-${ISSUE:?请核对任务编号}" &&
   git branch -d "issue/$ISSUE"
 git worktree list
 ```

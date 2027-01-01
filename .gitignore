@@ -4,8 +4,11 @@ xcuserdata/
 DerivedData/
 .build/
 /build/
-/.worktree/
+/.worktrees/
 __pycache__/
+
+# Existing task worktrees created before the directory rename
+/.worktree/
 
 # Local review notes and prototypes
 /work/
