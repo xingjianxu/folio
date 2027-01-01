@@ -136,9 +136,13 @@ final class USBVolumes {
         (try? url.resourceValues(forKeys: [.volumeIsBrowsableKey]).volumeIsBrowsable) != false
     }
 
-    private static func message(for dissenter: DADissenter) -> String {
+    nonisolated static func message(for dissenter: DADissenter) -> String {
         let status = DADissenterGetStatus(dissenter)
-        if status == kDAReturnBusy { return "宗卷正在使用。关闭正在访问该宗卷的文件或应用后再试。" }
+        // Disk Arbitration can return a POSIX error encoded by mach/error.h's unix_err.
+        let unixErrorSubsystem: DAReturn = 3 << 14
+        if status == kDAReturnBusy || status == (unixErrorSubsystem | EBUSY) {
+            return "宗卷正在使用。关闭正在访问该宗卷的文件或应用后再试。"
+        }
         if let message = DADissenterGetStatusString(dissenter) { return message as String }
         return "macOS 拒绝了这次操作（错误 \(status)）。"
     }
