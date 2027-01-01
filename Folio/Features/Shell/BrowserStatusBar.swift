@@ -82,20 +82,20 @@ struct BrowserStatusBar: View {
                     TagRuleButton(browser: browser)
                 }
                 if browser.isLive, let layout = context.layout {
-                    let title = panel.tool == .terminal ? "收起终端" : "显示终端"
-                    Button(title, systemImage: panel.tool == .terminal ? "terminal.fill" : "terminal") {
+                    let title = panel.showsTerminal ? "收起终端" : "显示终端"
+                    Button(title, systemImage: panel.showsTerminal ? "terminal.fill" : "terminal") {
                         panel.toggle(in: layout)
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .foregroundStyle(panel.tool == .terminal ? Color.accentColor : .secondary)
+                    .foregroundStyle(panel.showsTerminal ? Color.accentColor : .secondary)
                     .disabled(panel.selected == nil && !panel.canStart(in: layout))
                     .help(SettingsStore.shared.active.hint(title, for: .window(.terminal)))
                     .accessibilityIdentifier("toggleTerminal")
                 }
                 if browser.isLive {
                     ShelfButton(browser: browser)
-                    JobStatusButton(monitor: jobs)
+                    JobStatusButton(monitor: jobs, panel: panel)
                 }
             }
         }

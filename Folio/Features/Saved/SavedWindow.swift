@@ -218,6 +218,7 @@ private struct SavedWorkspace: Codable {
 /// The job references belong to the window, independently of its spaces.
 struct SavedWindow: Codable {
     var bottomPanelHeight: CGFloat?
+    var bottomPanelRatio: CGFloat?
     private(set) var activeSpaceID: UUID
     private var scenes: [UUID: SavedWorkspace]
     private(set) var jobs: Set<SavedJob>

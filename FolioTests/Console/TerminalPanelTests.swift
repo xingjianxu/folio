@@ -53,7 +53,7 @@ struct TerminalPanelTests {
             #expect(b.input(Data("exit 23\n".utf8)))
             try await wait(b) { b.state == .ended("已退出（23）") }
             panel.close(b, in: layout)
-            #expect(panel.sessions.isEmpty && panel.tool == nil)
+            #expect(panel.sessions.isEmpty && !panel.isVisible)
             #expect(browser.filterQuery.isEmpty)
         }
     }
@@ -130,7 +130,7 @@ struct TerminalPanelTests {
         let layout = workspace.layout
         let panel = BottomPanel()
         panel.start(in: layout)
-        #expect(panel.sessions.isEmpty && panel.tool == nil)
+        #expect(panel.sessions.isEmpty && !panel.isVisible)
         let legacy = layout.openTool(.shelf)
         let json = String(decoding: try JSONEncoder().encode(SavedWindow(workspace, spaceID: UUID())), as: UTF8.self)
             .replacingOccurrences(of: "\"shelf\"", with: "\"terminal\"")
@@ -284,7 +284,7 @@ extension TerminalPanelTests {
             #expect(first.bottomPanel.activeTerminal === b && first.bottomPanel.height == 176)
             panel.hide(in: first.workspace.layout)
             try store.activate(original.id, in: first)
-            #expect(first.bottomPanel.tool == nil && first.bottomPanel.selected === b)
+            #expect(!first.bottomPanel.isVisible && first.bottomPanel.selected === b)
             let saved = try JSONDecoder().decode(SavedWindow.self, from: JSONEncoder().encode(first.snapshot))
             let reopened = WindowSession(space: original, saved: saved)
             #expect(reopened.bottomPanel.height == 176 && reopened.bottomPanel.sessions.isEmpty)

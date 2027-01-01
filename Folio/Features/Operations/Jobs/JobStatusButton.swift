@@ -2,7 +2,7 @@ import SwiftUI
 
 struct JobStatusButton: View {
     let monitor: JobMonitor
-    @State private var presented = false
+    let panel: BottomPanel
 
     private var status: (title: String, symbol: String) {
         if monitor.source == nil { return ("任务离线", "bolt.slash") }
@@ -46,28 +46,17 @@ struct JobStatusButton: View {
         .accessibilityIdentifier("inboxButton")
         #endif
         let label = status
-        Button {
-            presented.toggle()
-        } label: {
-            HStack(spacing: FolioVisualStyle.Spacing.small) {
-                Image(systemName: label.symbol)
-                Text(label.title)
-            }
+        Button(label.title, systemImage: label.symbol) {
+            panel.showsJobs.toggle()
         }
+        .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
+        .foregroundStyle(panel.showsJobs ? Color.accentColor : .secondary)
         .fixedSize()
-        .help("查看后台任务")
+        .help((panel.showsJobs ? "收起后台任务" : "显示后台任务") +
+              (label.title == "后台任务" ? "" : " · " + label.title))
         .accessibilityLabel(label.title)
         .accessibilityIdentifier("jobStatus")
-        .popover(isPresented: $presented, arrowEdge: .top) {
-            JobPanel(monitor: monitor)
-                .font(.body)
-                .foregroundStyle(.primary)
-                .frame(width: 392, height: 392)
-                .task {
-                    if monitor.errorMessage == nil { await monitor.refresh() }
-                }
-        }
     }
 }
 
@@ -75,35 +64,88 @@ struct JobPanel: View {
     let monitor: JobMonitor
     var showsHeader = true
     var references: Set<SavedJob>?
+    var collapse: (() -> Void)?
     @State private var review: FolioJobSnapshot?
 
     var body: some View {
-        if let review, references?.contains(SavedJob(review.summary)) ?? true {
-            if review.recoveryPending {
-                RecoveryPanel(monitor: monitor, job: review) { self.review = nil }
-                    .id(monitor.subscriptionGeneration)
-            } else {
-                ConflictPanel(monitor: monitor, job: review) { self.review = nil }
+        if let collapse {
+            VStack(spacing: 0) {
+                dockHeader(collapse: collapse)
+                Divider()
+                queue
             }
+            // A short Dock cannot fit both the review details and its confirmation controls.
+            .sheet(isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } })) {
+                if let review {
+                    editor(review)
+                        .frame(width: 460, height: 420)
+                        .modifier(FolioThemeModifier())
+                }
+            }
+        } else if let review, references?.contains(SavedJob(review.summary)) ?? true {
+            editor(review)
         } else {
             queue
         }
     }
 
+    @ViewBuilder private func editor(_ job: FolioJobSnapshot) -> some View {
+        if job.recoveryPending {
+            RecoveryPanel(monitor: monitor, job: job) { review = nil }
+                .id(monitor.subscriptionGeneration)
+        } else {
+            ConflictPanel(monitor: monitor, job: job) { review = nil }
+        }
+    }
+
+    private var refreshButton: some View {
+        Button("刷新", systemImage: "arrow.clockwise") {
+            Task { await monitor.refresh() }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .disabled(monitor.source == nil)
+        .help("重新查询任务")
+    }
+
+    private func dockHeader(collapse: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            ViewThatFits {
+                Label("后台任务", systemImage: "list.bullet.rectangle").fixedSize()
+                Text("后台任务").fixedSize()
+                Image(systemName: "list.bullet.rectangle").accessibilityLabel("后台任务")
+            }
+            .fontWeight(.semibold)
+            Spacer(minLength: 0)
+            if monitor.source != nil, let snapshot = monitor.queue.snapshot {
+                ViewThatFits(in: .horizontal) {
+                    QueueButtons(queue: monitor.queue, snapshot: snapshot).fixedSize()
+                    QueueButtons(queue: monitor.queue, snapshot: snapshot, compact: true)
+                }
+                .font(.footnote)
+                .controlSize(.small)
+            }
+            refreshButton
+            Button("收起后台任务", systemImage: "chevron.down", action: collapse)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("collapseJobs")
+                .help("收起后台任务，文件操作继续执行")
+        }
+        .font(.callout)
+        .padding(.horizontal, 9)
+        .frame(height: 30)
+        .background(.bar)
+    }
+
     @ViewBuilder private var queue: some View {
         let jobs = references.map { ids in monitor.jobs.filter { ids.contains(SavedJob($0.summary)) } } ?? monitor.jobs
         VStack(spacing: 0) {
-            if showsHeader {
+            if showsHeader && collapse == nil {
                 HStack {
                     Text("后台任务").font(.headline)
                     Spacer()
-                    Button("刷新", systemImage: "arrow.clockwise") {
-                        Task { await monitor.refresh() }
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .disabled(monitor.source == nil)
-                    .help("重新查询任务")
+                    refreshButton
                 }
                 .padding()
                 Divider()
@@ -117,8 +159,8 @@ struct JobPanel: View {
                     .padding()
             }
             if monitor.source != nil {
-                QueueControls(queue: monitor.queue)
-                Divider()
+                QueueControls(queue: monitor.queue, docked: collapse != nil)
+                if collapse == nil { Divider() }
             }
             if jobs.isEmpty {
                 Spacer()
@@ -127,14 +169,19 @@ struct JobPanel: View {
                 }
                 Spacer()
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(monitor.queue.ordered(jobs)) { row in
-                            JobRow(job: row.job, row: row.entry, monitor: monitor) { review = row.job }
-                            Divider()
+                GeometryReader { geometry in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: collapse == nil ? 12 : 7) {
+                            ForEach(monitor.queue.ordered(jobs)) { row in
+                                JobRow(job: row.job, row: row.entry, monitor: monitor,
+                                       dockWidth: collapse == nil ? nil : geometry.size.width) {
+                                    review = row.job
+                                }
+                                Divider()
+                            }
                         }
+                        .padding(collapse == nil ? 16 : 9)
                     }
-                    .padding()
                 }
             }
         }
@@ -151,94 +198,83 @@ private struct JobRow: View {
     let job: FolioJobSnapshot
     let row: FolioQueueEntry?
     let monitor: JobMonitor
+    let dockWidth: CGFloat?
     let review: () -> Void
     @State private var expanded = false
 
+    private var docked: Bool { dockWidth != nil }
+
+    private var waiting: Bool {
+        row.map { [.manual, .capacity, .device, .network, .locked].contains($0.phase) } ?? false
+    }
+
     var body: some View {
         let conflicts = job.recoveryPending ? [] : job.conflicts
-        let waiting = row.map { [.manual, .capacity, .device, .network, .locked].contains($0.phase) } ?? false
-        VStack(alignment: .leading, spacing: FolioVisualStyle.Spacing.medium) {
-            HStack {
-                Text(job.operationName).fontWeight(.semibold)
+        let transferring = job.summary.state == .running || job.summary.state == .paused
+        let inlineProgress = transferring && (dockWidth ?? 0) >= 480
+        let stackControls = docked && (dockWidth ?? 0) < 300
+        VStack(alignment: .leading, spacing: docked ? 5 : FolioVisualStyle.Spacing.medium) {
+            HStack(spacing: 6) {
+                Text(job.operationName).fontWeight(.semibold).lineLimit(1)
+                    .layoutPriority(1)
                 if let first = job.items.first {
                     Text(first.hasOutput ? first.output.displayName : first.displayTitle)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundStyle(.secondary)
                 }
-                Spacer()
-                JobStateText(job: job, queued: waiting && job.summary.state == .running)
-                    .accessibilityIdentifier("jobState.\(job.summary.jobID)")
-            }
-            if job.summary.state == .running || job.summary.state == .paused {
-                if job.summary.hasBytesTotal, job.summary.bytesTotal > 0 {
-                    ProgressView(value: Double(job.summary.bytesDone), total: Double(job.summary.bytesTotal))
-                } else if job.summary.state == .running && !waiting {
-                    ProgressView().progressViewStyle(.linear)
+                Spacer(minLength: 0)
+                if inlineProgress {
+                    VStack(spacing: 3) {
+                        progressBar
+                        progressText
+                    }
+                    .frame(width: 190)
+                    .padding(.horizontal, 8)
                 }
+                if !stackControls { stateAndControls }
             }
-            if let progress = job.byteProgress {
-                Text(progress).monospacedDigit().font(.footnote)
-            }
-            if !job.recoveryPending && (!job.items.isEmpty || job.summary.selectedCount > 0) {
-                Text(job.itemCounts).foregroundStyle(.secondary).font(.footnote).monospacedDigit()
+            if stackControls {
+                HStack { stateAndControls }
             }
             if job.recoveryPending {
                 HStack {
                     Button("核对恢复项目", action: review)
                         .accessibilityIdentifier("reviewRecovery")
                         .disabled(monitor.source == nil || monitor.resolving.contains(job.summary.jobID))
-                    control(.cancel, "取消任务", "jobCancel")
+                    if !docked || !job.isTracking { control(.cancel, "取消任务", "jobCancel") }
                 }
                 .controlSize(.small)
-            } else if job.isTracking || !job.controls.isEmpty {
-                HStack {
-                    if job.summary.state == .paused {
-                        control(.resume, "继续", "jobResume")
-                    } else if job.summary.state == .running || job.summary.state == .queued {
-                        control(.pause, "暂停", "jobPause")
-                    }
-                    if job.isTracking {
-                        control(.cancel, "取消", "jobCancel")
-                            .help("停止后续操作，保留已经完成的项目")
-                    } else if job.controls.contains(.retryFailed) {
-                        control(.retryFailed, "仅重试失败项", "jobRetryFailed")
-                            .help("新建任务，仅重试未输出结果的失败项")
-                    }
-                }
-                .controlSize(.small)
+            } else if job.isTracking && !docked {
+                transport
+            } else if !job.isTracking && job.controls.contains(.retryFailed) {
+                control(.retryFailed, "仅重试失败项", "jobRetryFailed")
+                    .controlSize(.small)
+                    .help("新建任务，仅重试未输出结果的失败项")
             }
-            // A first rate sample or graph must not move the pause/cancel controls.
+            if job.summary.state == .waiting, !conflicts.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack { conflictActions(conflicts) }
+                    VStack(alignment: .leading) { conflictActions(conflicts) }
+                }
+                .controlSize(.small)
+                .disabled(!monitor.canResolve(job))
+            }
+            if !inlineProgress {
+                progressBar
+                progressText
+            }
+            if !job.recoveryPending && (!job.items.isEmpty || job.summary.selectedCount > 0) {
+                Text(job.itemCounts).foregroundStyle(.secondary).font(.footnote).monospacedDigit()
+            }
             if job.isTracking, let row {
                 JobScheduling(queue: monitor.queue, row: row, paused: job.summary.state == .paused)
             }
             if job.hasFailure && !job.recoveryPending {
                 JobFailureText(message: job.failure)
             }
-            if job.summary.state == .waiting, !conflicts.isEmpty {
-                Button("处理冲突（\(conflicts.count)）", action: review)
-                    .accessibilityIdentifier("reviewConflicts")
-                    .disabled(!monitor.canResolve(job))
-            }
-            // Keep the two safe shortcuts for a single conflict. Larger sets
-            // are navigated in one review, without an unbounded stack of rows.
             if conflicts.count == 1, let item = conflicts.first {
                 JobItemDetails(item: item)
-                if job.summary.state == .waiting {
-                    HStack {
-                        Button("跳过") {
-                            Task { await monitor.resolve(item.conflict, in: job, decision: .skip) }
-                        }
-                        .accessibilityIdentifier("skipConflict.\(item.index)")
-                        Button("保留双方") {
-                            Task { await monitor.resolve(item.conflict, in: job, decision: .keepBoth) }
-                        }
-                        .help("自动为新副本改名，保留已有项目")
-                        .accessibilityIdentifier("keepBoth.\(item.index)")
-                    }
-                    .controlSize(.small)
-                    .disabled(!monitor.canResolve(job))
-                }
             }
             ForEach(job.items.filter { !$0.hasConflict && $0.didFail }, id: \.index) { item in
                 JobItemDetails(item: item)
@@ -256,9 +292,83 @@ private struct JobRow: View {
         }
     }
 
-    private func control(_ command: FolioJobControl, _ title: String, _ identifier: String) -> some View {
-        Button(title) {
-            Task { await monitor.control(command, in: job) }
+    @ViewBuilder private var stateAndControls: some View {
+        JobStateText(job: job, queued: waiting && job.summary.state == .running)
+            .accessibilityIdentifier("jobState.\(job.summary.jobID)")
+        if docked && job.isTracking { transport }
+    }
+
+    @ViewBuilder private var progressBar: some View {
+        if job.summary.state == .running || job.summary.state == .paused {
+            if job.summary.hasBytesTotal, job.summary.bytesTotal > 0 {
+                ProgressView(value: Double(job.summary.bytesDone), total: Double(job.summary.bytesTotal))
+            } else if job.summary.state == .running && !waiting {
+                ProgressView().progressViewStyle(.linear)
+            }
+        }
+    }
+
+    @ViewBuilder private var progressText: some View {
+        if let progress = job.byteProgress {
+            HStack {
+                Text(progress)
+                if docked, job.summary.hasBytesTotal, job.summary.bytesTotal > 0 {
+                    Text(Double(job.summary.bytesDone) / Double(job.summary.bytesTotal),
+                         format: .percent.precision(.fractionLength(0)))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .monospacedDigit().font(.footnote)
+        }
+    }
+
+    @ViewBuilder private func conflictActions(_ conflicts: [FolioJobItemResult]) -> some View {
+        Button("处理冲突（\(conflicts.count)）", action: review)
+            .accessibilityIdentifier("reviewConflicts")
+        if conflicts.count == 1, let item = conflicts.first {
+            HStack {
+                Button("跳过") {
+                    Task { await monitor.resolve(item.conflict, in: job, decision: .skip) }
+                }
+                .accessibilityIdentifier("skipConflict.\(item.index)")
+                Button("保留双方") {
+                    Task { await monitor.resolve(item.conflict, in: job, decision: .keepBoth) }
+                }
+                .help("自动为新副本改名，保留已有项目")
+                .accessibilityIdentifier("keepBoth.\(item.index)")
+            }
+        }
+    }
+
+    private var transport: some View {
+        HStack {
+            if !job.recoveryPending {
+                if job.summary.state == .paused {
+                    control(.resume, "继续", "jobResume", icon: "play.circle")
+                } else if job.summary.state == .running || job.summary.state == .queued {
+                    control(.pause, "暂停", "jobPause", icon: "pause.circle")
+                }
+            }
+            control(.cancel, "取消", "jobCancel", icon: "stop.circle")
+                .help("停止后续操作，保留已经完成的项目")
+        }
+        .controlSize(.small)
+        .fixedSize()
+    }
+
+    private func control(_ command: FolioJobControl, _ title: String, _ identifier: String,
+                         icon: String? = nil) -> some View {
+        let action: () -> Void = { Task { await monitor.control(command, in: job) } }
+        return Group {
+            if docked, let icon {
+                Button(title, systemImage: icon, action: action)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 16))
+                    .help(title)
+            } else {
+                Button(title, action: action)
+            }
         }
         .disabled(!monitor.canControl(command, in: job))
         .accessibilityIdentifier("\(identifier).\(job.summary.jobID)")

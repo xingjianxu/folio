@@ -146,10 +146,10 @@ final class DailyBrowserAcceptanceUITests: XCTestCase {
         status.click()
         let keepBoth = app.buttons["keepBoth.0"]
         XCTAssertTrue(keepBoth.waitForExistence(timeout: 5))
-        captureWindow(app.popovers.firstMatch, named: "T109 跨窗口粘贴等待冲突决定")
+        captureWindow(second.jobDock, named: "T109 跨窗口粘贴等待冲突决定")
         keepBoth.click()
-        XCTAssertTrue(app.popovers.staticTexts["已完成"].waitForExistence(timeout: 7))
-        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(second.jobDock.staticTexts["已完成"].waitForExistence(timeout: 7))
+        second.buttons["collapseJobs"].click()
         let copy = second.outlineRows.staticTexts["Plan 2.txt"]
         XCTAssertTrue(copy.waitForExistence(timeout: 5))
         XCTAssertTrue(item.isSelected)

@@ -192,6 +192,69 @@ extension TerminalPanelUITests {
 }
 
 extension TerminalPanelUITests {
+    func testJobsShareTheDockAndRememberTheDraggedSplit() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try Data().write(to: fixture.directory.appending(path: "Keep.txt"))
+        try fixture.start()
+        let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let jobs = window.buttons["jobStatus"]
+        let dock = window.jobDock
+        let screen = window.descendants(matching: .any)["terminalScreen"]
+        let divider = window.descendants(matching: .any)["bottomPanelDivider"]
+        XCTAssertTrue(window.outlineRows.staticTexts["Keep.txt"].waitForExistence(timeout: 8))
+        app.menuBars.menuBarItems["测试窗口宽度"].click()
+        app.menuItems["重置窗口大小"].click()
+        jobs.click()
+        XCTAssertTrue(dock.waitForExistence(timeout: 5), window.debugDescription)
+        let full = dock.frame
+        XCTAssertGreaterThan(full.width, 450)
+        window.buttons["toggleTerminal"].click()
+        XCTAssertTrue(divider.waitForExistence(timeout: 5), window.debugDescription)
+        XCTAssertTrue(screen.waitForExistence(timeout: 5), window.debugDescription)
+        XCTAssertEqual(dock.frame.width, full.width / 2, accuracy: 3)
+        XCTAssertLessThan(screen.frame.midX, dock.frame.minX)
+        screen.click()
+        app.typeText("echo do''ck-ready")
+        let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.click(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: full.width * 0.1, dy: 0)))
+        let resized = dock.frame.width
+        XCTAssertEqual(resized, full.width * 0.4, accuracy: 10)
+        captureWindow(window, named: "终端与后台任务共用底部 Dock")
+        window.buttons["collapseJobs"].click()
+        XCTAssertTrue(dock.waitForNonExistence(timeout: 4), window.debugDescription)
+        XCTAssertGreaterThan(screen.frame.width, full.width - 30)
+        screen.click()
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(terminal(containing: "dock-ready", in: window).waitForExistence(timeout: 5), "终端输入未保留 \(String(describing: screen.value))")
+        jobs.click()
+        XCTAssertTrue(dock.waitForExistence(timeout: 4), window.debugDescription)
+        XCTAssertEqual(dock.frame.width, resized, accuracy: 3)
+        window.buttons["collapseTerminal"].click()
+        XCTAssertTrue(screen.waitForNonExistence(timeout: 4), window.debugDescription)
+        XCTAssertEqual(dock.frame.width, full.width, accuracy: 3)
+        jobs.click()
+        XCTAssertTrue(dock.waitForNonExistence(timeout: 4), window.debugDescription)
+        app.typeKey("`", modifierFlags: .control)
+        XCTAssertTrue(screen.waitForExistence(timeout: 5), window.debugDescription)
+        jobs.click()
+        XCTAssertTrue(divider.waitForExistence(timeout: 4), window.debugDescription)
+        XCTAssertEqual(dock.frame.width, resized, accuracy: 3)
+        divider.doubleClick()
+        XCTAssertEqual(dock.frame.width, full.width / 2, accuracy: 3)
+        resizeWindow(window, toWidth: 520)
+        defer { resizeWindow(window, toWidth: 720) }
+        XCTAssertTrue(window.buttons["collapseJobs"].wait(for: \.isHittable, toEqual: true, timeout: 4), "窄窗无法收起任务 " + window.debugDescription)
+        XCTAssertTrue(window.buttons["collapseTerminal"].wait(for: \.isHittable, toEqual: true, timeout: 4), "窄窗无法收起终端 " + window.debugDescription)
+        window.buttons["closeTerminal-1"].click()
+        XCTAssertTrue(screen.waitForNonExistence(timeout: 5), window.debugDescription)
+        XCTAssertTrue(divider.waitForNonExistence(timeout: 4), "最后的终端已关闭，分隔线仍在")
+        XCTAssertTrue(dock.staticTexts["暂无后台任务"].waitForExistence(timeout: 4), "关闭终端后任务面板不可用 " + window.debugDescription)
+    }
+
     func testWindowPanelResizesAcrossSplitsAndTogglesFromShell() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

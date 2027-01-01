@@ -4,10 +4,12 @@ import SwiftUI
 struct BottomPanelSplit<Browser: View>: NSViewControllerRepresentable {
     let panel: BottomPanel
     let layout: PaneLayout
+    let jobs: JobMonitor
     @ViewBuilder let browser: () -> Browser
 
     func makeNSViewController(context: Context) -> BottomSplitController {
-        BottomSplitController(panel: panel, browser: hosted(context), content: BottomPanelContent(panel: panel, layout: layout))
+        BottomSplitController(panel: panel, browser: hosted(context),
+                              content: BottomPanelContent(panel: panel, layout: layout, jobs: jobs))
     }
 
     private func hosted(_ context: Context) -> AnyView {
@@ -21,8 +23,8 @@ struct BottomPanelSplit<Browser: View>: NSViewControllerRepresentable {
 
     func updateNSViewController(_ controller: BottomSplitController, context: Context) {
         controller.browser.rootView = hosted(context)
-        controller.bottom.rootView = BottomPanelContent(panel: panel, layout: layout)
-        controller.setVisible(panel.tool != nil, reduceMotion: context.environment.folioTheme.reduceMotion)
+        controller.bottom.rootView = BottomPanelContent(panel: panel, layout: layout, jobs: jobs)
+        controller.setVisible(panel.isVisible, reduceMotion: context.environment.folioTheme.reduceMotion)
     }
 }
 
@@ -60,7 +62,7 @@ final class BottomSplitController: NSSplitViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        if needsExpansion { setVisible(panel.tool != nil, reduceMotion: true) }
+        if needsExpansion { setVisible(panel.isVisible, reduceMotion: true) }
     }
 
     func setVisible(_ visible: Bool, reduceMotion: Bool) {

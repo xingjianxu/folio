@@ -56,10 +56,16 @@ final class JobStatusUITests: XCTestCase {
         let summary = window.staticTexts["browserSummary"]
         XCTAssertTrue(indicator.waitForExistence(timeout: 5))
         XCTAssertLessThan(summary.frame.maxX, indicator.frame.minX)
+        XCTAssertLessThan(indicator.frame.width, 28)
         indicator.click()
+        XCTAssertTrue(window.jobDock.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.popovers.firstMatch.exists)
+        window.outlineRows.staticTexts["Draft.txt"].click()
+        XCTAssertTrue(window.buttons["collapseJobs"].isHittable)
         XCTAssertTrue(app.staticTexts["暂无后台任务"].waitForExistence(timeout: 5), app.debugDescription)
         capturePanel(app, "窄窗空队列")
-        app.typeKey(.escape, modifierFlags: [])
+        indicator.click()
+        XCTAssertTrue(window.jobDock.waitForNonExistence(timeout: 5), "未收起任务面板")
     }
 
     func testRelaunchTracksTheSameConflictAndKeepsBothFiles() throws {
@@ -82,7 +88,7 @@ final class JobStatusUITests: XCTestCase {
             XCTAssertFalse(app.buttons["skipConflict.0"].exists)
             let copy = fixture.directory.appending(path: "Archive/Draft 2.txt")
             XCTAssertEqual(try Data(contentsOf: copy), Data("new".utf8))
-            XCTAssertTrue(app.popovers.staticTexts["Draft 2.txt"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.windows.firstMatch.jobDock.staticTexts["Draft 2.txt"].waitForExistence(timeout: 5))
             capturePanel(app, "保留双方后完成")
         }
     }
@@ -113,7 +119,7 @@ final class JobStatusUITests: XCTestCase {
             status.click()
             let restored = app.staticTexts[identifier]
             XCTAssertTrue(waitForState("已完成", in: restored), app.debugDescription)
-            XCTAssertTrue(app.popovers.staticTexts["Draft 2.txt"].exists)
+            XCTAssertTrue(app.windows.firstMatch.jobDock.staticTexts["Draft 2.txt"].exists)
             capturePanel(app, "重开后查到关窗期间完成的同一复制任务", task: "T075")
         }
     }
@@ -143,28 +149,49 @@ final class JobStatusUITests: XCTestCase {
     }
 
     func testPauseAndResumeKeepBothCopy() throws {
-        let bytes = Data(repeating: 0xAB, count: 32 * 1024 * 1024)
+        let bytes = Data(repeating: 0xAB, count: 18_000_000)
         try withWaitingCopy(contents: bytes) { app, fixture, state in
             let folder = fixture.directory.appending(path: "Archive")
             let output = folder.appending(path: "Draft 2.txt")
             let id = String(state.identifier.dropFirst("jobState.".count))
             let pause = app.buttons["jobPause." + id]
             let resume = app.buttons["jobResume." + id]
-            changeLimit(in: app, prefix: "256")
+            // Keep the same limit across pause and resume so the copy is still active when hidden.
+            let window = app.windows.firstMatch
+            changeLimit(in: app, prefix: "1 MB")
+            let limit = window.staticTexts.matching(NSPredicate(format: "value BEGINSWITH '全局限速 1 MB'")).firstMatch
+            XCTAssertTrue(limit.waitForExistence(timeout: 5), window.jobDock.debugDescription)
             app.buttons["keepBoth.0"].click()
             XCTAssertTrue(pause.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
-            XCTAssertTrue(waitForState("进行中", in: state))
+            XCTAssertTrue(waitForState("进行中", in: state), "未开始复制")
+            XCTAssertLessThan(app.buttons["jobStatus"].frame.width, 28)
             let originalFrame = pause.frame
-            XCTAssertTrue(app.descendants(matching: .any)["queueCurve." + id].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.descendants(matching: .any)["queueCurve." + id].waitForExistence(timeout: 5), "未显示速率曲线 " + app.windows.firstMatch.jobDock.debugDescription)
             XCTAssertEqual(pause.frame, originalFrame)
             pause.click()
             XCTAssertTrue(waitForState("已暂停", in: state), app.debugDescription)
-            XCTAssertTrue(resume.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+            XCTAssertTrue(resume.wait(for: \.isEnabled, toEqual: true, timeout: 5), "继续按钮不可用")
+            XCTAssertLessThan(app.buttons["jobStatus"].frame.width, 28)
             capturePanel(app, "暂停保留双方的复制", task: "T106")
             XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
-            changeLimit(in: app, prefix: "不限速")
+            let terminal = window.buttons["toggleTerminal"]
+            XCTAssertTrue(terminal.isEnabled && terminal.isHittable, window.debugDescription)
+            terminal.click()
+            XCTAssertTrue(window.buttons["terminalTab-1"].waitForExistence(timeout: 5), window.debugDescription)
+            resizeWindow(window, toWidth: 520)
+            defer { resizeWindow(window, toWidth: 720) }
+            XCTAssertLessThan(window.jobDock.frame.width, 300)
+            XCTAssertTrue(resume.wait(for: \.isHittable, toEqual: true, timeout: 5), window.jobDock.debugDescription)
+            XCTAssertTrue(window.buttons["jobCancel." + id].isHittable, window.jobDock.debugDescription)
             resume.click()
-            XCTAssertTrue(waitForState("已完成", in: state))
+            let status = window.buttons["jobStatus"]
+            XCTAssertTrue(status.wait(for: \.label, toEqual: "进行中 1", timeout: 5), status.label)
+            window.buttons["collapseJobs"].click()
+            XCTAssertTrue(window.jobDock.waitForNonExistence(timeout: 5), "未收起任务面板")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+            XCTAssertTrue(status.wait(for: \.label, toEqual: "后台任务", timeout: 25), status.label)
+            status.click()
+            XCTAssertTrue(waitForState("已完成", in: state), "重开后任务没有完成")
             XCTAssertEqual(try Data(contentsOf: output), bytes)
             capturePanel(app, "继续完成原任务", task: "T106")
         }
@@ -200,7 +227,7 @@ final class JobStatusUITests: XCTestCase {
             let keep = app.buttons["keepBoth.0"]
             XCTAssertTrue(keep.waitForExistence(timeout: 7), app.debugDescription)
             keep.click()
-            XCTAssertTrue(app.popovers.staticTexts["Draft 2.txt"].waitForExistence(timeout: 7))
+            XCTAssertTrue(app.windows.firstMatch.jobDock.staticTexts["Draft 2.txt"].waitForExistence(timeout: 7))
             XCTAssertEqual(original.value as? String, "失败")
             XCTAssertFalse(retry.exists)
             XCTAssertEqual(try Data(contentsOf: fixture.directory.appending(path: "Archive/Draft 2.txt")), Data("new".utf8))
@@ -211,7 +238,7 @@ final class JobStatusUITests: XCTestCase {
     func testSwitchSpaceKeepsWaitingCopyAndResolvesSameJob() throws {
         try withWaitingCopy { app, fixture, state in
             let id = state.identifier
-            app.typeKey(.escape, modifierFlags: [])
+            app.windows.firstMatch.buttons["collapseJobs"].click()
             XCTAssertTrue(state.waitForNonExistence(timeout: 5))
             createSpace("Studio", in: app)
             let window = app.windows.firstMatch
@@ -252,7 +279,7 @@ final class JobStatusUITests: XCTestCase {
             capturePanel(app, "采纳单项后仅提示保存的规则", task: "T149")
             app.buttons["backToJobs"].click()
             XCTAssertEqual(review.label, "处理冲突（2）")
-            app.typeKey(.escape, modifierFlags: [])
+            app.windows.firstMatch.buttons["collapseJobs"].click()
             XCTAssertTrue(review.waitForNonExistence(timeout: 5))
             app.windows.firstMatch.buttons["jobStatus"].click()
             XCTAssertTrue(review.waitForExistence(timeout: 5))
@@ -359,7 +386,7 @@ final class JobStatusUITests: XCTestCase {
         app.menuItems["全局限速"].firstMatch.hover()
         app.menuItems.matching(NSPredicate(format: "title BEGINSWITH '256'")).firstMatch.click()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "value BEGINSWITH '全局限速 256'")).firstMatch.waitForExistence(timeout: 5))
-        app.typeKey(.escape, modifierFlags: [])
+        app.windows.firstMatch.buttons["collapseJobs"].click()
         folder.doubleClick()
         XCTAssertTrue(window.staticTexts["此文件夹为空"].waitForExistence(timeout: 5))
         window.buttons["toggleSplitPane"].click()
@@ -451,7 +478,7 @@ final class JobStatusUITests: XCTestCase {
     func testMenuBarClearsMessagesInPlaceAndKeepsConflict() throws {
         try withWaitingCopy(arguments: ["--test-menu-bar"]) { app, _, state in
             let original = state.identifier
-            app.typeKey(.escape, modifierFlags: [])
+            app.windows.firstMatch.buttons["collapseJobs"].click()
             let badge = app.buttons["inboxButton"].firstMatch
             XCTAssertTrue(badge.wait(for: \.label, toEqual: "消息中心，1 条未读", timeout: 7))
             let item = app.statusItems.firstMatch
@@ -485,7 +512,7 @@ final class JobStatusUITests: XCTestCase {
     func testMenuBarOpensUnreadConflict() throws {
         try withWaitingCopy(arguments: ["--test-menu-bar"]) { app, _, state in
             let original = state.identifier
-            app.typeKey(.escape, modifierFlags: [])
+            app.windows.firstMatch.buttons["collapseJobs"].click()
             let item = app.statusItems.firstMatch
             XCTAssertTrue(item.waitForExistence(timeout: 8))
             item.click()
@@ -518,7 +545,7 @@ final class JobStatusUITests: XCTestCase {
             let job = state.identifier
             changeLimit(in: app, prefix: "1 MB")
             app.buttons["keepBoth.0"].click()
-            app.typeKey(.escape, modifierFlags: [])
+            app.windows.firstMatch.buttons["collapseJobs"].click()
             XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
             XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
             try Data("changed".utf8).write(to: fixture.directory.appending(path: "Draft.txt"), options: .atomic)
@@ -535,7 +562,6 @@ final class JobStatusUITests: XCTestCase {
     }
 
     private func closeBrowser(_ app: XCUIApplication) {
-        if app.popovers.firstMatch.exists { app.typeKey(.escape, modifierFlags: []) }
         let window = app.windows.containing(.button, identifier: "toggleSplitPane").firstMatch
         window.buttons[XCUIIdentifierCloseWindow].click()
         XCTAssertTrue(window.waitForNonExistence(timeout: 5))
@@ -544,18 +570,18 @@ final class JobStatusUITests: XCTestCase {
 
     private func changeLimit(in app: XCUIApplication, prefix: String) {
         let settings = app.descendants(matching: .any)["queueSettings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), "设置限速 \(prefix) 时没有队列菜单")
         settings.click()
         app.menuItems["全局限速"].firstMatch.hover()
         let choice = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", prefix)).firstMatch
-        XCTAssertTrue(choice.waitForExistence(timeout: 5))
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), "没有限速选项 \(prefix)")
         choice.click()
     }
 
     func testInboxReadFilterAndClearLeaveConflictActionable() throws {
         try withWaitingCopy { app, fixture, state in
             let job = state.identifier
-            app.typeKey(.escape, modifierFlags: [])
+            app.windows.firstMatch.buttons["collapseJobs"].click()
             let button = app.buttons["inboxButton"].firstMatch
             XCTAssertTrue(button.wait(for: \.label, toEqual: "消息中心，1 条未读", timeout: 7), app.debugDescription)
             button.click()
@@ -613,11 +639,12 @@ final class JobStatusUITests: XCTestCase {
         try contents.write(to: fixture.directory.appending(path: "Draft.txt"))
         try Data("old".utf8).write(to: archive.appending(path: "Draft.txt"))
         try fixture.start()
-        let app = fixture.launch(arguments: arguments)
+        let app = fixture.launch(arguments: arguments + ["-FolioTestWindowSizes"])
         defer { app.terminate() }
         let window = app.windows.firstMatch
         let folder = window.outlineRows.staticTexts["Archive"]
         XCTAssertTrue(folder.waitForExistence(timeout: 7))
+        if window.frame.width < 720 { resizeWindow(window, toWidth: 720) }
         folder.doubleClick()
         XCTAssertTrue(folder.waitForNonExistence(timeout: 5))
         window.buttons["toggleSplitPane"].click()
@@ -647,6 +674,7 @@ final class JobStatusUITests: XCTestCase {
         status.click()
         XCTAssertTrue(app.buttons[additional.isEmpty ? "keepBoth.0" : "reviewConflicts"].waitForExistence(timeout: 7), app.debugDescription)
         let state = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'jobState.'")).firstMatch
+        XCTAssertLessThan(status.frame.width, 28)
         XCTAssertEqual(state.value as? String, "等待决定")
         if additional.isEmpty { XCTAssertTrue(app.buttons["skipConflict.0"].isEnabled) }
         try check(app, fixture, state)
@@ -661,7 +689,7 @@ final class JobStatusUITests: XCTestCase {
 
     private func capturePanel(_ app: XCUIApplication, _ name: String, task: String = "T073") {
         let frame = app.windows.firstMatch.frame
-        let panel = app.popovers.firstMatch
+        let panel = app.sheets.firstMatch.exists ? app.sheets.firstMatch : app.windows.firstMatch.jobDock
         let shot = XCTAttachment(screenshot: panel.exists ? panel.screenshot() : XCUIScreen.main.screenshot())
         shot.name = "\(task) \(name)（\(Int(frame.width)) × \(Int(frame.height)) pt）"
         shot.lifetime = .keepAlways

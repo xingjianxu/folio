@@ -37,7 +37,7 @@ final class FileClipboardUITests: XCTestCase {
         }
         XCTAssertFalse(files.fileExists(atPath: original.path))
         window.buttons["jobStatus"].click()
-        let panel = app.popovers.firstMatch
+        let panel = window.jobDock
         XCTAssertTrue(panel.staticTexts["移动"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(panel.staticTexts["复制"].exists)
         XCTAssertEqual(panel.staticTexts.matching(NSPredicate(format: "value == '已完成'")).count, 2)
@@ -67,7 +67,7 @@ final class FileClipboardUITests: XCTestCase {
         status.click()
         let skip = app.buttons["skipConflict.0"]
         XCTAssertTrue(skip.waitForExistence(timeout: 5))
-        captureWindow(app.popovers.firstMatch, named: "T090 外部文件 URL 等待冲突决定")
+        captureWindow(window.jobDock, named: "T090 外部文件 URL 等待冲突决定")
         skip.click()
         XCTAssertTrue(skip.waitForNonExistence(timeout: 5))
         XCTAssertEqual(try Data(contentsOf: existing), Data("old".utf8))
