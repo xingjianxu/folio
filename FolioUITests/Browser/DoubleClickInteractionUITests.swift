@@ -3,6 +3,34 @@ import XCTest
 
 @MainActor
 final class DoubleClickInteractionUITests: XCTestCase {
+    func testRapidDoubleClicksEnterNestedFolders() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.directory.appending(path: "First/Inner/Third")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data().write(to: folder.appending(path: "Last.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows
+        let first = rows.staticTexts["First"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        let point = window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: first.frame.midX - window.frame.minX, dy: first.frame.midY - window.frame.minY)
+        )
+        for name in ["Inner", "Third", "Last.txt"] {
+            point.doubleClick()
+            XCTAssertTrue(rows.staticTexts[name].waitForExistence(timeout: 4), name)
+        }
+        point.click()
+        let document = rows.containing(.staticText, identifier: "Last.txt").firstMatch
+        XCTAssertTrue(document.isSelected)
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     func testFirstDoubleClickActivatesAnotherWindowAndEntersItsFolder() throws {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()

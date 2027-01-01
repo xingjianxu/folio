@@ -18,6 +18,79 @@ struct DoubleClickTests {
         return outline
     }
 
+    private func outline(in view: NSView) -> BrowserOutline? {
+        (view as? BrowserOutline) ?? view.subviews.lazy.compactMap { self.outline(in: $0) }.first
+    }
+
+    @Test func rapidDoubleClicksAtSamePointEnterSuccessiveFolders() async throws {
+        try await LocalBrowserFixture.withBrowser(files: []) { browser, root in
+            try FileManager.default.createDirectory(at: root.appending(path: "subfolder/Inner/Third"),
+                                                    withIntermediateDirectories: true)
+            let frame = NSRect(x: 0, y: 0, width: 640, height: 380)
+            let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+            let host = NSHostingView(rootView: BrowserFileList(browser: browser, items: browser.visibleItems))
+            window.contentView = host
+            defer { window.contentView = nil }
+            host.layoutSubtreeIfNeeded()
+            let list = try #require(outline(in: host))
+            let point = list.convert(NSPoint(x: 100, y: list.rect(ofRow: 0).midY), to: nil)
+            try #require(list.containsFilePoint(point))
+            // An offscreen window receives the real local mouse monitor, but
+            // does not track clicks. Supply the native doubleAction after each pair.
+            @MainActor func click(_ count: Int) throws {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = try #require(NSEvent.mouseEvent(
+                        with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: count, clickCount: count, pressure: 1
+                    ))
+                    NSApp.sendEvent(event)
+                }
+            }
+            for (index, name) in ["subfolder", "Inner", "Third"].enumerated() {
+                let folder = try #require(list.source?.item(at: 0))
+                try #require(folder.name == name)
+                let count = 2 * index + 1
+                try click(count)
+                #expect(browser.requestID == nil)
+                try click(count + 1)
+                list.finishDoubleClick(at: 0, clickCount: count + 1)
+                try #require(browser.requestID != nil, "No navigation to \(name)")
+                await browser.loadPending()
+                try #require(browser.currentLocation == folder.destination)
+                host.rootView = BrowserFileList(browser: browser, items: browser.visibleItems)
+                host.layoutSubtreeIfNeeded()
+            }
+        }
+    }
+
+    @Test func continuedClicksNeverOpenAnotherFileOrReuseAnEarlierPress() async throws {
+        try await LocalBrowserFixture.withBrowser(files: ["B.txt"]) { browser, root in
+            let list = outline(browser)
+            let row = try #require(browser.visibleItems.firstIndex { $0.name == "B.txt" })
+            let handler = BrowserOpenTests.Handler()
+            let opener = BrowserOpen(handler: handler)
+
+            list.prepareClick(at: row, clickCount: 3)
+            try Data().write(to: root.appending(path: "A.txt"))
+            browser.retryLoad()
+            await browser.loadPending()
+            list.update(table(browser))
+            try #require(list.source?.item(at: row)?.name == "A.txt")
+            await list.finishDoubleClick(at: row, clickCount: 4, using: opener)?.value
+            #expect(handler.calls.isEmpty)
+
+            // A missed pair must consume the old press, even on the same file.
+            list.prepareClick(at: row, clickCount: 5)
+            await list.finishDoubleClick(at: row, clickCount: 8, using: opener)?.value
+            await list.finishDoubleClick(at: row, clickCount: 6, using: opener)?.value
+            #expect(handler.calls.isEmpty)
+
+            list.prepareClick(at: row, clickCount: 9)
+            await list.finishDoubleClick(at: row, clickCount: 10, using: opener)?.value
+            #expect(handler.calls.map { $0.0 } == [root.appending(path: "A.txt")])
+        }
+    }
+
     @Test func missingFirstClickCannotOpenEvenASelectedRow() async throws {
         try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, _ in
             let row = try #require(browser.visibleItems.firstIndex { $0.kind == .file })
@@ -106,9 +179,6 @@ struct DoubleClickTests {
                 newWindow.contentView = nil
             }
             host.layoutSubtreeIfNeeded()
-            @MainActor func outline(in view: NSView) -> BrowserOutline? {
-                (view as? BrowserOutline) ?? view.subviews.lazy.compactMap { outline(in: $0) }.first
-            }
             let list = try #require(outline(in: host))
 
             let handler = BrowserOpenTests.Handler()
