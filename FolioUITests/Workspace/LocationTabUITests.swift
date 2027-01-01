@@ -2,6 +2,45 @@ import XCTest
 
 final class LocationTabUITests: XCTestCase {
     @MainActor
+    func testLastLocationTabClosesWindowFromKeyboardAndMenus() {
+        continueAfterFailure = false
+        let app = launchFolio()
+        let windows = app.windows.containing(.button, identifier: "newLocationTab")
+        let window = windows.firstMatch
+        let notes = window.outlineRows.staticTexts["Notes.md"]
+        let tab = window.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'locationTab.' AND NOT identifier BEGINSWITH 'locationTab.close.'"
+        )).firstMatch
+        let title = "关闭当前标签页"
+        for entry in ["快捷键", "文件菜单", "右键菜单", "命令中心"] {
+            XCTAssertTrue(notes.waitForExistence(timeout: 5), "打开主窗口后才能验证\(entry)")
+            notes.click()
+            switch entry {
+            case "快捷键":
+                app.typeKey("w", modifierFlags: .command)
+            case "文件菜单":
+                app.menuBars.menuBarItems["File"].click()
+                app.menuBars.menuItems[title].click()
+            case "右键菜单":
+                tab.rightClick()
+                window.menuItems["关闭标签页"].click()
+            default:
+                app.typeKey("k", modifierFlags: .command)
+                let panel = app.windows["commandCenter"]
+                let query = panel.textFields["commandQuery"]
+                XCTAssertTrue(query.waitForExistence(timeout: 4), "⌘K 应打开命令中心")
+                app.typeText(">" + title)
+                let closeTab = panel.buttons[title]
+                XCTAssertTrue(closeTab.waitForExistence(timeout: 4), "命令中心应列出关闭当前标签页，\(panel.debugDescription)")
+                closeTab.click()
+            }
+            XCTAssertTrue(window.waitForNonExistence(timeout: 5), entry)
+            XCTAssertNotEqual(app.state, .notRunning)
+            if entry != "命令中心" { app.typeKey("n", modifierFlags: .command) }
+        }
+    }
+
+    @MainActor
     func testReopenBackgroundTabRestoresScrolledList() throws {
         try checkScrolledTab(filtered: false)
     }
@@ -131,6 +170,7 @@ final class LocationTabUITests: XCTestCase {
         XCTAssertEqual(first.label, second.label)
         XCTAssertEqual(second.value as? String, "已选中")
         let closeFirst = first.identifier.replacingOccurrences(of: "locationTab.", with: "locationTab.close.")
+        let closeSecond = second.identifier.replacingOccurrences(of: "locationTab.", with: "locationTab.close.")
         captureWindow(window, named: "T015 同名标签页")
 
         window.buttons["sidebar.cover"].click()
@@ -158,7 +198,7 @@ final class LocationTabUITests: XCTestCase {
         XCTAssertEqual(first.frame, originalFrame)
         window.buttons[closeFirst].click()
         XCTAssertEqual(tabs.count, 1)
-        XCTAssertFalse(window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'locationTab.close.'")).firstMatch.exists)
+        XCTAssertTrue(window.buttons[closeSecond].exists)
         XCTAssertTrue(add.exists)
         XCTAssertTrue(window.buttons["breadcrumb.cover"].exists)
         XCTAssertTrue(cover.exists)
@@ -166,9 +206,12 @@ final class LocationTabUITests: XCTestCase {
 
         add.click()
         XCTAssertTrue(window.buttons["breadcrumb.root"].waitForExistence(timeout: 3))
-        let closeSecond = second.identifier.replacingOccurrences(of: "locationTab.", with: "locationTab.close.")
-        window.buttons[closeSecond].click()
+        let closeNew = tabs.element(boundBy: 1).identifier.replacingOccurrences(of: "locationTab.", with: "locationTab.close.")
+        window.buttons[closeNew].click()
         XCTAssertTrue(cover.waitForExistence(timeout: 3))
         XCTAssertEqual(tabs.count, 1)
+        let last = tabs.firstMatch.identifier.replacingOccurrences(of: "locationTab.", with: "locationTab.close.")
+        window.buttons[last].click()
+        XCTAssertTrue(window.waitForNonExistence(timeout: 5))
     }
 }

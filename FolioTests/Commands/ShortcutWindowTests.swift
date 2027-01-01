@@ -40,7 +40,7 @@ struct ShortcutWindowTests {
         return context
     }
 
-    @Test func closeOnlyActiveLocationAndNeverEscalate() throws {
+    @Test func closeTabClosesTheWindowOnlyWhenItIsTheSoleBrowserTab() throws {
         let session = WindowSession()
         let workspace = session.workspace
         let left = workspace.activePane
@@ -61,14 +61,21 @@ struct ShortcutWindowTests {
         right.togglePin(first.id)
         #expect(!press("⌘W"))
         #expect(actions.isEmpty)
-        #expect(press("⇧⌘W"))
+        #expect(press("⌘Q"))
         #expect(actions == [.closeWindow])
         #expect(session.workspace === workspace)
         #expect(workspace.layout.panes.count == 2)
         #expect(left.tabs.count == 2)
+        #expect(press("⇧⌘W"))
+        #expect(workspace.layout.panes.count == 1)
+        #expect(press("⌘W"))
+        #expect(left.tabs.count == 1 && left.closedTabs.count == 1)
+        #expect(press("⌘W"))
+        #expect(actions == [.closeWindow, .closeWindow])
+        #expect(left.tabs.count == 1 && left.closedTabs.count == 1)
     }
 
-    @Test func pinnedConfirmationCannotCloseAnotherTabOrTheLastTab() {
+    @Test func pinnedConfirmationRequiresItsOriginalTabAndCloseScope() {
         let session = WindowSession()
         let pane = session.workspace.activePane
         let first = pane.selectedTab
@@ -87,8 +94,21 @@ struct ShortcutWindowTests {
         valid.confirm(in: context(session))
         #expect(pane.selectedTab === first)
         pane.togglePin(first.id)
-        ShortcutRequest(action: .closeTab, pane: pane).confirm(in: context(session))
-        #expect(pane.tabs.count == 1 && first.isPinned)
+        var actions: [WindowAction] = []
+        let closing = context(session) { actions.append($0) }
+        let last = ShortcutRequest(action: .closeTab, pane: pane)
+        #expect(last.closesWindow)
+        let extra = pane.addTab()
+        pane.selectTab(first.id)
+        last.confirm(in: closing)
+        #expect(actions.isEmpty && pane.tabs.count == 2)
+        let closeTabOnly = ShortcutRequest(action: .closeTab, pane: pane)
+        pane.closeTab(extra.id)
+        closeTabOnly.confirm(in: closing)
+        #expect(actions.isEmpty && pane.tabs.count == 1)
+        last.confirm(in: closing)
+        #expect(actions == [.closeWindow])
+        #expect(pane.selectedTab === first && first.isPinned)
     }
 
     @Test func targetIdentitySurvivesRenameAndRejectsReplacement() throws {

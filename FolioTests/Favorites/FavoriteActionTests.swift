@@ -14,7 +14,7 @@ struct FavoriteActionTests {
             var context = CommandContext(layout: layout, presentation: CommandPresentation())
             context.window = ShortcutWindow(session: session, favorites: FavoritePresentation(), favoriteStore: store) { _ in }
             let destination = try #require(context.window?.favoriteDestination)
-            let strip = TabStrip(list: pane, title: { _ in "" }, identifier: "test") { _ in EmptyView() }
+            let strip = TabStrip(list: pane, layout: layout, title: { _ in "" }, identifier: "test") { _ in EmptyView() }
             let tab = pane.selectedTab
             let note = try #require(browser.visibleItems.first { $0.name == "Note.txt" })
             let folder = try #require(browser.visibleItems.first { $0.name == "subfolder" })
@@ -86,7 +86,7 @@ struct FavoriteActionTests {
             pane.selectTab(active.id)
             var context = CommandContext(layout: layout, presentation: CommandPresentation())
             context.window = ShortcutWindow(session: session, favorites: FavoritePresentation(), favoriteStore: store) { _ in }
-            let strip = TabStrip(list: pane, title: { _ in "" }, identifier: "test") { _ in EmptyView() }
+            let strip = TabStrip(list: pane, layout: layout, title: { _ in "" }, identifier: "test") { _ in EmptyView() }
             let actions = strip.actions(for: other, destination: context.window?.favoriteDestination,
                                         shortcuts: MenuShortcuts(context: context, profile: .init()))
             let item = try #require(actions.items(.favorite).first)

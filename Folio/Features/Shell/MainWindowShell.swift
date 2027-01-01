@@ -318,7 +318,7 @@ struct MainWindowShell: View {
             #if os(macOS)
             case .newWindow:
                 openWindow(id: MainWindowScene.id, value: MainWindowPolicy.shared.windowToOpen())
-            case .closeWindow: NSApp.keyWindow?.performClose(nil)
+            case .closeWindow: window?.close()
             case .networkConnections:
                 FolioContext.shared.network.showSettings = true
                 openSettings()

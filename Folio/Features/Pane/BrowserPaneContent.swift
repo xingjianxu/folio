@@ -30,6 +30,7 @@ struct BrowserPaneContent: View {
                 }
                 TabStrip(
                     list: pane,
+                    layout: layout,
                     title: { $0.browser.tabTitle ?? "无法读取目录" },
                     identifier: "locationTab",
                     fileStyle: theme.fileTabStyle,
