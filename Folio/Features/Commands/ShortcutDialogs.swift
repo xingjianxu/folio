@@ -13,6 +13,7 @@ struct ShortcutRequest: Identifiable {
     private let selection: Set<BrowserItem.ID>
     private let location: BrowserLocation?
     let name: String
+    let closesWindow: Bool
 
     init(action: WindowAction, pane: PaneState) {
         self.action = action
@@ -21,6 +22,7 @@ struct ShortcutRequest: Identifiable {
         selection = pane.browser.selectedIDs
         location = pane.browser.currentLocation
         name = pane.browser.tabTitle ?? "当前位置"
+        closesWindow = action == .closeTab && pane.tabs.count == 1
     }
 
     func current(in context: CommandContext) -> PaneState? {
@@ -32,8 +34,10 @@ struct ShortcutRequest: Identifiable {
     }
 
     func confirm(in context: CommandContext) {
-        guard action == .closeTab else { return }
-        current(in: context)?.confirmPinnedClose(tabID)
+        guard action == .closeTab, let pane = current(in: context),
+              closesWindow == (pane.tabs.count == 1),
+              let layout = context.layout, let window = context.window else { return }
+        layout.closeTab(pane.selectedTab, in: pane, confirmingPinned: true) { window.present(.closeWindow) }
     }
 }
 
@@ -51,7 +55,16 @@ struct ShortcutDialogs: ViewModifier {
         content
             .alert("关闭固定标签页“\(request?.name ?? "")”？", isPresented: presented(.closeTab), presenting: request) { item in
                 Button("取消", role: .cancel) {}
-                Button("关闭", role: .destructive) { item.confirm(in: context) }
+                Button("关闭", role: .destructive) {
+                    if item.closesWindow {
+                        // AppKit must finish dismissing the alert before it can close its window.
+                        DispatchQueue.main.async { item.confirm(in: context) }
+                    } else {
+                        item.confirm(in: context)
+                    }
+                }
+            } message: { item in
+                if item.closesWindow { Text("关闭最后一个标签页也会关闭当前窗口。") }
             }
             .alert("新建标签页组", isPresented: presented(.createGroup), presenting: request) { item in
                 TextField("名称", text: $name)

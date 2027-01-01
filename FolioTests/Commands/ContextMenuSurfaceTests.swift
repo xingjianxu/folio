@@ -16,14 +16,14 @@ struct ContextMenuSurfaceTests {
         let pane = layout.activePane
         let first = pane.selectedTab
         let second = pane.addTab()
-        let strip = TabStrip(list: pane, title: { _ in "" }, identifier: "test") { _ in EmptyView() }
-        func close(_ item: LocationTab, in owner: WindowSession) throws -> MenuShortcut? {
+        let strip = TabStrip(list: pane, layout: session.workspace.layout, title: { _ in "" }, identifier: "test") { _ in EmptyView() }
+        func close(_ item: LocationTab, in owner: WindowSession) throws -> ContextMenuButtons.Item {
             let menu = strip.actions(for: item, shortcuts: try shortcuts(owner))
-            return try #require(menu.items(.close).first).shortcut
+            return try #require(menu.items(.close).first)
         }
-        #expect(try close(first, in: session) == nil)
-        #expect(try close(second, in: session) == .single(KeyboardShortcut("w")))
-        #expect(try close(second, in: WindowSession()) == nil)
+        #expect(try close(first, in: session).shortcut == nil)
+        #expect(try close(second, in: session).shortcut == .single(KeyboardShortcut("w")))
+        #expect(try close(second, in: WindowSession()).shortcut == nil)
         var profile = SettingsProfile()
         let key = KeyboardShortcut("j", modifiers: [.option, .command])
         try profile.set(.shortcuts(.init(rows: [.init(.window(.closeTab), [key])])), for: .shortcuts)
@@ -32,14 +32,24 @@ struct ContextMenuSurfaceTests {
         try profile.set(.flag(false), for: .menuShortcuts)
         let hidden = MenuShortcuts(context: remapped.context, profile: profile)
         #expect(strip.actions(for: second, shortcuts: hidden).items(.close).first?.shortcut == nil)
-        layout.split(pane, along: .horizontal)
-        #expect(try close(second, in: session) == nil)
+        let otherPane = try #require(layout.split(pane, along: .horizontal))
+        #expect(try close(second, in: session).shortcut == nil)
         layout.activate(pane)
         pane.togglePin(second.id)
-        #expect(try close(second, in: session) == nil)
+        #expect(try close(second, in: session).shortcut == nil)
         pane.selectTab(first.id)
-        #expect(try close(first, in: session) == .single(KeyboardShortcut("w")))
-        #expect(pane.tabs.count == 2)
+        #expect(try close(first, in: session).shortcut == .single(KeyboardShortcut("w")))
+        pane.closeTab(first.id)
+        let splitClose = try close(second, in: session)
+        #expect(!splitClose.enabled && splitClose.shortcut == nil)
+        pane.togglePin(second.id)
+        #expect(try !close(second, in: session).enabled)
+        layout.close(otherPane)
+        let lastClose = try close(second, in: session)
+        #expect(lastClose.enabled && lastClose.shortcut == .single(KeyboardShortcut("w")))
+        let rebound = strip.actions(for: second, shortcuts: remapped).items(.close).first
+        #expect(rebound?.shortcut == .single(key))
+        #expect(strip.actions(for: second, shortcuts: hidden).items(.close).first?.shortcut == nil)
     }
 
     @Test func tabGroupShortcutUsesOnlyAnExplicitMatchingTarget() throws {
@@ -49,7 +59,7 @@ struct ContextMenuSurfaceTests {
         pane.createGroup(named: "A", for: first.id)
         let group = try #require(first.group)
         let second = pane.addTab()
-        let strip = TabStrip(list: pane, title: { _ in "" }, identifier: "test") { _ in EmptyView() }
+        let strip = TabStrip(list: pane, layout: session.workspace.layout, title: { _ in "" }, identifier: "test") { _ in EmptyView() }
         let key = KeyboardShortcut("j", modifiers: [.option, .command])
         let chord = ShortcutBinding(.window(.group, group.id.uuidString), [key, .init("r", modifiers: [])])
         let store = SettingsStore(url: nil)

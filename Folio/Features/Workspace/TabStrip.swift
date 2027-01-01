@@ -69,6 +69,7 @@ private struct TabBounds: PreferenceKey {
 
 struct TabStrip<Icon: View>: View {
     let list: PaneState
+    let layout: PaneLayout
     let title: (LocationTab) -> String
     let identifier: String
     var fileStyle: FolioTheme.FileTabStyle = .integrated
@@ -83,7 +84,6 @@ struct TabStrip<Icon: View>: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.folioTheme) private var theme
-    @Environment(PaneLayout.self) private var layout: PaneLayout?
     @State private var bounds: [UUID: CGRect] = [:]
     @Environment(\.tabWindow) private var window
     @Environment(\.controlActiveState) private var activation
@@ -102,7 +102,15 @@ struct TabStrip<Icon: View>: View {
 
     private var active: Bool {
         if activation == .inactive { return false }
-        return layout == nil || layout?.activePane === list
+        return layout.activePane === list
+    }
+
+    private func canClose(_ item: LocationTab) -> Bool {
+        !item.isPinned && layout.canCloseTab(in: list)
+    }
+
+    private func close(_ item: LocationTab) {
+        layout.closeTab(item, in: list) { window?.close() }
     }
 
     private let stripHeight: CGFloat = 28
@@ -137,15 +145,17 @@ struct TabStrip<Icon: View>: View {
                 let hit = tabAt(x)
                 switch action {
                 case .middle:
-                    guard let hit, !hit.isPinned, list.tabs.count > 1 else { return false }
-                    list.closeTab(hit.id)
+                    guard let hit, canClose(hit) else { return false }
+                    layout.activate(list)
+                    close(hit)
+                    return true
                 case .doubleClick:
                     guard hit == nil, !bounds.isEmpty else { return false }
                     list.addTab()
                 case let .switchTab(step): list.stepTab(by: step)
                 default: return false
                 }
-                layout?.activate(list)
+                layout.activate(list)
                 return true
             }
         }
@@ -235,8 +245,7 @@ struct TabStrip<Icon: View>: View {
                     list.setGroup(nil, for: item.id)
                 }]
             case .close:
-                return [.init(action.title, enabled: !item.isPinned && list.tabs.count > 1,
-                              shortcut: hint(.closeTab)) { list.closeTab(item.id) }]
+                return [.init(action.title, enabled: canClose(item), shortcut: hint(.closeTab)) { close(item) }]
             default: return []
             }
         }
@@ -245,11 +254,11 @@ struct TabStrip<Icon: View>: View {
     private func tab(_ item: LocationTab, width: CGFloat, hovered: Bool) -> some View {
         let selected = item === SpringNavigation.shared.displayedTab(in: list)
         let name = title(item)
-        let canClose = !item.isPinned && list.tabs.count > 1
+        let canClose = canClose(item)
         let showClose = selected || hovered
         return HStack(spacing: FolioVisualStyle.Spacing.small) {
             Button {
-                layout?.activate(list)
+                layout.activate(list)
                 list.selectTab(item.id)
             } label: {
                 HStack(spacing: FolioVisualStyle.Spacing.small) {
@@ -276,14 +285,14 @@ struct TabStrip<Icon: View>: View {
                 .compactMap { $0 }.joined(separator: "，"))
             .accessibilityActions {
                 if canClose && !showClose {
-                    Button("关闭\(name)") { list.closeTab(item.id) }
+                    Button("关闭\(name)") { close(item) }
                 }
             }
 
             if canClose {
                 // Reserve the hit area so revealing the button never shifts the title.
                 if showClose {
-                    Button { list.closeTab(item.id) } label: {
+                    Button { close(item) } label: {
                         Label("关闭\(name)", systemImage: "xmark")
                             .labelStyle(.iconOnly)
                             .font(.caption)
@@ -291,7 +300,8 @@ struct TabStrip<Icon: View>: View {
                             .frame(width: 20, height: 20)
                             .contentShape(Rectangle())
                     }
-                    .help(selected ? SettingsStore.shared.active.hint("关闭标签页", for: .window(.closeTab)) : "关闭标签页")
+                    .help(active && list.selectedTab === item
+                          ? SettingsStore.shared.active.hint("关闭标签页", for: .window(.closeTab)) : "关闭标签页")
                     .accessibilityIdentifier("\(identifier).close.\(item.id)")
                 } else {
                     Color.clear.frame(width: 20, height: 20)

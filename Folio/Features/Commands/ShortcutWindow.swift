@@ -179,7 +179,7 @@ struct ShortcutWindow {
             let rows = FolioTheme(SettingsStore.shared.active).listRows
             return context.displayedList.viewKind == .list && rows.zoom(by: browser.rowZoom + (action == .zoomIn ? 1 : -1)) != rows.zoom(by: browser.rowZoom)
         case .resetZoom: return browser.rowZoom != 0
-        case .closeTab: return pane.tabs.count > 1
+        case .closeTab: return layout.canCloseTab(in: pane)
         case .reopenClosedTab: return pane.canReopenClosedTab
         case .previousTab: return pane.tabs.first !== pane.selectedTab
         case .nextTab: return pane.tabs.last !== pane.selectedTab
@@ -249,7 +249,8 @@ struct ShortcutWindow {
             browser.performArchive(action, layout: layout, shelf: context.presentation?.shelf)
         case .newTab: pane.addTab()
         case .closeTab:
-            if tab.isPinned { present(.closeTab) } else { pane.closeTab(tab.id) }
+            if tab.isPinned { present(.closeTab) }
+            else { layout.closeTab(tab, in: pane) { present(.closeWindow) } }
         case .reopenClosedTab: pane.reopenClosedTab()
         case .previousTab: pane.stepTab(by: -1)
         case .nextTab: pane.stepTab(by: 1)

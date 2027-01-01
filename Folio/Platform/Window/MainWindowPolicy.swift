@@ -20,6 +20,8 @@ struct WindowSheetObserver: NSViewRepresentable {
 struct TabWindow {
     let id: UUID
     let policy: MainWindowPolicy
+
+    @MainActor func close() { policy.closeWindow(id) }
 }
 
 extension EnvironmentValues {
@@ -87,6 +89,10 @@ final class MainWindowPolicy {
 
     func attach(_ window: NSWindow, to id: UUID) {
         nativeWindows[id] = WindowReference(window: window)
+    }
+
+    func closeWindow(_ id: UUID) {
+        nativeWindows[id]?.window?.performClose(nil)
     }
 
     func toggleVisibility() {

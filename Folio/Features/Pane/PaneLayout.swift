@@ -118,6 +118,23 @@ final class PaneLayout {
         root = tree
     }
 
+    func canCloseTab(in pane: PaneState) -> Bool {
+        let browsers = panes
+        return browsers.contains { $0 === pane } && (pane.tabs.count > 1 || browsers.count == 1)
+    }
+
+    func closeTab(_ tab: LocationTab, in pane: PaneState, confirmingPinned: Bool = false, closeWindow: () -> Void) {
+        guard canCloseTab(in: pane), pane.tabs.contains(where: { $0 === tab }),
+              tab.isPinned == confirmingPinned else { return }
+        if pane.tabs.count == 1 {
+            closeWindow()
+        } else if confirmingPinned {
+            pane.confirmPinnedClose(tab.id)
+        } else {
+            pane.closeTab(tab.id)
+        }
+    }
+
     func close(_ pane: PaneState) {
         let browsers = panes
         guard browsers.count > 1, let index = browsers.firstIndex(where: { $0 === pane }),

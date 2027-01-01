@@ -67,8 +67,16 @@ struct PointerInputTests {
         origin.navigate(to: SampleDirectorySource.album)
         origin.select(["album-project"])
         let frame = NSRect(x: 0, y: 0, width: 720, height: 480)
-        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-        let content = NSHostingView(rootView: BrowserPaneContent(pane: pane, layout: layout).environment(layout))
+        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let closeDelegate = WindowCloseDelegate()
+        window.delegate = closeDelegate
+        let policy = MainWindowPolicy(defaults: nil)
+        let owner = TabWindow(id: UUID(), policy: policy)
+        policy.opened(owner.id)
+        policy.attach(window, to: owner.id)
+        let content = NSHostingView(rootView: BrowserPaneContent(pane: pane, layout: layout)
+            .environment(layout)
+            .environment(\.tabWindow, owner))
         let container = try #require(window.contentView)
         content.frame = container.bounds
         container.addSubview(content)
@@ -145,5 +153,19 @@ struct PointerInputTests {
         #expect(pane.tabs.count == 1)
         #expect(pane.browser === origin)
         #expect(origin.selectedIDs == ["album-project"])
+        #expect(closeDelegate.requests == 0)
+        await settle()
+        #expect(try send(2, at: firstTab))
+        #expect(closeDelegate.requests == 1)
+        #expect(pane.tabs.count == 1 && pane.closedTabs.count == 1)
+    }
+
+    private final class WindowCloseDelegate: NSObject, NSWindowDelegate {
+        private(set) var requests = 0
+
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            requests += 1
+            return false
+        }
     }
 }
