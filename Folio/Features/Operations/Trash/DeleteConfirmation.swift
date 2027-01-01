@@ -7,6 +7,7 @@ final class DeleteConfirmation: Identifiable {
     private let batch: FileOperationBatch
     let trash: [BrowserItem]
     let permanent: [BrowserItem]
+    let permanently: Bool
     var includePermanent = false
 
     enum Phase { case preparing, ready, submitting, failed }
@@ -24,26 +25,31 @@ final class DeleteConfirmation: Identifiable {
         return FileOperationBatch(selection, in: browser).roots.allSatisfy { $0.resource?.capabilities.delete == true }
     }
 
-    static func begin(in browser: BrowserState) {
+    static func begin(in browser: BrowserState, permanently: Bool = false) {
         guard isAvailable(in: browser), let location = browser.currentLocation else { return }
-        browser.deletion = DeleteConfirmation(location: location, batch: FileOperationBatch(browser.selectedItems, in: browser))
+        browser.deletion = DeleteConfirmation(location: location,
+                                              batch: FileOperationBatch(browser.selectedItems, in: browser),
+                                              permanently: permanently)
     }
 
-    private init(location: BrowserLocation, batch: FileOperationBatch) {
+    private init(location: BrowserLocation, batch: FileOperationBatch, permanently: Bool) {
         self.location = location
         self.batch = batch
-        trash = batch.roots.filter(\.canMoveToTrash)
-        permanent = batch.roots.filter { !$0.canMoveToTrash }
+        self.permanently = permanently
+        trash = permanently ? [] : batch.roots.filter(\.canMoveToTrash)
+        permanent = permanently ? batch.roots : batch.roots.filter { !$0.canMoveToTrash }
     }
 
+    private var willDeletePermanently: Bool { permanently || includePermanent }
+
     var canConfirm: Bool {
-        phase == .ready && (!trash.isEmpty || includePermanent && pending != nil)
+        phase == .ready && (!trash.isEmpty || willDeletePermanently && pending != nil)
     }
 
     var confirmTitle: String {
         var actions: [String] = []
         if !trash.isEmpty { actions.append("移入废纸篓 \(trash.count) 项") }
-        if trash.isEmpty || includePermanent { actions.append("永久删除 \(permanent.count) 项") }
+        if trash.isEmpty || willDeletePermanently { actions.append("永久删除 \(permanent.count) 项") }
         return actions.joined(separator: "，")
     }
 
@@ -111,7 +117,7 @@ final class DeleteConfirmation: Identifiable {
     func confirm(in browser: BrowserState, using actions: FileOperations?) async {
         guard browser.deletion === self, canConfirm else { return }
         guard matches(in: browser) else { return invalidate() }
-        let deletePermanently = includePermanent
+        let deletePermanently = willDeletePermanently
         phase = .submitting
         defer {
             pending?.cancel()

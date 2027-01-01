@@ -329,6 +329,7 @@ struct FileMenu {
         case .copyName, .copyAs:
             guard let selection else { return [] }
             return copyItems(action, selection: selection)
+        case .delete: return deleteItems()
         case .collect where context.presentation?.shelf == nil: return []
         default: break
         }
@@ -336,7 +337,6 @@ struct FileMenu {
         let label = command.result(in: context.layout)
         let title = switch command {
         case .open where target.menuScope == .directory: "打开文件夹"
-        case .delete: target.deletionTitle
         case .toggleHiddenItems: action.title
         case .name, .transfer: label.title + "…"
         default: label.title
@@ -347,6 +347,22 @@ struct FileMenu {
         item.image = NSImage(systemSymbolName: label.symbol, accessibilityDescription: nil)
         if action == .hiddenItems { item.state = browser.showsHiddenItems ? .on : .off }
         return [item]
+    }
+
+    private func deleteItems() -> [NSMenuItem] {
+        func item(_ command: BrowserCommand, title: String) -> ActionItem {
+            let item = ActionItem(title, enabled: target.allows(command)) { target.perform(command) }
+            if item.isEnabled, let shortcut = hint(for: command) {
+                item.applyShortcut(.sequence(shortcut.title))
+            }
+            let symbol = command.result(in: target.context.layout).symbol
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            return item
+        }
+        let normal = item(.delete, title: target.deletionTitle)
+        let permanent = item(.permanentDelete, title: "永久删除…")
+        permanent.useShiftAlternate(after: normal)
+        return [normal, permanent]
     }
 
     private func actionItem(_ title: String, _ command: BrowserCommand, enabled: Bool = true,

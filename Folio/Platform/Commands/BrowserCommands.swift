@@ -20,19 +20,51 @@ struct BrowserCommands: Commands {
 
     private func button(_ command: BrowserCommand) -> some View {
         let context = context
-        let title = command.result(in: context?.layout).title
-        let suffix = switch command {
-        case .name, .delete, .transfer, .commandCenter, .fullSearch, .history, .undoOperation: "…"
-        default: ""
+        let title = Self.title(for: command, in: context?.layout)
+        let replacesWithShift = command == .delete || command == .permanentDelete
+        let keyHint: String? = if replacesWithShift, let context {
+            MenuShortcuts(context: context, profile: SettingsStore.shared.active, showHints: true)?
+                .hint(for: command)?.title
+        } else {
+            nil
         }
-        return Button(title + suffix) {
+        return Button(title + (keyHint.map { "（\($0)）" } ?? "")) {
             // Also protect AppKit field editors and native panels outside the SwiftUI focus tree.
             guard let context, let window = NSApp.keyWindow, !window.isSheet, window.attachedSheet == nil,
                   !ShortcutInput.protectsInput(in: window) else { return }
             command.perform(in: context)
         }
-        .keyboardShortcut(context?.focus == .browser ? shortcut(for: command) : nil)
+        .keyboardShortcut(!replacesWithShift && context?.focus == .browser ? shortcut(for: command) : nil)
         .disabled(context.map(command.isAvailable) != true)
+    }
+
+    private static func title(for command: BrowserCommand, in layout: PaneLayout?) -> String {
+        let title = command.result(in: layout).title
+        switch command {
+        case .name, .delete, .permanentDelete, .transfer, .commandCenter, .fullSearch, .history, .undoOperation:
+            return title + "…"
+        default:
+            return title
+        }
+    }
+
+    static func prepareDeleteItems(in menu: NSMenu) {
+        if menu === NSApp.mainMenu {
+            for item in menu.items {
+                if let submenu = item.submenu { prepareDeleteItems(in: submenu) }
+            }
+            return
+        }
+        guard menu.supermenu === NSApp.mainMenu else { return }
+        let normalTitle = title(for: .delete, in: nil)
+        let alternateTitle = title(for: .permanentDelete, in: nil)
+        for (normal, alternate) in zip(menu.items, menu.items.dropFirst())
+        where normal.title.hasPrefix(normalTitle) && alternate.title.hasPrefix(alternateTitle) {
+            if !alternate.isAlternate {
+                alternate.useShiftAlternate(after: normal)
+            }
+            return
+        }
     }
 
     private func shortcut(for command: BrowserCommand) -> KeyboardShortcut? {
@@ -54,6 +86,7 @@ struct BrowserCommands: Commands {
             button(.name(.newClipboardFile))
             button(.name(.rename))
             button(.delete)
+            button(.permanentDelete)
             Divider()
             button(.transfer(.copy))
             button(.transfer(.move))

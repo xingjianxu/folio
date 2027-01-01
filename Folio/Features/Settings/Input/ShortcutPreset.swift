@@ -181,6 +181,29 @@ extension SettingsProfile {
 
     var shortcuts: [ShortcutBinding] { shortcutOverrides.activeRows }
 
+    // Automatic bindings are effective defaults. Leave explicit rows as the
+    // source of truth for settings, import/export and the assignment limit.
+    func automaticPermanentDeleteShortcuts(occupied: [KeyboardShortcut]) -> [ShortcutBinding] {
+        let overrides = shortcutOverrides
+        guard !overrides.rows.contains(where: { $0.command == .permanentDelete }) else { return [] }
+        var result: [ShortcutBinding] = []
+        for binding in overrides.activeRows where binding.command == .delete {
+            guard let last = binding.keys.last, !last.modifiers.contains(.shift) else { continue }
+            let shifted = KeyboardShortcut(last.key, modifiers: last.modifiers.union(.shift))
+            let keys = Array(binding.keys.dropLast()) + [shifted]
+            let alternate = ShortcutBinding(.permanentDelete, keys, scope: binding.scope)
+            guard ShortcutBinding.reserved(keys) == nil, !keys.contains(where: occupied.contains),
+                  !overrides.rows.contains(where: alternate.conflicts),
+                  !result.contains(where: alternate.conflicts) else { continue }
+            result.append(alternate)
+        }
+        return result
+    }
+
+    func effectiveShortcuts(occupied: [KeyboardShortcut]) -> [ShortcutBinding] {
+        shortcuts + automaticPermanentDeleteShortcuts(occupied: occupied)
+    }
+
     func shortcut(for command: BrowserCommand) -> KeyboardShortcut? {
         shortcutOverrides.browserBindings[command]?.first {
             $0.keys.count == 1 && $0.keys[0].modifiers.contains(.command)

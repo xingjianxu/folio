@@ -3,6 +3,50 @@ import XCTest
 
 @MainActor
 final class ShortcutPresetUITests: XCTestCase {
+    func testPermanentDeleteRebindingReplacesTheAutomaticShortcut() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        try Data("keep".utf8).write(to: fixture.directory.appending(path: "Keep.txt"))
+        try fixture.start(withTrashFixture: true)
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let file = window.outlineRows.staticTexts["Keep.txt"]
+        XCTAssertTrue(file.waitForExistence(timeout: 8))
+
+        let settings = openEditor(in: app)
+        let search = settings.textFields["shortcut-search"]
+        search.click()
+        search.typeText("permanentDelete")
+        let automatic = settings.buttons["edit-⇧⌘⌫-browser"]
+        XCTAssertTrue(automatic.waitForExistence(timeout: 5), settings.debugDescription)
+        automatic.click()
+        let input = app.textFields["shortcut-keys"]
+        XCTAssertTrue(input.waitForExistence(timeout: 4))
+        app.buttons["录制按键"].click()
+        app.typeKey(.delete, modifierFlags: [.control, .command])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(input.value as? String, "⌃⌘⌫")
+        app.buttons["apply-shortcut"].click()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(settings.buttons["edit-⌃⌘⌫-browser"].exists)
+        XCTAssertFalse(automatic.exists)
+
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 4))
+        file.click()
+        let confirm = app.buttons["confirmDelete"]
+        app.typeKey(.delete, modifierFlags: [.command, .shift])
+        XCTAssertFalse(confirm.exists)
+        app.typeKey(.delete, modifierFlags: [.control, .command])
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["永久删除 · 1 项，无法恢复"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(file.exists)
+    }
+
     func testRebindReopenClosedTabInExistingWindow() {
         continueAfterFailure = false
         let app = launchFolio()

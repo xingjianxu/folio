@@ -4,6 +4,9 @@ final class FolioApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.registerServicesMenuSendTypes([.fileURL], returnTypes: [])
+        for name in [NSMenu.didAddItemNotification, NSMenu.didChangeItemNotification, NSMenu.didBeginTrackingNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(prepareMenu(_:)), name: name, object: nil)
+        }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-FolioTestDarkContrast") {
             NSApp.appearance = NSAppearance(named: .accessibilityHighContrastDarkAqua)
@@ -33,6 +36,10 @@ final class FolioApplicationDelegate: NSObject, NSApplicationDelegate {
                 await context.information.startIndex()
             }
         }
+    }
+
+    @MainActor @objc private func prepareMenu(_ notification: Notification) {
+        if let menu = notification.object as? NSMenu { BrowserCommands.prepareDeleteItems(in: menu) }
     }
 
     // Ask document-modal editors before AppKit starts the termination process.

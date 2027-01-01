@@ -95,7 +95,7 @@ struct ShortcutInput: NSViewRepresentable {
         let center = NotificationCenter.default
         center.addObserver(host, selector: #selector(Host.resigning), name: NSApplication.willResignActiveNotification,
                            object: nil)
-        center.addObserver(host, selector: #selector(Host.returning), name: NSApplication.didBecomeActiveNotification,
+        center.addObserver(host, selector: #selector(Host.becameActive), name: NSApplication.didBecomeActiveNotification,
                            object: nil)
         center.addObserver(host, selector: #selector(Host.cancel), name: NSWindow.didResignKeyNotification,
                            object: nil)
@@ -177,7 +177,12 @@ struct ShortcutInput: NSViewRepresentable {
             hotKey = SystemShortcut.Registration(.center) { [weak self] in self?.openCenter() }
         }
 
-        @objc func returning() {
+        @objc func becameActive() {
+            returning()
+            if let source { resolver = ShortcutResolver(profile: source.profile) }
+        }
+
+        func returning() {
             hotKey?.stop()
             hotKey = nil
         }

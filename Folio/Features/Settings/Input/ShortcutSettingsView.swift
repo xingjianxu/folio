@@ -179,6 +179,7 @@ struct ShortcutSettingsView: View {
         let changed: Bool
         let unavailable: Bool
         let managed: Bool
+        let automatic: Bool
         var id: String {
             let key = ShortcutCatalog.byCommand[command.baseCommand]?.id ?? ""
             return [key, command.targetID ?? "", binding?.keyTitle ?? "", binding?.scope.rawValue ?? ""].joined(separator: ":")
@@ -192,12 +193,14 @@ struct ShortcutSettingsView: View {
         let current = Dictionary(grouping: rows, by: { $0.command.baseCommand })
         let defaults = Dictionary(grouping: ShortcutPreset.defaults, by: \.command)
         let canTag = manualTagsAvailable
+        let automatic = store.active.automaticPermanentDeleteShortcuts(occupied: occupied)
         for entry in ShortcutCatalog.entries {
             guard editing || category.isEmpty || category == entry.category else { continue }
             let unsupported = !canTag && entry.command.requiresManualTags
             if unsupported && current[entry.command] == nil { continue }
             var matches = current[entry.command] ?? []
             let changed = matches != (defaults[entry.command] ?? [])
+            if entry.command == .permanentDelete { matches += automatic }
             matches += ShortcutPreset.native.filter { $0.command == entry.command }
             if entry.command == .commandCenter && store.active[.systemCommandCenter] == .flag(true) {
                 matches.append(.systemCenter)
@@ -236,7 +239,8 @@ struct ShortcutSettingsView: View {
                 let needsRecording = row?.needsRecording == true
                 let status = needsRecording ? " · 需重新录制" : (conflict ? " · 系统冲突" : "")
                 result.append(Item(command: command, binding: row, title: title + status, changed: changed,
-                                   unavailable: missing || conflict || needsRecording, managed: managed))
+                                   unavailable: missing || conflict || needsRecording, managed: managed,
+                                   automatic: row.map(automatic.contains) == true))
             }
         }
         return result
@@ -246,7 +250,7 @@ struct ShortcutSettingsView: View {
         let visible = items
         return List(visible) { item in
             Button {
-                beginEditing(item.managed ? nil : item.binding, command: item.command)
+                beginEditing(item.managed || item.automatic ? nil : item.binding, command: item.command)
             } label: {
                 HStack(spacing: 9) {
                     Image(systemName: item.command.result(in: nil).symbol).frame(width: 20).foregroundStyle(.secondary)
@@ -260,6 +264,7 @@ struct ShortcutSettingsView: View {
                     Spacer()
                     if let binding = item.binding {
                         Text(ShortcutPreset.native.contains(binding) ? "应用菜单" :
+                             item.automatic ? "随删除键位" :
                              item.managed && binding.scope != .system ? "工作空间" : binding.scopeTitle)
                             .font(.caption).foregroundStyle(.secondary)
                         ShortcutKeycaps(row: binding)

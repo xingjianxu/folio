@@ -8,15 +8,17 @@ struct DeleteSheet: View {
         let busy = confirmation.phase == .submitting
         let failed = confirmation.phase == .failed
         VStack(alignment: .leading, spacing: 14) {
-            Text("删除所选项目？").font(.headline)
+            Text(confirmation.permanently ? "永久删除所选项目？" : "删除所选项目？").font(.headline)
             if !confirmation.trash.isEmpty {
                 group(confirmation.trash, recoverable: true)
             }
             if !confirmation.permanent.isEmpty {
                 group(confirmation.permanent, recoverable: false)
-                Toggle("我确认永久删除以上 \(confirmation.permanent.count) 项", isOn: $confirmation.includePermanent)
-                    .disabled(confirmation.phase != .ready)
-                    .accessibilityIdentifier("includePermanentDelete")
+                if !confirmation.permanently {
+                    Toggle("我确认永久删除以上 \(confirmation.permanent.count) 项", isOn: $confirmation.includePermanent)
+                        .disabled(confirmation.phase != .ready)
+                        .accessibilityIdentifier("includePermanentDelete")
+                }
             }
             if let message = confirmation.message {
                 Label(message, systemImage: "exclamationmark.triangle")
@@ -63,7 +65,8 @@ struct DeleteSheet: View {
                 .foregroundStyle(recoverable ? Color.primary : Color.red)
                 .fontWeight(.semibold)
             if !recoverable {
-                Text("这些项目不支持废纸篓。文件夹内的所有内容也会被删除。")
+                Text(confirmation.permanently ? "文件夹内的所有内容也会被永久删除。"
+                                              : "这些项目不支持废纸篓。文件夹内的所有内容也会被删除。")
                     .font(.callout)
             }
             ScrollView {

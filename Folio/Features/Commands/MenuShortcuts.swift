@@ -3,6 +3,13 @@ import SwiftUI
 enum MenuShortcut: Equatable {
     case single(KeyboardShortcut)
     case sequence(String)
+
+    var title: String {
+        switch self {
+        case .single(let key): ShortcutNotation.title(key)
+        case .sequence(let keys): keys
+        }
+    }
 }
 
 /// Take a snapshot when the menu opens. Looking up a hint must neither send
@@ -14,11 +21,12 @@ struct MenuShortcuts {
 
     static var current: Self? { ShortcutInput.Host.lastBrowser?.menuShortcuts }
 
-    init?(context: CommandContext, profile: SettingsProfile) {
-        guard profile[.menuShortcuts] == .flag(true), context.focus == .browser,
+    init?(context: CommandContext, profile: SettingsProfile, showHints: Bool? = nil,
+          occupied: [KeyboardShortcut] = SystemShortcut.occupied()) {
+        guard showHints ?? (profile[.menuShortcuts] == .flag(true)), context.focus == .browser,
               context.allowsShortcutInput, context.acceptsCommands || context.browser.archive != nil else { return nil }
         self.context = context
-        bindings = profile.shortcuts.filter { binding in
+        bindings = profile.effectiveShortcuts(occupied: occupied).filter { binding in
             binding.matches(context) && binding.supportsMode(in: context.browser)
         }
     }
@@ -65,6 +73,14 @@ extension View {
 }
 
 extension NSMenuItem {
+    /// The modifier mask drives native menu tracking. The shortcut shown in
+    /// the title remains independent of that mask and is handled by the window.
+    func useShiftAlternate(after normal: NSMenuItem) {
+        isAlternate = true
+        normal.keyEquivalentModifierMask = []
+        keyEquivalentModifierMask = .shift
+    }
+
     func applyShortcut(_ hint: MenuShortcut?) {
         guard isEnabled, let hint else { return }
         switch hint {

@@ -64,6 +64,36 @@ struct DeleteConfirmationTests {
         }
     }
 
+    @Test func explicitPermanentDeleteUsesOneConfirmationAndSkipsTrash() async throws {
+        try await withFixture { fixture in
+            let browser = fixture.browser
+            let context = CommandContext(browser: browser)
+            #expect(!BrowserCommand.permanentDelete.isAvailable(in: context))
+            browser.select(Set(fixture.directory.items.prefix(2).map(\.id)))
+            let command = BrowserCommand.permanentDelete
+
+            command.perform(in: context)
+            let cancelled = try #require(browser.deletion)
+            await cancelled.prepare(in: browser, using: fixture.actions)
+            #expect(cancelled.canConfirm)
+            cancelled.cancel(in: browser)
+            await cancelled.confirm(in: browser, using: fixture.actions)
+            #expect(try await fixture.actions.listJobs(activeOnly: false).isEmpty)
+
+            command.perform(in: context)
+            let deletion = try #require(browser.deletion)
+            await deletion.prepare(in: browser, using: fixture.actions)
+            #expect(deletion.trash.isEmpty && deletion.permanent.map(\.name) == ["A", "B"])
+            #expect(deletion.canConfirm && !deletion.includePermanent)
+            #expect(deletion.confirmTitle == "永久删除 2 项")
+            await deletion.confirm(in: browser, using: fixture.actions)
+            #expect(browser.deletion == nil)
+            #expect(try await fixture.actions.listJobs(activeOnly: false).map(\.kind) == [.permanentDelete])
+            #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path) == ["C"])
+            #expect(!FileManager.default.fileExists(atPath: fixture.context.dataDirectory.appending(path: "Studio/A").path))
+        }
+    }
+
     @Test func invalidFilterBlocksPreviouslyConfirmedSelection() async throws {
         try await withFixture { fixture in
             let confirmation = try await fixture.open(0)
