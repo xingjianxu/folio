@@ -39,12 +39,10 @@ struct FileContextMenu: NSViewRepresentable {
             view?.memberPress = nil
             view?.stroke = nil
             let secondary = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
-            // At the same point AppKit can keep counting across directory changes.
-            // The outline sends doubleAction on 2, 4, 6… Each needs its own first hit.
-            guard secondary || event.clickCount % 2 == 1, let view else { return event }
+            guard secondary || event.clickCount == 1, let view else { return event }
             // A new sequence invalidates the previous press even if it starts outside this pane.
             let outline = view.source?.viewport?.table as? BrowserOutline
-            outline?.cancelClick()
+            outline?.cancelSingleClick()
             guard let window = view.window, event.window === window, window.attachedSheet == nil,
                   view.visibleRect.contains(view.convert(event.locationInWindow, from: nil)),
                   let source = view.source, let content = window.contentView else { return event }
@@ -55,11 +53,10 @@ struct FileContextMenu: NSViewRepresentable {
             // Empty folders can extend beneath SwiftUI's sidebar and overlays.
             guard table?.containsFilePoint(event.locationInWindow) != false, source.acceptsHit(in: table),
                   source.favorites?.pointerInside.isEmpty != false else { return event }
-            if !secondary, source.gridItems != nil,
-               !source.browser.isArchiveListing || event.clickCount != 1 { return event }
+            if !secondary, source.gridItems != nil, !source.browser.isArchiveListing { return event }
             if !secondary, source.gridItems == nil, let outline {
-                outline.prepareClick(at: outline.row(at: outline.convert(event.locationInWindow, from: nil)),
-                                     clickCount: event.clickCount, layout: source.layout)
+                let row = outline.row(at: outline.convert(event.locationInWindow, from: nil))
+                outline.prepareSingleClick(at: row, tabLayout: event.modifierFlags.opensDirectoryTab ? source.layout : nil)
                 if source.browser.selectionMode != .professional, source.browser.resultSelection == nil {
                     return event
                 }
@@ -94,11 +91,10 @@ struct FileContextMenu: NSViewRepresentable {
                 // Reserve only the leading mark for painting. The file name
                 // and all other columns keep the normal file drag behavior.
                 if !secondary, source.browser.selectionMode == .professional,
-                   point.x < NativeFileTable.leadingInset(outlineEnabled: source.browser.outlineEnabled)
-                       + BrowserListLayout.selectionControlWidth,
+                   display.hitsSelectionControl(at: point),
                    display.listing === source.browser.listing, let item,
                    let stroke = SelectionStroke(browser: source.browser, row: index, item: item) {
-                    outline?.cancelClick()
+                    outline?.cancelSingleClick()
                     if let layout = source.layout, let pane = layout.pane(showing: source.browser.archiveOwner ?? source.browser) {
                         layout.activate(pane)
                     }

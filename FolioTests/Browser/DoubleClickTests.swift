@@ -5,213 +5,24 @@ import Testing
 
 @MainActor
 struct DoubleClickTests {
-    private func table(_ browser: BrowserState) -> NativeFileTable {
+    private func table(_ browser: BrowserState, groups: [GroupedBrowserRow]? = nil,
+                       outline: BrowserOutlineState.Rows? = nil) -> NativeFileTable {
         NativeFileTable(browser: browser, viewport: BrowserViewport(), listing: browser.listing,
-                        items: browser.visibleItems, groups: nil, outline: nil, label: "Test",
+                        items: browser.visibleItems, groups: groups, outline: outline, label: "Test",
                         metrics: .init(rowHeight: 28, spacing: 0)) { _ in AnyView(EmptyView()) }
     }
 
-    private func outline(_ browser: BrowserState) -> BrowserOutline {
-        let outline = BrowserOutline()
-        outline.configure()
-        outline.update(table(browser))
-        return outline
-    }
-
-    private func outline(in view: NSView) -> BrowserOutline? {
-        (view as? BrowserOutline) ?? view.subviews.lazy.compactMap { self.outline(in: $0) }.first
-    }
-
-    @Test func rapidDoubleClicksAtSamePointEnterSuccessiveFolders() async throws {
-        try await LocalBrowserFixture.withBrowser(files: []) { browser, root in
-            try FileManager.default.createDirectory(at: root.appending(path: "subfolder/Inner/Third"),
-                                                    withIntermediateDirectories: true)
-            let frame = NSRect(x: 0, y: 0, width: 640, height: 380)
-            let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-            let host = NSHostingView(rootView: BrowserFileList(browser: browser, items: browser.visibleItems))
-            window.contentView = host
-            defer { window.contentView = nil }
-            host.layoutSubtreeIfNeeded()
-            let list = try #require(outline(in: host))
-            let point = list.convert(NSPoint(x: 100, y: list.rect(ofRow: 0).midY), to: nil)
-            try #require(list.containsFilePoint(point))
-            // An offscreen window receives the real local mouse monitor, but
-            // does not track clicks. Supply the native doubleAction after each pair.
-            @MainActor func click(_ count: Int) throws {
-                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                    let event = try #require(NSEvent.mouseEvent(
-                        with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                        windowNumber: window.windowNumber, context: nil, eventNumber: count, clickCount: count, pressure: 1
-                    ))
-                    NSApp.sendEvent(event)
-                }
-            }
-            for (index, name) in ["subfolder", "Inner", "Third"].enumerated() {
-                let folder = try #require(list.source?.item(at: 0))
-                try #require(folder.name == name)
-                let count = 2 * index + 1
-                try click(count)
-                #expect(browser.requestID == nil)
-                try click(count + 1)
-                list.finishDoubleClick(at: 0, clickCount: count + 1)
-                try #require(browser.requestID != nil, "No navigation to \(name)")
-                await browser.loadPending()
-                try #require(browser.currentLocation == folder.destination)
-                host.rootView = BrowserFileList(browser: browser, items: browser.visibleItems)
-                host.layoutSubtreeIfNeeded()
-            }
-        }
-    }
-
-    @Test func continuedClicksNeverOpenAnotherFileOrReuseAnEarlierPress() async throws {
-        try await LocalBrowserFixture.withBrowser(files: ["B.txt"]) { browser, root in
-            let list = outline(browser)
-            let row = try #require(browser.visibleItems.firstIndex { $0.name == "B.txt" })
-            let handler = BrowserOpenTests.Handler()
-            let opener = BrowserOpen(handler: handler)
-
-            list.prepareClick(at: row, clickCount: 3)
-            try Data().write(to: root.appending(path: "A.txt"))
-            browser.retryLoad()
-            await browser.loadPending()
-            list.update(table(browser))
-            try #require(list.source?.item(at: row)?.name == "A.txt")
-            await list.finishDoubleClick(at: row, clickCount: 4, using: opener)?.value
-            #expect(handler.calls.isEmpty)
-
-            // A missed pair must consume the old press, even on the same file.
-            list.prepareClick(at: row, clickCount: 5)
-            await list.finishDoubleClick(at: row, clickCount: 8, using: opener)?.value
-            await list.finishDoubleClick(at: row, clickCount: 6, using: opener)?.value
-            #expect(handler.calls.isEmpty)
-
-            list.prepareClick(at: row, clickCount: 9)
-            await list.finishDoubleClick(at: row, clickCount: 10, using: opener)?.value
-            #expect(handler.calls.map { $0.0 } == [root.appending(path: "A.txt")])
-        }
-    }
-
-    @Test func missingFirstClickCannotOpenEvenASelectedRow() async throws {
-        try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, _ in
-            let row = try #require(browser.visibleItems.firstIndex { $0.kind == .file })
-            let folder = try #require(browser.visibleItems.firstIndex { $0.kind == .directory })
-            browser.select([browser.visibleItems[row].id])
-            let list = outline(browser)
-            let handler = BrowserOpenTests.Handler()
-            let opener = BrowserOpen(handler: handler)
-            await list.finishDoubleClick(at: row, using: opener)?.value
-            #expect(handler.calls.isEmpty)
-            list.prepareClick(at: -1)
-            list.finishDoubleClick(at: folder, using: opener)
-            #expect(browser.requestID == nil)
-        }
-    }
-
-    @Test func firstClickIsConsumedEvenWhenSecondRowDoesNotMatch() async throws {
-        try await LocalBrowserFixture.withBrowser(files: ["A.txt", "B.txt"]) { browser, root in
-            let first = try #require(browser.visibleItems.firstIndex { $0.name == "A.txt" })
-            let second = try #require(browser.visibleItems.firstIndex { $0.name == "B.txt" })
-            let list = outline(browser)
-            let handler = BrowserOpenTests.Handler()
-            let opener = BrowserOpen(handler: handler)
-            list.prepareClick(at: first)
-            await list.finishDoubleClick(at: second, using: opener)?.value
-            await list.finishDoubleClick(at: first, using: opener)?.value
-            #expect(handler.calls.isEmpty)
-            list.prepareClick(at: second)
-            await list.finishDoubleClick(at: second, using: opener)?.value
-            await list.finishDoubleClick(at: second, using: opener)?.value
-            #expect(handler.calls.map { $0.0 } == [root.appending(path: "B.txt")])
-        }
-    }
-
-    @Test func leavingAndReturningToDirectoryInvalidatesFirstClick() async throws {
-        try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, _ in
-            let file = try #require(browser.visibleItems.firstIndex { $0.kind == .file })
-            let folder = try #require(browser.visibleItems.first { $0.kind == .directory })
-            let list = outline(browser)
-            list.prepareClick(at: file)
-            browser.navigate(to: try #require(folder.destination))
-            await browser.loadPending()
-            try #require(browser.currentLocation == folder.destination)
-            list.update(table(browser))
-            try #require(browser.goBack())
-            await browser.loadPending()
-            list.update(table(browser))
-            let handler = BrowserOpenTests.Handler()
-            await list.finishDoubleClick(at: file, using: BrowserOpen(handler: handler))?.value
-            #expect(handler.calls.isEmpty)
-        }
-    }
-
-    @Test func switchingSameLocationTabsInvalidatesFirstClick() async throws {
-        try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, root in
-            let otherTab = BrowserState(columnOf: browser)
-            try #require(otherTab.currentLocation == browser.currentLocation)
-            let file = try #require(browser.visibleItems.firstIndex { $0.name == "A.txt" })
-            let list = outline(browser)
-            let handler = BrowserOpenTests.Handler()
-            let opener = BrowserOpen(handler: handler)
-
-            list.prepareClick(at: file)
-            list.update(table(otherTab))
-            await list.finishDoubleClick(at: file, using: opener)?.value
-            list.update(table(browser))
-            await list.finishDoubleClick(at: file, using: opener)?.value
-            #expect(handler.calls.isEmpty)
-
-            list.prepareClick(at: file)
-            await list.finishDoubleClick(at: file, using: opener)?.value
-            #expect(handler.calls.map { $0.0 } == [root.appending(path: "A.txt")])
-        }
-    }
-
-    @Test func movingTableBetweenWindowsInvalidatesFirstClick() async throws {
-        try await LocalBrowserFixture.withBrowser(files: ["A.txt"]) { browser, root in
-            let file = try #require(browser.visibleItems.firstIndex { $0.name == "A.txt" })
-            let frame = NSRect(x: 0, y: 0, width: 480, height: 320)
-            let oldWindow = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-            let newWindow = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-            let host = NSHostingView(rootView: BrowserFileList(browser: browser, items: browser.visibleItems))
-            oldWindow.contentView = host
-            defer {
-                oldWindow.contentView = nil
-                newWindow.contentView = nil
-            }
-            host.layoutSubtreeIfNeeded()
-            let list = try #require(outline(in: host))
-
-            let handler = BrowserOpenTests.Handler()
-            let opener = BrowserOpen(handler: handler)
-            list.prepareClick(at: file)
-            oldWindow.contentView = nil
-            newWindow.contentView = host
-            try #require(list.window === newWindow)
-            await list.finishDoubleClick(at: file, using: opener)?.value
-            #expect(handler.calls.isEmpty)
-
-            list.prepareClick(at: file)
-            await list.finishDoubleClick(at: file, using: opener)?.value
-            #expect(handler.calls.map { $0.0 } == [root.appending(path: "A.txt")])
-        }
-    }
-
-    @Test func sameDirectoryRefreshKeepsFirstItemEvenWhenItsRowMoves() async throws {
-        try await LocalBrowserFixture.withBrowser(files: ["B.txt"]) { browser, root in
-            let list = outline(browser)
-            let row = try #require(browser.visibleItems.firstIndex { $0.name == "B.txt" })
-            let file = browser.visibleItems[row]
-            list.prepareClick(at: row)
-            try Data().write(to: root.appending(path: "A.txt"))
-            browser.retryLoad()
-            await browser.loadPending()
-            list.update(table(browser))
-            let moved = try #require(browser.visibleItems.firstIndex { $0.id == file.id })
-            try #require(moved != row)
-            let handler = BrowserOpenTests.Handler()
-            await list.finishDoubleClick(at: moved, using: BrowserOpen(handler: handler))?.value
-            #expect(handler.calls.map { $0.0 } == [root.appending(path: file.name)])
-        }
+    @Test func blankHeaderAndUnloadedRowsHaveNoClickTarget() throws {
+        let browser = BrowserState(items: [BrowserItem(id: "a", name: "A.txt", kind: .file)])
+        browser.setSingleGroup(.kind)
+        let rows = browser.groupedSnapshot(for: browser.visibleItems).visibleRows(collapsedPaths: [])
+        let grouped = table(browser, groups: rows)
+        #expect(grouped.item(at: -1) == nil)
+        #expect(grouped.item(at: 0) == nil)
+        #expect(grouped.item(at: 1)?.id == "a")
+        #expect(grouped.item(at: rows.count) == nil)
+        let loading = table(browser, outline: .init(count: 1))
+        #expect(loading.item(at: 0) == nil)
     }
 
     @Test func doubleClickUsesOnlyTheClickedItemEvenIfSelectionChangesBeforeLaunch() async throws {
@@ -223,7 +34,7 @@ struct DoubleClickTests {
             let handler = BrowserOpenTests.Handler()
             let opener = BrowserOpen(handler: handler)
             browser.select([file.id, other.id])
-            let task = try #require(list.open(at: row, firstClick: file, using: opener))
+            let task = try #require(opener.activate(file, in: browser, from: list.listing.location))
             browser.select([other.id])
             await task.value
             #expect(handler.calls.map { $0.0 } == [root.appending(path: file.name)])
@@ -247,7 +58,7 @@ struct DoubleClickTests {
             browser.selectionMode = .checkbox
             browser.setChecked(true, for: checked.id)
             browser.retryLoad()
-            let task = try #require(list.open(at: row, firstClick: app, using: opener))
+            let task = try #require(opener.activate(app, in: browser, from: list.listing.location))
             browser.focusRow(checked.id)
             await task.value
             #expect(handler.calls.map { $0.0 } == [bundle])
@@ -274,23 +85,19 @@ struct DoubleClickTests {
         }
     }
 
-    @Test func doubleClickSurvivesRefreshBetweenClicks() async throws {
+    @Test func doubleClickOpensCurrentRowAfterRefresh() async throws {
         try await LocalBrowserFixture.withBrowser(files: []) { browser, root in
-            let list = table(browser)
-            let folder = try #require(list.item(at: 0))
-            list.select([0])
-            try #require(browser.selectedIDs == [folder.id])
-
-            // The localFiles has inserted a row above the folder. AppKit still shows the old list.
+            let original = try #require(table(browser).item(at: 0))
+            browser.select([original.id])
             try FileManager.default.createDirectory(at: root.appending(path: "A"), withIntermediateDirectories: false)
             browser.retryLoad()
             await browser.loadPending()
-            try #require(browser.item(at: 0)?.id != folder.id)
-            table(browser).open(at: 0, firstClick: folder)
-            #expect(browser.requestID == nil)
-            list.open(at: 0, firstClick: folder)
+            let display = table(browser)
+            let current = try #require(display.item(at: 0))
+            try #require(current.name == "A" && current.id != original.id)
+            BrowserOpen.shared.activate(current, in: browser, from: display.listing.location)
             await browser.loadPending()
-            #expect(browser.currentLocation == folder.destination)
+            #expect(browser.currentLocation == current.destination)
         }
     }
 
@@ -303,14 +110,14 @@ struct DoubleClickTests {
             await browser.loadPending()
             list.select([row])
             try #require(browser.selectedIDs.isEmpty)
-            list.open(at: row, firstClick: folder)
+            BrowserOpen.shared.activate(folder, in: browser, from: list.listing.location)
             #expect(browser.selectedIDs == [folder.id])
             await browser.loadPending()
             #expect(browser.currentLocation == folder.destination)
         }
     }
 
-    @Test func doubleClickDoesNotFollowReplacementOrRename() async throws {
+    @Test func openingStaleDisplayedItemRejectsReplacementOrRename() async throws {
         try await LocalBrowserFixture.withBrowser(files: []) { browser, root in
             let list = table(browser)
             let folder = try #require(list.item(at: 0))
@@ -320,7 +127,7 @@ struct DoubleClickTests {
             try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
             browser.retryLoad()
             await browser.loadPending()
-            list.open(at: 0, firstClick: folder)
+            BrowserOpen.shared.activate(folder, in: browser, from: list.listing.location)
             #expect(browser.requestID == nil)
             #expect(browser.currentLocation == list.listing.location)
         }
@@ -334,7 +141,7 @@ struct DoubleClickTests {
             try FileManager.default.moveItem(at: original, to: root.appending(path: "Moved"))
             try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
 
-            list.open(at: 0, firstClick: folder)
+            BrowserOpen.shared.activate(folder, in: browser, from: list.listing.location)
             await browser.loadPending()
             #expect(browser.currentLocation == list.listing.location)
             #expect(browser.failedLocation == folder.destination)
