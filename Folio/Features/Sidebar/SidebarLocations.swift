@@ -66,15 +66,19 @@ struct SidebarLocations: View {
     private func networkConnection(_ spec: NetworkConnection, mounts: NetworkMounts) -> some View {
         let mounted = mounts.volume(spec.id) != nil
         let busy = mounts.busy(spec.id)
+        let actionWidth: CGFloat = 22
+        func connect() {
+            mounts.connect(spec, in: browser) { [weak commands = commands] issue in
+                commands?.remoteStorageIssue = issue
+            }
+        }
         return row(.network) {
             HStack(spacing: 4) {
                 Button {
                     if mounted {
                         mounts.open(spec.id, in: browser)
                     } else {
-                        mounts.connect(spec, in: browser) { [weak commands = commands] issue in
-                            commands?.remoteStorageIssue = issue
-                        }
+                        connect()
                     }
                 } label: {
                     SidebarPlaceLabel(place: .network, title: spec.name, symbol: spec.kind.sidebarSymbol)
@@ -87,13 +91,26 @@ struct SidebarLocations: View {
                 .help(mounts.messages[spec.id] ?? spec.kind.rawValue + " · " + spec.host)
                 if busy {
                     ProgressView().controlSize(.mini)
-                } else if mounted {
-                    Button("卸载", systemImage: "eject") { mounts.disconnect(spec) }
-                        .labelStyle(.iconOnly).buttonStyle(.borderless)
+                        .frame(width: actionWidth)
                 } else {
-                    Text("未挂载")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize()
-                        .accessibilityHidden(true)
+                    let title = mounted ? "卸载" : "挂载"
+                    Button {
+                        if mounted {
+                            mounts.disconnect(spec)
+                        } else {
+                            connect()
+                        }
+                    } label: {
+                        Image(systemName: mounted ? "eject" : "arrow.down.to.line")
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: actionWidth, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(title)
+                    .help(title)
                 }
             }
         }
