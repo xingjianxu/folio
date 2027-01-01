@@ -13,15 +13,8 @@ enum DirectoryContent: String, CaseIterable, Codable {
         }
     }
 
-    // All presets use the existing list. Name is always visible.
-    var columns: Set<FileViewColumn> {
-        switch self {
-        case .images: [.size, .modified]
-        case .documents: [.modified]
-        case .media: [.kind, .size]
-        case .project: [.kind, .modified]
-        }
-    }
+    // All list presets offer the same standard columns.
+    var columns: Set<FileViewColumn> { FileViewColumn.defaultColumns }
 
     /// Inspect only the opening snapshot. Never open files, fetch more pages
     /// or let scrolling and filter edits change a directory's classification.

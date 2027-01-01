@@ -506,12 +506,7 @@ struct BrowserFileList: View {
     }
 
     // Keep enabled fields separate from this pane's initial visible subset.
-    private var listColumns: [FileListColumn] {
-        if browser.isArchiveListing { return browser.archiveListColumns }
-        if browser.showsRecentFiles { return [] }
-        if browser.viewSource == nil { return FileViewConfiguration(columns: browser.viewColumns).listColumns }
-        return browser.viewConfiguration.listColumns
-    }
+    private var listColumns: [FileListColumn] { browser.listColumns }
 
     private func listLayout(width: CGFloat) -> BrowserListLayout {
         #if DEBUG
@@ -519,7 +514,7 @@ struct BrowserFileList: View {
         #endif
         return BrowserListLayout(
             width: width, columns: listColumns, split: showsMultipleBrowserPanes,
-            automatic: browser.listLayout == nil, flat: browser.flatOptions != nil
+            automatic: browser.usesAutomaticListColumns
         )
     }
 
@@ -534,7 +529,16 @@ struct BrowserFileList: View {
                                  schedule: viewport.icons, browser: browser)
                 }
                 .foregroundStyle(.primary)
-                .help(item.recentFile?.url.path ?? item.name)
+                .help(item.recentFile?.url.path ?? item.flatOrigin?.label ?? item.name)
+            }
+            if let origin = item.flatOrigin, origin.beginsGroup,
+               browser.temporaryColumns?.contains(where: { $0.field == .origin }) != true {
+                Text(verbatim: origin.label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .help(origin.label)
             }
             if let tags, !browser.isArchiveListing {
                 ListTagMarks(tags: tags.tags(for: item), showsSymbols: theme.marksSelection)
@@ -676,6 +680,9 @@ struct BrowserFileList: View {
         case .standard(.modified):
             let label = item.modifiedLabel
             Text(label).formatTint(style.modified).help(label)
+        case .standard(.accessed):
+            let label = item.accessedLabel
+            Text(label).help(label)
         case let .archive(field):
             let label = field.label(for: item.resource)
             Text(label).formatTint(style.size).help(label)

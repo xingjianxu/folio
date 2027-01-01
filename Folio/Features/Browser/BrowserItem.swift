@@ -56,6 +56,11 @@ struct BrowserItem: Identifiable {
     var modifiedLabel: String {
         modifiedAt?.formatted(date: .numeric, time: .shortened) ?? "—"
     }
+
+    var accessedLabel: String {
+        guard let millis = resource?.accessedUnixMillis else { return "—" }
+        return Date(timeIntervalSince1970: Double(millis) / 1000).formatted(date: .numeric, time: .shortened)
+    }
 }
 
 extension FolioResource {

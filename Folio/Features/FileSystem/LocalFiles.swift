@@ -187,6 +187,13 @@ enum LocalFiles {
         item.isHidden = name.hasPrefix(".") || info.st_flags & UInt32(UF_HIDDEN) != 0
         if kind == .file { item.sizeBytes = UInt64(max(info.st_size, 0)) }
         item.modifiedUnixMillis = Int64(info.st_mtimespec.tv_sec) * 1000 + Int64(info.st_mtimespec.tv_nsec / 1_000_000)
+        let accessed = info.st_atimespec
+        if accessed.tv_sec != 0 || accessed.tv_nsec != 0 {
+            item.accessedUnixMillis = Int64(accessed.tv_sec) * 1000 + Int64(accessed.tv_nsec / 1_000_000)
+        } else if let date = try? url.resourceValues(forKeys: [.contentAccessDateKey]).contentAccessDate {
+            // A zero stat value may represent an unavailable value or the Unix epoch.
+            item.accessedUnixMillis = Int64(date.timeIntervalSince1970 * 1000)
+        }
         let directory = kind == .directory
         let flags = directory ? X_OK : 0
         let canRead = kind == .symlink || (kind != .other && access(url.path, R_OK | flags) == 0)

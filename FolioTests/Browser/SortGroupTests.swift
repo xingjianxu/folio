@@ -17,6 +17,22 @@ struct SortGroupTests {
     }
     #endif
 
+    @Test @MainActor func accessHeaderSortUsesFilesystemTimeAndKeepsMissingValuesLast() {
+        func row(_ id: String, accessed: Int64?) -> BrowserItem {
+            var resource = FolioResource()
+            resource.accessedUnixMillis = accessed
+            return BrowserItem(id: id, name: id, kind: .file, resource: resource)
+        }
+        let items = [row("a", accessed: nil), row("b", accessed: 2000), row("c", accessed: 1000),
+                     row("d", accessed: 2000)]
+        let browser = BrowserState(items: items)
+        browser.sortByColumn(.accessed, defaultDirection: .desc)
+        #expect(browser.sortedItems.map(\.id) == ["b", "d", "c", "a"])
+        browser.sortByColumn(.accessed, defaultDirection: .desc)
+        #expect(browser.sortedItems.map(\.id) == ["c", "b", "d", "a"])
+        #expect(items[0].accessedLabel == "—")
+    }
+
     @Test func multiLevelSortPriorityChainReorderingAndModes() {
         let items = [
             BrowserItem(id: "d1", name: "FolderB", kind: .directory),

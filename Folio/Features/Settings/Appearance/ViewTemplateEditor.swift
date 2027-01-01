@@ -49,7 +49,7 @@ struct ViewTemplateEditor: View {
                 } header: {
                     Text("从当前视图创建")
                 } footer: {
-                    Text("标准列记录类型、大小和修改时间的显隐。筛选包含输入的文字。")
+                    Text("标准列记录大小、类型、访问时间和修改时间的显隐。筛选包含输入的文字。")
                 }
                 Section("已存模板") {
                     Picker("模板", selection: $selectedID) {

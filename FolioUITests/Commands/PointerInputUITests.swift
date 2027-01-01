@@ -70,17 +70,17 @@ final class PointerInputUITests: XCTestCase {
         captureWindow(window, named: "T089 滚轮缩放")
         XCTAssertGreaterThan(row.frame.height, height)
         window.buttons["toggleInspector"].click()
-        let modified = window.fileHeader("修改时间")
+        let accessed = window.fileHeader("访问时间")
         let outline = window.outlines.firstMatch
         XCTAssertTrue(window.staticTexts["windowInspectorTitle"].waitForExistence(timeout: 4))
-        XCTAssertTrue(modified.wait(for: \.isHittable, toEqual: false, timeout: 4), outline.debugDescription)
+        XCTAssertTrue(accessed.wait(for: \.isHittable, toEqual: false, timeout: 4), outline.debugDescription)
         let point = outline.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.35))
         XCUIElement.perform(withKeyModifiers: .shift) {
             point.scroll(byDeltaX: 0, deltaY: -320)
         }
-        captureWindow(window, named: "T089 横滚显示修改时间")
-        XCTAssertTrue(modified.wait(for: \.isHittable, toEqual: true, timeout: 3), outline.debugDescription)
-        XCTAssertLessThanOrEqual(modified.frame.maxX, outline.frame.maxX + 1)
+        captureWindow(window, named: "T089 横滚显示访问时间")
+        XCTAssertTrue(accessed.wait(for: \.isHittable, toEqual: true, timeout: 3), outline.debugDescription)
+        XCTAssertLessThanOrEqual(accessed.frame.maxX, outline.frame.maxX + 1)
     }
 
     func testWheelSwitchesLocationTabs() {

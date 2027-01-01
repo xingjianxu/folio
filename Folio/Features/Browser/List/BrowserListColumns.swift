@@ -33,6 +33,17 @@ enum ArchiveColumn: String, CaseIterable, Hashable, Codable, Sendable {
 }
 
 extension BrowserState {
+    var listColumns: [FileListColumn] {
+        if isArchiveListing { return archiveListColumns }
+        if showsRecentFiles || flatOptions != nil { return FileViewConfiguration().listColumns }
+        if viewSource == nil { return FileViewConfiguration(columns: viewColumns).listColumns }
+        return viewConfiguration.listColumns
+    }
+
+    var usesAutomaticListColumns: Bool {
+        listLayout == nil || showsRecentFiles || flatOptions != nil
+    }
+
     func inheritArchiveColumns(from parent: BrowserState) {
         viewColumns = parent.viewColumns
         listNameWidth = parent.listNameWidth
@@ -43,7 +54,7 @@ extension BrowserState {
     }
 
     var archiveListColumns: [FileListColumn] {
-        listLayout ?? (FileViewConfiguration(columns: viewColumns).listColumns + ArchiveColumn.columns)
+        FileViewConfiguration(columns: viewColumns, listLayout: listLayout).listColumns
     }
 }
 
@@ -72,7 +83,7 @@ struct FileListColumn: Identifiable, Equatable, Codable {
         let initial: Int = switch id {
         case .standard(.kind): 64
         case .standard(.size): 74
-        case .standard(.modified): 144
+        case .standard(.modified), .standard(.accessed): 144
         case .archive(.packed): 92
         case .archive(.ratio), .archive(.encrypted): 76
         case .attribute: 120
@@ -87,7 +98,7 @@ struct FileListColumn: Identifiable, Equatable, Codable {
         case .attribute: true
         case .standard(.kind): available >= (split ? 510 : 380)
         case .standard(.size): available >= 300
-        case .standard(.modified): available >= 510
+        case .standard(.modified), .standard(.accessed): available >= 510
         case .archive(.packed): available >= 610
         case .archive(.ratio): available >= 700
         case .archive(.encrypted): available >= 790
@@ -96,7 +107,7 @@ struct FileListColumn: Identifiable, Equatable, Codable {
 
     var alignsTrailing: Bool {
         switch id {
-        case .standard(.size), .standard(.modified), .archive: true
+        case .standard(.size), .standard(.modified), .standard(.accessed), .archive: true
         default: false
         }
     }
@@ -111,6 +122,7 @@ struct FileListColumn: Identifiable, Equatable, Codable {
         case .standard(.kind): "类型"
         case .standard(.size): "大小"
         case .standard(.modified): "修改时间"
+        case .standard(.accessed): "访问时间"
         case let .archive(column): column.title
         case let .attribute(id):
             fields.first { $0.id == id }.map(BrowserCalendar.label) ?? "属性不可用"
@@ -125,8 +137,8 @@ extension FileViewConfiguration {
             return listLayout.filter { seen.insert($0.id).inserted }.map { FileListColumn($0.id, width: $0.width) }
         }
         var result: [FileListColumn] = []
-        if let boardFieldID { result.append(FileListColumn(.attribute(boardFieldID))) }
-        if case let .attribute(id) = calendarField, id != boardFieldID {
+        if kind != .list, let boardFieldID { result.append(FileListColumn(.attribute(boardFieldID))) }
+        if kind != .list, case let .attribute(id) = calendarField, id != boardFieldID {
             result.append(FileListColumn(.attribute(id), width: 144))
         }
         result += FileViewColumn.allCases.filter(columns.contains).map { FileListColumn(.standard($0)) }
@@ -142,15 +154,8 @@ struct BrowserListLayout {
     let width: CGFloat
     let shown: [FileListColumn]
 
-    init(width: CGFloat, columns: [FileListColumn], split: Bool, automatic: Bool, flat: Bool) {
+    init(width: CGFloat, columns: [FileListColumn], split: Bool, automatic: Bool) {
         self.width = width
-        if flat {
-            shown = FileViewColumn.allCases.filter {
-                ($0 == .size && width >= 520) || ($0 == .modified && width >= 840)
-            }.map { FileListColumn(.standard($0)) }
-            return
-        }
-
         let available = width - columns.filter { $0.attributeID != nil }.reduce(0) {
             $0 + CGFloat($1.width) + FolioVisualStyle.Spacing.medium
         }

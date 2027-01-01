@@ -14,6 +14,7 @@ struct FileTableColumn: Equatable {
             case .file(.standard(.kind)): .kind
             case .file(.standard(.size)): .size
             case .file(.standard(.modified)): .modified
+            case .file(.standard(.accessed)): .accessed
             case let .file(.archive(field)): .archive(field)
             default: nil
             }
@@ -50,6 +51,7 @@ struct FileTableColumn: Equatable {
             case .file(.standard(.kind)): item.typeLabel
             case .file(.standard(.size)): item.kind == .file ? item.sizeLabel : ""
             case .file(.standard(.modified)): item.modifiedLabel
+            case .file(.standard(.accessed)): item.accessedLabel
             case let .file(.archive(field)): field.label(for: item.resource)
             case .file(.attribute): nil
             }
@@ -99,22 +101,19 @@ struct FileTableLayout {
         nameInset = NativeFileTable.horizontalInset + 7 + selection
 
         let width = Int(plan.width.rounded(.down))
-        let details: [FileTableColumn]
-        let visible: [FileTableColumn]
+        let details = enabled.map { FileTableColumn(.file($0.id), $0.width) }
+        let visible = plan.shown.map { FileTableColumn(.file($0.id), $0.width) }
         if recent {
-            details = [FileTableColumn(.folder, min(250, width * 24 / 100)),
-                       FileTableColumn(.opened, 115), FileTableColumn(.file(.standard(.size)), 80)]
-            visible = zip(details, [480, 300, 570]).compactMap { width >= $1 ? $0 : nil }
+            temporaryChoices = details + [
+                FileTableColumn(.folder, min(250, width * 24 / 100)), FileTableColumn(.opened, 115)
+            ]
         } else if flat != nil {
-            let origin = FileTableColumn(.origin, width * 43 / 100)
-            details = [origin, FileTableColumn(.file(.standard(.size)), 74),
-                       FileTableColumn(.file(.standard(.modified)), 144)]
-            visible = [origin] + plan.shown.map { FileTableColumn(.file($0.id), $0.width) }
+            temporaryChoices = details + [
+                FileTableColumn(.origin, width * 43 / 100), FileTableColumn(.file(.standard(.modified)), 144)
+            ]
         } else {
-            details = enabled.map { FileTableColumn(.file($0.id), $0.width) }
-            visible = plan.shown.map { FileTableColumn(.file($0.id), $0.width) }
+            temporaryChoices = temporary ? details : nil
         }
-        temporaryChoices = temporary ? details : nil
         // A narrow pane defers lower-priority columns to the right. Keep them
         // in the table so that saving a drag never turns them into hidden fields.
         let available = width - visible.reduce(0) { $0 + $1.width }

@@ -97,6 +97,7 @@ final class ViewTemplateStore {
     }
 
     private struct Library: Codable {
+        var columnLayoutVersion: Int? = 1
         var templates: [UUID: FileViewTemplate] = [:]
         var rules: [BrowserLocation: DirectoryViewRule] = [:]
     }
@@ -121,6 +122,19 @@ final class ViewTemplateStore {
         }
         do {
             library = try JSONDecoder().decode(Library.self, from: data)
+            if library.columnLayoutVersion == nil {
+                try edit { library in
+                    for (id, var template) in library.templates where template.fields.columns != nil {
+                        template.fields.columns = FileViewColumn.defaultColumns
+                        library.templates[id] = template
+                    }
+                    for (location, var rule) in library.rules where rule.overrides.columns != nil {
+                        rule.overrides.columns = FileViewColumn.defaultColumns
+                        library.rules[location] = rule
+                    }
+                    library.columnLayoutVersion = 1
+                }
+            }
         } catch {
             isReadable = false
         }

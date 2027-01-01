@@ -12,8 +12,13 @@ final class FileTableHeaderUITests: XCTestCase {
         continueAfterFailure = false
         let fixture = try LiveBrowserFixture()
         defer { fixture.cleanUp() }
-        try Data([1]).write(to: fixture.directory.appending(path: "A.txt"))
-        try Data([1, 2]).write(to: fixture.directory.appending(path: "B.txt"))
+        let a = fixture.directory.appending(path: "A.txt")
+        let b = fixture.directory.appending(path: "B.txt")
+        try Data([1]).write(to: a)
+        try Data([1, 2]).write(to: b)
+        let modified = timeval(tv_sec: 1_700_000_000, tv_usec: 0)
+        XCTAssertEqual(utimes(a.path, [timeval(tv_sec: 1_702_000_000, tv_usec: 0), modified]), 0)
+        XCTAssertEqual(utimes(b.path, [timeval(tv_sec: 1_701_000_000, tv_usec: 0), modified]), 0)
         try fixture.start()
         let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
         defer { app.terminate() }
@@ -50,7 +55,15 @@ final class FileTableHeaderUITests: XCTestCase {
         name.rightClick()
         app.menuItems["恢复默认"].click()
         XCTAssertTrue(size.waitForExistence(timeout: 3))
-        XCTAssertLessThan(kind.frame.midX, size.frame.midX)
+        XCTAssertLessThan(size.frame.midX, kind.frame.midX)
+        let accessed = window.fileHeader("访问时间")
+        XCTAssertLessThan(kind.frame.midX, accessed.frame.midX)
+        accessed.click()
+        XCTAssertEqual(accessed.value as? String, "降序")
+        XCTAssertLessThan(row.frame.midY, window.outlineRows.staticTexts["B.txt"].frame.midY)
+        accessed.click()
+        XCTAssertEqual(accessed.value as? String, "升序")
+        XCTAssertLessThan(window.outlineRows.staticTexts["B.txt"].frame.midY, row.frame.midY)
     }
 
     func testEmptyFolderColumnChoiceSurvivesRelaunch() throws {
@@ -147,19 +160,19 @@ final class FileTableHeaderUITests: XCTestCase {
         let resized = name.frame.width
         XCTAssertEqual(resized, original - 60, accuracy: 2)
         let start = kind.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
-        start.click(forDuration: 0.4, thenDragTo: size.coordinate(withNormalizedOffset: .init(dx: 1, dy: 0.5)),
+        start.click(forDuration: 0.4, thenDragTo: size.coordinate(withNormalizedOffset: .init(dx: 0.05, dy: 0.5)),
                     withVelocity: .slow, thenHoldForDuration: 0.4)
-        XCTAssertGreaterThan(kind.frame.minX, size.frame.minX)
+        XCTAssertLessThan(kind.frame.minX, size.frame.minX)
         try Data([1]).write(to: fixture.directory.appending(path: "First.txt"))
         XCTAssertTrue(window.outlineRows.staticTexts["First.txt"].waitForExistence(timeout: 8))
         resizeWindow(window, toWidth: 720)
         XCTAssertEqual(name.frame.width, resized, accuracy: 1)
-        XCTAssertGreaterThan(kind.frame.minX, size.frame.minX)
+        XCTAssertLessThan(kind.frame.minX, size.frame.minX)
         window.menuButtons["browserViewMenu"].click()
         app.menuItems["列表列设置…"].click()
         app.buttons["恢复默认"].click()
         XCTAssertTrue(app.buttons["saveListColumns"].waitForNonExistence(timeout: 3))
-        XCTAssertLessThan(kind.frame.minX, size.frame.minX)
+        XCTAssertLessThan(size.frame.minX, kind.frame.minX)
         resizeWindow(window, toWidth: 900)
         XCTAssertEqual(name.frame.width, original, accuracy: 1)
     }
@@ -191,9 +204,9 @@ final class FileTableHeaderUITests: XCTestCase {
         XCTAssertLessThan(name.frame.width, next)
         XCTAssertEqual(kind.frame.width, kindFrame.width, accuracy: 1)
         let start = kind.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
-        start.click(forDuration: 0.4, thenDragTo: size.coordinate(withNormalizedOffset: .init(dx: 1, dy: 0.5)),
+        start.click(forDuration: 0.4, thenDragTo: size.coordinate(withNormalizedOffset: .init(dx: 0.05, dy: 0.5)),
                     withVelocity: .slow, thenHoldForDuration: 0.4)
-        XCTAssertGreaterThan(kind.frame.minX, size.frame.minX)
+        XCTAssertLessThan(kind.frame.minX, size.frame.minX)
         XCTAssertEqual(notes.frame.midY, y, accuracy: 1)
         captureWindow(window, named: "原生列调宽与重排")
     }

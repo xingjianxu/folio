@@ -41,7 +41,7 @@ extension BrowserState {
                 if let col = key.matchesColumnID { return $0.key.matchesColumnID == col }
                 return $0.key == key
             }
-            let entry = SortKeySpec(key: key, direction: defaultDirection)
+            let entry = SortKeySpec(key: key, direction: defaultDirection, nulls: key == .accessed ? .last : nil)
             next.keys.insert(entry, at: 0)
             if next.keys.count > SortSpec.maxKeys {
                 next.keys = Array(next.keys.prefix(SortSpec.maxKeys))
