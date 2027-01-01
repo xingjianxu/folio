@@ -234,8 +234,10 @@ struct SortSpec: Codable, Equatable, Sendable {
     static let `default` = SortSpec(
         directoryPlacement: .foldersFirst,
         nullPlacement: .last,
-        keys: [.asc(.name(mode: .natural, extensionMode: .include))]
+        keys: [.desc(.accessed)]
     )
+
+    static let nameAscending = SortSpec()
 
     /// Older saved directory views can contain the collection-only ordering key.
     var forDirectory: Self {
@@ -262,13 +264,13 @@ struct SortSpec: Codable, Equatable, Sendable {
               nullPlacement == .last,
               keys.count == 1,
               let first = keys.first else { return false }
-        return first.key == .name(mode: .natural, extensionMode: .include)
-            && first.direction == .asc
+        return first.key == .accessed
+            && first.direction == .desc
             && first.nulls == nil
     }
 
     /// Returns items sorted deterministically according to the priority chain.
-    /// Ties are always broken by ascending `item.id`.
+    /// Access-time ties use natural names before the stable item ID.
     func apply(
         to items: [BrowserItem],
         manualOrder: (BrowserItem.ID) -> Int64? = { _ in nil }
@@ -292,6 +294,10 @@ struct SortSpec: Codable, Equatable, Sendable {
                     pinyinCache: pinyinCache
                 )
                 if cmp != .orderedSame { return cmp == .orderedAscending }
+            }
+            if primaryKey?.key == .accessed {
+                let name = SortCollation.naturalCompare(lhs.name, rhs.name)
+                if name != .orderedSame { return name == .orderedAscending }
             }
             return lhs.id < rhs.id
         }

@@ -17,8 +17,8 @@ final class FileTableHeaderUITests: XCTestCase {
         try Data([1]).write(to: a)
         try Data([1, 2]).write(to: b)
         let modified = timeval(tv_sec: 1_700_000_000, tv_usec: 0)
-        XCTAssertEqual(utimes(a.path, [timeval(tv_sec: 1_702_000_000, tv_usec: 0), modified]), 0)
-        XCTAssertEqual(utimes(b.path, [timeval(tv_sec: 1_701_000_000, tv_usec: 0), modified]), 0)
+        XCTAssertEqual(utimes(a.path, [timeval(tv_sec: 1_701_000_000, tv_usec: 0), modified]), 0)
+        XCTAssertEqual(utimes(b.path, [timeval(tv_sec: 1_702_000_000, tv_usec: 0), modified]), 0)
         try fixture.start()
         let app = fixture.launch(arguments: ["-FolioTestWindowSizes"])
         defer { app.terminate() }
@@ -29,6 +29,10 @@ final class FileTableHeaderUITests: XCTestCase {
         let kind = window.fileHeader("类型")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         resizeWindow(window, toWidth: 900)
+        let accessed = window.fileHeader("访问时间")
+        let newer = window.outlineRows.staticTexts["B.txt"]
+        XCTAssertEqual(accessed.value as? String, "降序")
+        XCTAssertLessThan(newer.frame.midY, row.frame.midY)
         row.staticTexts["A.txt"].click()
         size.click()
         XCTAssertEqual(size.value as? String, "降序")
@@ -56,14 +60,13 @@ final class FileTableHeaderUITests: XCTestCase {
         app.menuItems["恢复默认"].click()
         XCTAssertTrue(size.waitForExistence(timeout: 3))
         XCTAssertLessThan(size.frame.midX, kind.frame.midX)
-        let accessed = window.fileHeader("访问时间")
         XCTAssertLessThan(kind.frame.midX, accessed.frame.midX)
         accessed.click()
         XCTAssertEqual(accessed.value as? String, "降序")
-        XCTAssertLessThan(row.frame.midY, window.outlineRows.staticTexts["B.txt"].frame.midY)
+        XCTAssertLessThan(newer.frame.midY, row.frame.midY)
         accessed.click()
         XCTAssertEqual(accessed.value as? String, "升序")
-        XCTAssertLessThan(window.outlineRows.staticTexts["B.txt"].frame.midY, row.frame.midY)
+        XCTAssertLessThan(row.frame.midY, newer.frame.midY)
     }
 
     func testEmptyFolderColumnChoiceSurvivesRelaunch() throws {

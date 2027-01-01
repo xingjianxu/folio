@@ -56,6 +56,7 @@ struct SavedBrowser: Codable {
     let caseSensitive: Bool
     let multipleTerms: Bool
     let filterFolders: Bool
+    var sort: SortSpec? = nil
 
     var options: BrowserFilterOptions {
         BrowserFilterOptions(
