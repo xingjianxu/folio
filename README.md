@@ -45,7 +45,7 @@ Folio 不修改 Shell 配置。如果命令已安装但 Shell 找不到，fish �
 
 ### 网络连接
 
-在侧边栏「位置」点「添加远程存储…」，选择 SMB、SFTP 或 FTP/FTPS，输入主机名或粘贴不含账号和密码的地址，点「保存并连接」。挂载成功后，Folio 直接打开远程目录。也可以从「浏览 → 网络连接…」或「设置 → 网络连接」管理连接。详见[网络连接与卸载](docs/product-design.md#网络连接与卸载)。
+按 ⌘K 或选择「浏览 → 添加远程存储…」，选择 SMB、SFTP 或 FTP/FTPS，输入主机名或粘贴不含账号和密码的地址，点「保存」或「保存并连接」。开启侧边栏「位置」中的「网络卷」后，可在侧边栏点击已保存的连接，挂载成功后 Folio 打开远程目录。也可以从「浏览 → 网络连接…」或「设置 → 网络连接」管理连接。详见[网络连接与卸载](docs/product-design.md#网络连接与卸载)。
 
 SMB 使用 macOS 自带的 NetFS。SFTP 需要 macFUSE 和 SSHFS，FTP 需要 macFUSE 和支持 cmount 的 rclone。按需用 Homebrew 安装，Folio 只检测组件。
 

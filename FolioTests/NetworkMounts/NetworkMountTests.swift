@@ -59,12 +59,15 @@ struct NetworkMountTests {
         let reopened = SettingsStore(url: root.appending(path: "settings.json"))
         let next = NetworkMounts(directory: root, settings: reopened)
         #expect(next.connections == [spec])
+        #expect(next.sidebarConnections == [spec])
+        #expect(next.volume(spec.id) == nil)
         let json = try String(contentsOf: root.appending(path: "network-connections.json"), encoding: .utf8)
         #expect(!json.contains("must-never-persist"))
         #expect(!json.contains("password"))
         #expect(!String(decoding: try reopened.document.json(), as: UTF8.self).contains(spec.id.uuidString))
         try reopened.createProfile(name: "Team")
         #expect(next.connections.isEmpty)
+        #expect(next.sidebarConnections.isEmpty)
         try reopened.selectProfile(spec.profile)
         var edit = spec
         edit.name = "renamed"
@@ -72,6 +75,7 @@ struct NetworkMountTests {
         #expect(next.connections == [edit])
         try await next.remove(edit)
         #expect(next.connections.isEmpty)
+        #expect(next.sidebarConnections.isEmpty)
     }
 
     @Test func malformedCatalogAndConcurrentDiskEditAreNeverOverwritten() async throws {
@@ -291,14 +295,15 @@ struct NetworkMountTests {
         }
         let mounts = manager()
         let spec = try await mounts.save(.init(profile: settings.active.id, host: "server"), password: nil)
-        #expect(mounts.mountedConnections.isEmpty)
+        #expect(mounts.sidebarConnections == [spec])
+        #expect(mounts.volume(spec.id) == nil)
         mounts.connect(spec)
         while mounts.busy(spec.id) { await Task.yield() }
         let receipt = try #require(provider.volumes[second])
         let child = receipt.url.appending(path: "folder")
         #expect(NetworkVolumes.known(child)?.volume == receipt)
         #expect(mounts.volume(spec.id)?.path == first)
-        #expect(mounts.mountedConnections == [spec])
+        #expect(mounts.sidebarConnections == [spec])
         #expect(mounts.listed(first))
         #expect(!mounts.listed(second))
         #expect(NetworkCatalog(directory: root).records.first?.otherShares == [receipt])
@@ -306,14 +311,34 @@ struct NetworkMountTests {
         reopened.disconnect(spec)
         while reopened.busy(spec.id) { await Task.yield() }
         #expect(reopened.volume(spec.id) == receipt)
-        #expect(reopened.mountedConnections == [spec])
+        #expect(reopened.sidebarConnections == [spec])
         #expect(reopened.listed(second))
         await #expect(throws: MountFailure.self) { try await reopened.remove(spec) }
         reopened.disconnect(spec)
         while reopened.busy(spec.id) { await Task.yield() }
         #expect(provider.volumes.isEmpty)
-        #expect(reopened.mountedConnections.isEmpty)
+        #expect(reopened.sidebarConnections == [spec])
+        #expect(reopened.volume(spec.id) == nil)
+        #expect(!reopened.listed(second))
         #expect(throws: MountFailure.self) { try NetworkVolumes.check(child, writing: true) }
+    }
+
+    @Test func sidebarListsOfflineConnectionsAndDeduplicatesMountedPaths() throws {
+        let settings = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profile = settings.active.id
+        let offline = try NetworkConnection(profile: profile, name: "A", host: "offline").validated()
+        let first = try NetworkConnection(profile: profile, name: "B", host: "server").validated()
+        let alias = try NetworkConnection(profile: profile, name: "C", host: "alias").validated()
+        let receipt = VolumeReceipt(path: "/Volumes/" + UUID().uuidString, identity: "mounted")
+        var catalog = NetworkCatalog(directory: root)
+        try catalog.update(offline.id, to: .init(connection: offline))
+        try catalog.update(first.id, to: .init(connection: first, receipt: receipt))
+        try catalog.update(alias.id, to: .init(connection: alias, receipt: receipt))
+        let mounts = NetworkMounts(directory: root, settings: settings, volumes: { [receipt.path: receipt] })
+        #expect(mounts.sidebarConnections == [offline, first])
+        #expect(mounts.listed(receipt.path))
+        #expect(mounts.volume(offline.id) == nil)
     }
 
     @Test func coldStartProtectsReusedSMBPathBeforeFirstWrite() throws {

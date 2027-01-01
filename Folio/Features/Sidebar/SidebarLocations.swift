@@ -32,24 +32,8 @@ struct SidebarLocations: View {
                     action(place) { commands.showsRecent = true }
                 case .internalDisks, .externalDisks, .network, .diskImages, .iCloud, .cloudStorage:
                     if place == .network {
-                        ForEach(mounts.mountedConnections) { spec in
-                            row(place) {
-                                HStack(spacing: 4) {
-                                    Button {
-                                        mounts.open(spec.id, in: browser)
-                                    } label: {
-                                        SidebarPlaceLabel(place: place, title: spec.name, symbol: spec.kind.sidebarSymbol)
-                                    }.buttonStyle(.plain)
-                                        .accessibilityIdentifier("network-sidebar-" + spec.name)
-                                        .help(mounts.messages[spec.id] ?? spec.kind.rawValue + " · " + spec.host)
-                                    if mounts.busy(spec.id) {
-                                        ProgressView().controlSize(.mini)
-                                    } else {
-                                        Button("卸载", systemImage: "eject") { mounts.disconnect(spec) }
-                                            .labelStyle(.iconOnly).buttonStyle(.borderless)
-                                    }
-                                }
-                            }
+                        ForEach(mounts.sidebarConnections) { spec in
+                            networkConnection(spec, mounts: mounts)
                         }
                     }
                     ForEach(storage.rows(for: place, showingComputer: items.visible.contains(.computer))
@@ -77,6 +61,42 @@ struct SidebarLocations: View {
         .alert("无法保存位置设置", isPresented: Binding(
             get: { failure != nil }, set: { if !$0 { failure = nil } }
         )) { Button("好") {} } message: { Text(failure ?? "") }
+    }
+
+    private func networkConnection(_ spec: NetworkConnection, mounts: NetworkMounts) -> some View {
+        let mounted = mounts.volume(spec.id) != nil
+        let busy = mounts.busy(spec.id)
+        return row(.network) {
+            HStack(spacing: 4) {
+                Button {
+                    if mounted {
+                        mounts.open(spec.id, in: browser)
+                    } else {
+                        mounts.connect(spec, in: browser) { [weak commands = commands] issue in
+                            commands?.remoteStorageIssue = issue
+                        }
+                    }
+                } label: {
+                    SidebarPlaceLabel(place: .network, title: spec.name, symbol: spec.kind.sidebarSymbol)
+                }
+                .buttonStyle(.plain)
+                .disabled(!mounted && busy)
+                .accessibilityIdentifier("network-sidebar-" + spec.name)
+                .accessibilityValue(mounted ? "" : "未挂载")
+                .accessibilityHint(mounted ? "打开网络卷" : "连接并打开网络卷")
+                .help(mounts.messages[spec.id] ?? spec.kind.rawValue + " · " + spec.host)
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else if mounted {
+                    Button("卸载", systemImage: "eject") { mounts.disconnect(spec) }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless)
+                } else {
+                    Text("未挂载")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize()
+                        .accessibilityHidden(true)
+                }
+            }
+        }
     }
 
     private func folder(_ place: SidebarPlace, title: String, target: BrowserLocation, symbol: String? = nil) -> some View {
