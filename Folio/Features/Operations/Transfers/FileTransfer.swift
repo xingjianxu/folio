@@ -106,6 +106,7 @@ enum FileTransfer {
     private static func sameOpenObject(_ live: stat, _ observed: stat, path: Data) -> Bool {
         DeleteStamp(live, path: path).identity == DeleteStamp(observed, path: path).identity &&
             live.st_size == observed.st_size && live.st_mode == observed.st_mode &&
+            live.st_nlink == observed.st_nlink &&
             live.st_mtimespec.tv_sec == observed.st_mtimespec.tv_sec &&
             live.st_mtimespec.tv_nsec == observed.st_mtimespec.tv_nsec
     }
@@ -181,6 +182,7 @@ enum FileTransfer {
         let workPath = LocalFiles.path(of: work)
         let targetPath = LocalFiles.path(of: target)
         guard workPath != targetPath,
+              incoming.st_mode & S_IFMT == S_IFDIR || incoming.st_nlink == 1,
               LocalFiles.path(of: work.deletingLastPathComponent()) == LocalFiles.path(of: target.deletingLastPathComponent()),
               work.lastPathComponent.caseInsensitiveCompare(target.lastPathComponent) == .orderedSame else {
             return false
@@ -191,9 +193,14 @@ enum FileTransfer {
     static func exchange(_ work: URL, with target: URL, incoming: stat, previous: stat) throws {
         let swap = UInt32(RENAME_SWAP)
         if renamex_np(work.path, target.path, swap) != 0 {
-            guard [ENOTSUP, EINVAL, ENOSYS].contains(errno) else { throw LocalFiles.error() }
+            let failure = errno
+            guard [ENOTSUP, EINVAL, ENOSYS].contains(failure),
+                  incoming.st_dev != previous.st_dev || incoming.st_ino != previous.st_ino else {
+                errno = failure
+                throw LocalFiles.error()
+            }
             let persistent = LocalFiles.supportsPersistentObjectIDs(at: target)
-            guard matches(work, incoming, persistentIdentity: persistent),
+            guard matches(work, incoming),
                   try LocalFiles.version(at: target) == LocalFiles.version(previous) else { throw changed }
             guard rename(work.path, target.path) == 0 else { throw LocalFiles.error() }
             guard matches(target, incoming, persistentIdentity: persistent) else { throw changed }
@@ -302,7 +309,9 @@ enum FileTransfer {
         let writer = FileHandle(fileDescriptor: out, closeOnDealloc: true)
         defer { try? writer.close() }
         var staged = try StagingEntry(temporary, handle: writer)
-        var keep = false
+        // Do not take ownership of cleanup for a resumed path until we prove
+        // the opened descriptor matches the checkpoint's recorded identity.
+        var keep = offset != nil
         defer { if !keep { staged.cleanUp() } }
         var total = UInt64(0)
         var hash = SHA256()
@@ -311,6 +320,7 @@ enum FileTransfer {
             guard LocalFiles.identity(resumed, path: LocalFiles.path(of: temporary)) == offset.temporaryID.objectID else {
                 throw changed
             }
+            keep = false
             while total < offset.count {
                 guard let prefix = try reader.read(upToCount: Int(min(1 << 20, offset.count - total))),
                       !prefix.isEmpty else { throw changed }

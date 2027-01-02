@@ -864,6 +864,17 @@ extension FileOperationsTests {
             try handle2.close()
             staged2.cleanUp()
             #expect(!files.fileExists(atPath: second.path))
+
+            // Replacing a hard link with another link to the same inode must either
+            // unlink the source link (APFS RENAME_SWAP) or fail rather than silently no-op.
+            let original = root.appending(path: "source.txt")
+            let hardLink = root.appending(path: "hardlink.txt")
+            try files.linkItem(at: original, to: hardLink)
+            let linkStat = try LocalFiles.metadata(hardLink)
+            let origStat = try LocalFiles.metadata(original)
+            try FileTransfer.exchange(hardLink, with: original, incoming: linkStat, previous: origStat)
+            #expect(!files.fileExists(atPath: hardLink.path))
+            #expect(try Data(contentsOf: original) == Data("new".utf8))
         }
     }
 }
@@ -949,7 +960,7 @@ extension FileOperationsTests {
                 try #require(fd >= 0)
                 let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
                 let beforeIno = try LocalFiles.metadata(leak).st_ino
-                var staged = try FileTransfer.StagingEntry(leak, handle: handle)
+                let staged = try FileTransfer.StagingEntry(leak, handle: handle)
                 try handle.write(contentsOf: Data("exfat cluster".utf8))
                 try handle.synchronize()
                 let afterIno = try LocalFiles.metadata(leak).st_ino
@@ -957,6 +968,20 @@ extension FileOperationsTests {
                 staged.cleanUp()
                 try handle.close()
                 #expect(!files.fileExists(atPath: leak.path))
+
+                let replaced = FileTransfer.staging(at: volume.appending(path: "replaced.txt"))
+                let fd2 = open(replaced.path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+                try #require(fd2 >= 0)
+                let handle2 = FileHandle(fileDescriptor: fd2, closeOnDealloc: true)
+                defer { try? handle2.close() }
+                var staged2 = try FileTransfer.StagingEntry(replaced, handle: handle2)
+                try handle2.write(contentsOf: Data("first".utf8))
+                try handle2.synchronize()
+                try files.moveItem(at: replaced, to: volume.appending(path: "moved.tmp"))
+                try Data("external-exfat".utf8).write(to: replaced)
+                #expect(throws: ActionFailure.self) { try staged2.verifyAndRefresh() }
+                staged2.cleanUp()
+                #expect(try Data(contentsOf: replaced) == Data("external-exfat".utf8))
             }
         }
     }
