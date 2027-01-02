@@ -556,4 +556,50 @@ extension ArchiveBrowserUITests {
         XCTAssertTrue(window.sheets.firstMatch.waitForNonExistence(timeout: 3))
         summary.assertBrowserCounts("共 2 项 · 已选 2 项目")
     }
+
+    func testBrowseISOReadOnlyPreviewAndExtract() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let stage = fixture.root.appending(path: "ISOStage")
+        let notes = stage.appending(path: "Notes")
+        try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+        for name in ["Blue.txt", "Amber.txt"] {
+            try Data("ISO Preview \(name)".utf8).write(to: notes.appending(path: name))
+        }
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        tool.arguments = ["makehybrid", "-iso", "-joliet", "-udf", "-o",
+                          fixture.directory.appending(path: "Sample.iso").path, stage.path]
+        try tool.run()
+        tool.waitUntilExit()
+        XCTAssertEqual(tool.terminationStatus, 0)
+
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let rows = window.outlineRows.staticTexts
+        XCTAssertTrue(rows["Sample.iso"].waitForExistence(timeout: 8))
+        rows["Sample.iso"].doubleClick()
+        XCTAssertTrue(rows["Notes"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(window.descendants(matching: .any)["archiveAccess"].exists)
+        XCTAssertTrue(window.staticTexts["只读"].exists)
+        XCTAssertFalse(window.descendants(matching: .any)["archiveEdit"].exists)
+        rows["Notes"].doubleClick()
+        XCTAssertTrue(rows["Blue.txt"].waitForExistence(timeout: 5), app.debugDescription)
+        rows["Blue.txt"].doubleClick()
+        XCTAssertTrue(app.staticTexts["ISO Preview Blue.txt"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["cancelArchive"].click()
+        XCTAssertTrue(window.sheets.firstMatch.waitForNonExistence(timeout: 3))
+        rows["Blue.txt"].click()
+        window.buttons["extractSelection"].click()
+        let confirm = app.buttons["confirmArchive"]
+        XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
+        confirm.click()
+        let extracted = window.outlines["源面板文件列表"].outlineRows.containing(.staticText, identifier: "Blue.txt").firstMatch
+        XCTAssertTrue(extracted.wait(for: \.isSelected, toEqual: true, timeout: 8), app.debugDescription)
+        XCTAssertEqual(try String(contentsOf: fixture.directory.appending(path: "Blue.txt"), encoding: .utf8), "ISO Preview Blue.txt")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.directory.appending(path: "Amber.txt").path))
+    }
 }

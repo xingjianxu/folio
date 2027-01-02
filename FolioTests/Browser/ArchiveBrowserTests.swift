@@ -846,4 +846,106 @@ extension ArchiveBrowserTests {
             #expect(session.selection.isEmpty)
         }
     }
+
+    private static func makeISO(source: URL, output: URL, flags: [String]) throws {
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        tool.arguments = ["makehybrid"] + flags + ["-o", output.path, source.path]
+        tool.standardOutput = FileHandle.nullDevice
+        tool.standardError = FileHandle.nullDevice
+        try tool.run()
+        tool.waitUntilExit()
+        try #require(tool.terminationStatus == 0)
+    }
+
+    private final class StubOpener: SystemFileOpening {
+        var opened: [(URL, URL?)] = []
+        func chooseApplication() async -> URL? { nil }
+        func open(_ url: URL, with application: URL?) async throws -> URL? {
+            opened.append((url, application))
+            return application
+        }
+    }
+
+    @Test func opensISOReadOnlyPreviewsAndExtracts() async throws {
+        try await LocalBrowserFixture.withBrowser(files: []) { browser, root in
+            let stage = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            let docs = stage.appending(path: "Docs")
+            try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: stage) }
+            try Data("hello iso".utf8).write(to: docs.appending(path: "Readme.txt"))
+            try Data("second".utf8).write(to: docs.appending(path: "Other.txt"))
+
+            let isoURL = root.appending(path: "Disc.iso")
+            try Self.makeISO(source: stage, output: isoURL, flags: ["-iso", "-joliet", "-udf"])
+
+            browser.retryLoad()
+            await browser.loadPending()
+            let row = try #require(browser.visibleItems.first { $0.name == "Disc.iso" })
+            let isoResource = try #require(row.resource)
+            let target = try #require(browser.visibleItems.first { $0.kind == .directory }?.resource)
+
+            // Explicit Open With still hands the .iso URL to the selected macOS application (e.g., DiskImageMounter).
+            let mounter = URL(filePath: "/System/Library/CoreServices/DiskImageMounter.app")
+            let stub = StubOpener()
+            let customOpen = BrowserOpen(handler: stub)
+            browser.select([row.id])
+            await customOpen.begin(in: browser, method: .application(mounter))?.value
+            #expect(browser.archive == nil)
+            #expect(stub.opened.count == 1)
+            #expect(stub.opened.first?.0.lastPathComponent == "Disc.iso")
+            #expect(stub.opened.first?.1 == mounter)
+
+            // Default Open browses the .iso directly without mounting.
+            BrowserOpen.shared.begin(in: browser)
+            let session = try #require(browser.archive)
+            try await session.open(isoResource)
+            #expect(!session.canEdit)
+            #expect(session.root?.format == "UDF")
+            let folder = try #require(session.entries.first { $0.displayName == "Docs" && $0.capabilities.list })
+            try await session.enter(folder)
+            session.filter = "Readme"
+            try await session.refresh(#require(session.filterRequest))
+            #expect(session.entries.map(\.displayName) == ["Readme.txt"])
+
+            let member = try #require(session.entries.first)
+            let localFiles = try #require(browser.localFiles)
+            let info = try await localFiles.actions.inspectArchive(member, preview: true)
+            #expect(info.content == Data("hello iso".utf8))
+            #expect(member.archivePackedBytes == nil && member.archiveCompressionRatio == nil)
+
+            let extract = try ArchivePlan(.extract([member], root: nil), browser: browser)
+            let job = try await extract.submit(.init(), destination: target)
+            try await extract.follow(job, destination: target)
+            await browser.loadPending()
+            #expect(browser.archive == nil && browser.currentLocation == target.transferLocation)
+            #expect(try Data(contentsOf: root.appending(path: "subfolder/Readme.txt")) == Data("hello iso".utf8))
+            #expect(!FileManager.default.fileExists(atPath: root.appending(path: "subfolder/Other.txt").path))
+        }
+    }
+
+    #if os(macOS)
+    @Test func hoverPreviewSummarizesISOContents() async throws {
+        try await LocalBrowserFixture.withBrowser(files: []) { browser, root in
+            let stage = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            try FileManager.default.createDirectory(at: stage.appending(path: "Folder"), withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: stage) }
+            try Data("a".utf8).write(to: stage.appending(path: "Alpha.txt"))
+            try Self.makeISO(source: stage, output: root.appending(path: "Hover.iso"), flags: ["-iso", "-joliet"])
+
+            browser.retryLoad()
+            await browser.loadPending()
+            let item = try #require(browser.visibleItems.first { $0.name == "Hover.iso" })
+            let localFiles = try #require(browser.localFiles)
+            let content = try await HoverPreviewContent.load(item, localFiles: localFiles, scale: 2)
+            guard case let .summary(total, lines) = content else {
+                Issue.record("Expected ISO hover preview summary, got \(content)")
+                return
+            }
+            #expect(total == 2)
+            #expect(lines.contains("Alpha.txt"))
+            #expect(lines.contains("Folder/"))
+        }
+    }
+    #endif
 }

@@ -57,6 +57,11 @@ struct ArchiveBrowser: View {
                     Button("解锁") { unlock() }
                         .disabled(session.busy || headerPassword.isEmpty)
                 } else {
+                    if session.root == nil && session.file.archiveSuffix == "iso" {
+                        Text("仅支持免挂载浏览 ISO 9660 与 UDF 映像。其他格式的磁盘映像可通过右键「打开方式」由系统挂载。")
+                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                    }
                     Button("重新打开") { run { try await session.open(session.file) } }
                 }
                 Spacer()
@@ -164,6 +169,9 @@ struct ArchiveBrowser: View {
                 let detail = member.flatMap { file -> String? in
                     guard file.hasSizeBytes else { return nil }
                     let size = Int64(clamping: file.sizeBytes).formatted(.byteCount(style: .file))
+                    if info.format == "ISO" || info.format == "UDF" {
+                        return " · 大小 \(size)"
+                    }
                     return " · 原始 \(size) · 压缩率 \(ArchiveColumn.ratio.label(for: file))"
                 }
                 Text(verbatim: format + (detail ?? ""))
