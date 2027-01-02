@@ -1,9 +1,148 @@
 import CryptoKit
 import Darwin
 import Foundation
+import os
+
+/// Thread-safe bridge between `FileScheduler` and blocking native `copyfile(3)` callbacks
+/// for pause, cancellation, and global/per-job bandwidth throttling without blocking the
+/// Swift Concurrency cooperative pool.
+final class TransferThrottle: @unchecked Sendable {
+    private struct JobState {
+        var paused = false
+        var cancelled = false
+        var limit: UInt64 = 0
+        var budget: TimeInterval = 0
+    }
+
+    private struct State {
+        var stopping = false
+        var globalLimit: UInt64 = 0
+        var sharedBudget: TimeInterval = 0
+        var jobs: [String: JobState] = [:]
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func setStopping(_ value: Bool) {
+        state.withLock { $0.stopping = value }
+    }
+
+    func setGlobalLimit(_ limit: UInt64) {
+        state.withLock {
+            $0.globalLimit = limit
+            $0.sharedBudget = 0
+        }
+    }
+
+    func setJobLimit(_ limit: UInt64, for jobID: String) {
+        state.withLock {
+            $0.jobs[jobID, default: JobState()].limit = limit
+            $0.jobs[jobID]?.budget = 0
+        }
+    }
+
+    func setPaused(_ paused: Bool, for jobID: String) {
+        state.withLock {
+            $0.jobs[jobID, default: JobState()].paused = paused
+        }
+    }
+
+    func setCancelled(_ cancelled: Bool, for jobID: String) {
+        state.withLock {
+            $0.jobs[jobID, default: JobState()].cancelled = cancelled
+        }
+    }
+
+    func register(jobID: String, limit: UInt64, paused: Bool) {
+        state.withLock {
+            $0.jobs[jobID] = JobState(paused: paused, cancelled: false, limit: limit, budget: 0)
+        }
+    }
+
+    func unregister(jobID: String) {
+        state.withLock {
+            _ = $0.jobs.removeValue(forKey: jobID)
+        }
+    }
+
+    func effectiveLimit(for jobID: String) -> UInt64 {
+        state.withLock { state in
+            let global = state.globalLimit
+            let individual = state.jobs[jobID]?.limit ?? 0
+            if global > 0 && individual > 0 { return min(global, individual) }
+            return max(global, individual)
+        }
+    }
+
+    func isActive(jobID: String) -> Bool {
+        state.withLock { state in
+            guard !state.stopping else { return false }
+            return state.jobs[jobID]?.cancelled != true
+        }
+    }
+
+    /// Blocks the calling transfer thread while paused or waiting for rate budget.
+    /// Returns `false` if cancelled or stopping.
+    func wait(jobID: String, bytes: UInt64, isTaskCancelled: () -> Bool) -> Bool {
+        var remainingBytes = bytes
+        while true {
+            if isTaskCancelled() { return false }
+            let now = ProcessInfo.processInfo.systemUptime
+            let toCharge = remainingBytes
+            let action: (cancelled: Bool, sleep: TimeInterval, charged: Bool) = state.withLock { state in
+                guard !state.stopping, state.jobs[jobID]?.cancelled != true else {
+                    return (true, 0, false)
+                }
+                if state.jobs[jobID]?.paused == true {
+                    return (false, 0.03, false)
+                }
+                let global = state.globalLimit
+                let individual = state.jobs[jobID]?.limit ?? 0
+                var didCharge = false
+                if toCharge > 0 {
+                    if global > 0 {
+                        let base = max(now, state.sharedBudget)
+                        state.sharedBudget = base + Double(toCharge) / Double(global)
+                    }
+                    if individual > 0 {
+                        var job = state.jobs[jobID, default: JobState()]
+                        let base = max(now, job.budget)
+                        job.budget = base + Double(toCharge) / Double(individual)
+                        state.jobs[jobID] = job
+                    }
+                    didCharge = true
+                }
+                let next = max(global > 0 ? state.sharedBudget : 0,
+                               individual > 0 ? (state.jobs[jobID]?.budget ?? 0) : 0)
+                if next > now {
+                    return (false, min(0.03, next - now), didCharge)
+                }
+                return (false, 0, didCharge)
+            }
+            if action.charged { remainingBytes = 0 }
+            if action.cancelled { return false }
+            if action.sleep > 0 {
+                Thread.sleep(forTimeInterval: action.sleep)
+                continue
+            }
+            return true
+        }
+    }
+}
 
 enum FileTransfer {
     static let changed = ActionFailure.rejected("文件或目标位置已更改，已停止操作。")
+
+    private static let transferQueue = DispatchQueue(
+        label: "cn.bixlab.Folio.fileTransfer",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+
+    struct CopyResult: Sendable {
+        let preserved: Bool
+        let cloned: Bool
+    }
 
     static func digest(_ url: URL, length: UInt64? = nil) throws -> Data {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
@@ -27,108 +166,44 @@ enum FileTransfer {
         output.deletingLastPathComponent().appending(path: ".folio-\(UUID().uuidString).tmp")
     }
 
-    /// Keep the identity of a private staging entry. After an interrupted
-    /// replacement this name may belong to the displaced file instead.
-    /// When bound to an open descriptor, track the live vnode across filesystems
-    /// such as exFAT whose synthesized inode changes on first cluster allocation.
-    struct StagingEntry {
+    /// Lightweight guard for a private `.folio-<UUID>.tmp` staging file or directory.
+    /// On filesystems with persistent object IDs (APFS/HFS+), verifies identity before
+    /// deleting so an externally replaced entry at the same name is never unlinked.
+    /// On non-persistent volumes (exFAT/FAT32), matches the private staging prefix and kind.
+    struct StagingEntry: Sendable {
         private let url: URL
-        private var stamp: DeleteStamp
-        private let device: dev_t
+        private let isDirectory: Bool
         private let persistentIdentity: Bool
-        private var handle: FileHandle?
+        private let identity: String?
+        private var armed = true
 
-        init(_ url: URL, handle: FileHandle? = nil) throws {
+        init(_ url: URL) throws {
             self.url = url
-            self.handle = handle
-            let path = LocalFiles.path(of: url)
-            if let handle {
-                var info = stat()
-                guard fstat(handle.fileDescriptor, &info) == 0 else { throw LocalFiles.error() }
-                let observed = try LocalFiles.metadata(url)
-                guard FileTransfer.sameOpenObject(info, observed, path: path) else { throw FileTransfer.changed }
-                stamp = DeleteStamp(info, path: path)
-                device = info.st_dev
-                persistentIdentity = LocalFiles.supportsPersistentObjectIDs(for: handle.fileDescriptor)
-            } else {
-                let info = try LocalFiles.metadata(url)
-                stamp = DeleteStamp(info, path: path)
-                device = info.st_dev
-                persistentIdentity = LocalFiles.supportsPersistentObjectIDs(at: url)
-            }
+            let info = try LocalFiles.metadata(url)
+            isDirectory = info.st_mode & S_IFMT == S_IFDIR
+            let caps = VolumeCapabilities.of(url)
+            persistentIdentity = caps.supportsPersistentObjectIDs
+            identity = persistentIdentity ? LocalFiles.objectIdentity(info, path: LocalFiles.path(of: url)) : nil
         }
 
-        @discardableResult
-        mutating func verifyAndRefresh() throws -> stat {
-            let path = LocalFiles.path(of: url)
-            let observed = try LocalFiles.metadata(url)
-            guard let handle else {
-                guard DeleteStamp(observed, path: path).identity == stamp.identity else { throw FileTransfer.changed }
-                return observed
-            }
-            var live = stat()
-            guard fstat(handle.fileDescriptor, &live) == 0 else { throw LocalFiles.error() }
-            if persistentIdentity {
-                guard DeleteStamp(live, path: path).identity == stamp.identity else { throw FileTransfer.changed }
-            } else {
-                guard live.st_dev == device,
-                      (live.st_mode & S_IFMT == S_IFDIR) == stamp.isDirectory else { throw FileTransfer.changed }
-            }
-            guard FileTransfer.sameOpenObject(live, observed, path: path) else { throw FileTransfer.changed }
-            stamp = DeleteStamp(live, path: path)
-            return observed
-        }
-
-        /// Snapshot the live descriptor identity before closing it so cleanUp()
-        /// can still recognize the staged entry if publish subsequently fails.
-        mutating func detach() throws {
-            _ = try verifyAndRefresh()
-            handle = nil
+        mutating func disarm() {
+            armed = false
         }
 
         func cleanUp() {
+            guard armed else { return }
             let path = LocalFiles.path(of: url)
             guard let observed = try? LocalFiles.metadata(url) else { return }
-            if let handle {
-                var live = stat()
-                guard fstat(handle.fileDescriptor, &live) == 0,
-                      live.st_dev == device,
-                      (!persistentIdentity || DeleteStamp(live, path: path).identity == stamp.identity),
-                      FileTransfer.sameOpenObject(live, observed, path: path) else { return }
+            if persistentIdentity, let identity {
+                guard LocalFiles.objectIdentity(observed, path: path) == identity else { return }
             } else {
-                guard DeleteStamp(observed, path: path).identity == stamp.identity else { return }
+                let name = url.lastPathComponent
+                guard (name.hasPrefix(".folio-") || UUID(uuidString: name) != nil),
+                      (observed.st_mode & S_IFMT == S_IFDIR) == isDirectory else { return }
             }
-            if stamp.isDirectory { try? FileManager.default.removeItem(at: url) }
+            if isDirectory { try? FileManager.default.removeItem(at: url) }
             else { unlink(url.path) }
         }
-    }
-
-    private static func sameOpenObject(_ live: stat, _ observed: stat, path: Data) -> Bool {
-        DeleteStamp(live, path: path).identity == DeleteStamp(observed, path: path).identity &&
-            live.st_size == observed.st_size && live.st_mode == observed.st_mode &&
-            live.st_nlink == observed.st_nlink &&
-            live.st_mtimespec.tv_sec == observed.st_mtimespec.tv_sec &&
-            live.st_mtimespec.tv_nsec == observed.st_mtimespec.tv_nsec
-    }
-
-    private static func matches(_ file: URL, _ expected: stat, persistentIdentity: Bool = true) -> Bool {
-        guard let observed = try? LocalFiles.metadata(file) else { return false }
-        // A rename changes ctime, but leaves the object, mtime and size intact.
-        // On filesystems without persistent object IDs (e.g. exFAT), renaming a
-        // 0-byte file can also change its synthesized st_ino.
-        let path = LocalFiles.path(of: file)
-        let sameIdentity: Bool
-        if persistentIdentity || expected.st_size > 0 || expected.st_mode & S_IFMT == S_IFDIR {
-            sameIdentity = DeleteStamp(observed, path: path).identity == DeleteStamp(expected, path: path).identity
-        } else {
-            sameIdentity = observed.st_dev == expected.st_dev &&
-                observed.st_birthtimespec.tv_sec == expected.st_birthtimespec.tv_sec &&
-                observed.st_birthtimespec.tv_nsec == expected.st_birthtimespec.tv_nsec
-        }
-        return sameIdentity &&
-            observed.st_size == expected.st_size && observed.st_mode == expected.st_mode &&
-            observed.st_mtimespec.tv_sec == expected.st_mtimespec.tv_sec &&
-            observed.st_mtimespec.tv_nsec == expected.st_mtimespec.tv_nsec
     }
 
     static func publish(_ work: URL, to target: URL, replacing expected: String? = nil) throws {
@@ -147,38 +222,39 @@ enum FileTransfer {
         try exchange(work, with: target, incoming: incoming, previous: previous)
     }
 
-    /// Only an occupied name is retryable. The caller still owns the complete staged file.
+    /// Publishes `work` to `target` only when `target` is vacant (or is the same entry
+    /// in a case-only rename on a case-insensitive volume). Returns `false` if occupied.
     static func publishIfVacant(_ work: URL, to target: URL) throws -> Bool {
         try Task.checkCancellation()
         if let entry = try NetworkVolumes.check(target, writing: true) {
             if (try? LocalFiles.metadata(target)) != nil { return false }
             try NetworkFileSafety.publish(work, to: target, expected: nil, volume: entry)
-        } else if renamex_np(work.path, target.path, UInt32(RENAME_EXCL)) != 0 {
+            return true
+        }
+        let caps = VolumeCapabilities.of(target)
+        if caps.supportsRenameExcl {
+            if renamex_np(work.path, target.path, UInt32(RENAME_EXCL)) == 0 {
+                return true
+            }
             if errno == EEXIST { return false }
             guard [ENOTSUP, EINVAL, ENOSYS].contains(errno) else { throw LocalFiles.error() }
-            return try publishWithoutExclusiveRename(work, to: target)
         }
-        return true
-    }
-
-    /// Local filesystems such as exFAT and FAT do not implement RENAME_EXCL.
-    /// Confirm the target name is absent (or refers to the same entry in a
-    /// case-only rename on a case-insensitive volume) before renaming.
-    private static func publishWithoutExclusiveRename(_ work: URL, to target: URL) throws -> Bool {
         let incoming = try LocalFiles.metadata(work)
         var existing = stat()
         if lstat(target.path, &existing) == 0 {
-            guard isCaseOnlyRename(work, to: target, incoming: incoming, existing: existing) else { return false }
+            guard isCaseOnlyRename(work, to: target, incoming: incoming, existing: existing, caps: caps) else {
+                return false
+            }
         } else if errno != ENOENT {
             throw LocalFiles.error()
         }
-        let persistent = LocalFiles.supportsPersistentObjectIDs(at: work)
         guard rename(work.path, target.path) == 0 else { throw LocalFiles.error() }
-        guard matches(target, incoming, persistentIdentity: persistent) else { throw changed }
         return true
     }
 
-    private static func isCaseOnlyRename(_ work: URL, to target: URL, incoming: stat, existing: stat) -> Bool {
+    private static func isCaseOnlyRename(_ work: URL, to target: URL, incoming: stat, existing: stat,
+                                         caps: VolumeCapabilities) -> Bool {
+        guard !caps.isCaseSensitive else { return false }
         let workPath = LocalFiles.path(of: work)
         let targetPath = LocalFiles.path(of: target)
         guard workPath != targetPath,
@@ -187,59 +263,84 @@ enum FileTransfer {
               work.lastPathComponent.caseInsensitiveCompare(target.lastPathComponent) == .orderedSame else {
             return false
         }
-        return sameOpenObject(incoming, existing, path: targetPath)
+        return incoming.st_dev == existing.st_dev &&
+            incoming.st_ino == existing.st_ino &&
+            incoming.st_size == existing.st_size &&
+            incoming.st_mode == existing.st_mode &&
+            incoming.st_mtimespec.tv_sec == existing.st_mtimespec.tv_sec &&
+            incoming.st_mtimespec.tv_nsec == existing.st_mtimespec.tv_nsec
+    }
+
+    private static func matches(_ file: URL, _ expected: stat) -> Bool {
+        guard let observed = try? LocalFiles.metadata(file) else { return false }
+        let path = LocalFiles.path(of: file)
+        return LocalFiles.objectIdentity(observed, path: path) == LocalFiles.objectIdentity(expected, path: path) &&
+            observed.st_size == expected.st_size &&
+            observed.st_mode == expected.st_mode &&
+            observed.st_mtimespec.tv_sec == expected.st_mtimespec.tv_sec &&
+            observed.st_mtimespec.tv_nsec == expected.st_mtimespec.tv_nsec
     }
 
     static func exchange(_ work: URL, with target: URL, incoming: stat, previous: stat) throws {
-        let swap = UInt32(RENAME_SWAP)
-        if renamex_np(work.path, target.path, swap) != 0 {
+        let caps = VolumeCapabilities.of(target)
+        let sameInode = incoming.st_dev == previous.st_dev && incoming.st_ino == previous.st_ino
+        if caps.supportsRenameSwap && caps.isLocal {
+            let swap = UInt32(RENAME_SWAP)
+            if renamex_np(work.path, target.path, swap) == 0 {
+                // Verify both swapped entries still match expectations; reverse the swap if a
+                // concurrent rename raced into `target` between preflight and `RENAME_SWAP`.
+                guard matches(target, incoming), matches(work, previous) else {
+                    if matches(target, incoming) { _ = renamex_np(work.path, target.path, swap) }
+                    throw changed
+                }
+                guard unlink(work.path) == 0 else { throw LocalFiles.error() }
+                return
+            }
             let failure = errno
-            guard [ENOTSUP, EINVAL, ENOSYS].contains(failure),
-                  incoming.st_dev != previous.st_dev || incoming.st_ino != previous.st_ino else {
+            guard [ENOTSUP, EINVAL, ENOSYS].contains(failure) else {
                 errno = failure
                 throw LocalFiles.error()
             }
-            let persistent = LocalFiles.supportsPersistentObjectIDs(at: target)
-            guard matches(work, incoming),
-                  try LocalFiles.version(at: target) == LocalFiles.version(previous) else { throw changed }
+        }
+        // POSIX rename(2) is a silent no-op when both paths link to the same inode.
+        guard !sameInode else { throw changed }
+        do {
+            _ = try FileManager.default.replaceItemAt(target, withItemAt: work, backupItemName: nil, options: [])
+        } catch {
+            // Fallback for volumes where Foundation's replaceItemAt cannot create its
+            // internal backup directory; POSIX rename atomically replaces the file.
             guard rename(work.path, target.path) == 0 else { throw LocalFiles.error() }
-            guard matches(target, incoming, persistentIdentity: persistent) else { throw changed }
-            return
         }
-        // A concurrent rename can win between the preflight and swap.
-        // Preserve unexpected entries and reverse the swap if possible.
-        guard matches(target, incoming), matches(work, previous) else {
-            if matches(target, incoming) { _ = renamex_np(work.path, target.path, swap) }
-            throw changed
-        }
-        guard unlink(work.path) == 0 else { throw LocalFiles.error() }
     }
 
     @discardableResult
     static func write(_ data: Data, to target: URL, replacing expected: String? = nil) throws -> Bool {
         let remote = try NetworkVolumes.check(target, writing: true)
+        let targetCaps = VolumeCapabilities.of(target)
         let temporary = staging(at: target)
         let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw LocalFiles.error() }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
-        var staged = try StagingEntry(temporary, handle: file)
+        var staged = try StagingEntry(temporary)
         defer { staged.cleanUp() }
         try file.write(contentsOf: data)
         var preserved = true
         if expected != nil {
             let permissions = try LocalFiles.metadata(target).st_mode & 0o777
             let modeResult = fchmod(fd, permissions)
-            if modeResult != 0 && remote == nil && ![ENOTSUP, EINVAL, EPERM].contains(errno) {
+            if modeResult != 0 && remote == nil && targetCaps.supportsPermissions &&
+                ![ENOTSUP, EINVAL, EPERM].contains(errno) {
                 throw LocalFiles.error()
             }
             var written = stat()
-            preserved = modeResult == 0 && fstat(fd, &written) == 0 && written.st_mode & 0o777 == permissions
+            preserved = targetCaps.supportsPermissions && modeResult == 0 &&
+                fstat(fd, &written) == 0 && written.st_mode & 0o777 == permissions
         }
         try file.synchronize()
-        try staged.detach()
         try file.close()
         try publish(temporary, to: target, replacing: expected)
+        staged.disarm()
         return preserved
     }
 
@@ -263,114 +364,290 @@ enum FileTransfer {
         if folder {
             guard mkdirat(parent, name, 0o755) == 0 else { throw LocalFiles.error() }
         } else {
-            let fd = openat(parent, name, O_CREAT | O_WRONLY | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o644)
+            let fd = openat(parent, name, O_CREAT | O_WRONLY | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
             guard fd >= 0 else { throw LocalFiles.error() }
             close(fd)
         }
     }
 
-    static func verifyPrefix(_ offset: CopyOffset, input: URL, target: URL) throws {
-        let source = offset.temporaryID.source
-        let parent = target.deletingLastPathComponent()
-        guard offset.temporary.deletingLastPathComponent().standardizedFileURL.path == parent.standardizedFileURL.path,
-              offset.temporary.lastPathComponent.hasPrefix(".folio-"),
-              try LocalFiles.resource(at: parent, source: source).id == offset.parentID,
-              try LocalFiles.resource(at: offset.temporary, source: source).id == offset.temporaryID,
-              try LocalFiles.version(at: input) == offset.sourceVersion,
-              try digest(input, length: offset.count) == offset.digest,
-              try digest(offset.temporary, length: offset.count) == offset.digest
-        else { throw changed }
+    /// Copies a regular file or directory to `target` using macOS native `clonefile(2)`
+    /// (for same-volume APFS CoW when unthrottled) or `copyfile(3)` with live progress,
+    /// pause/throttle, cancellation, and filesystem-aware metadata preservation.
+    static func copy(_ input: URL, to target: URL, job: ScheduledFileJob, index: Int,
+                     throttle: TransferThrottle,
+                     onProgress: @escaping @Sendable (UInt64) -> Void) async throws -> CopyResult {
+        let srcInfo = try LocalFiles.metadata(input)
+        let kind = srcInfo.st_mode & S_IFMT
+        guard kind == S_IFREG || kind == S_IFDIR else { throw DirectoryFailure(.unsupported) }
+        let isDirectory = kind == S_IFDIR
+        let targetParent = target.deletingLastPathComponent()
+        let parentInfo = try LocalFiles.metadata(targetParent)
+        let targetCaps = VolumeCapabilities.of(targetParent)
+        let sameVolume = srcInfo.st_dev == parentInfo.st_dev
+        let replacing = job.choices[index] == .replace ? job.existing[index] : nil
+        if isDirectory { guard replacing == nil else { throw changed } }
+
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let jobID = job.id
+        let temporary = staging(at: target)
+
+        // Stage via native clonefile/copyfile on a dedicated blocking queue so Swift
+        // Concurrency threads are never blocked, then publish back in the caller's Swift
+        // Task so @TaskLocal (e.g. NetworkFileSafety.replacement) and Task cancellation work.
+        let stagedResult: (staged: StagingEntry, preserved: Bool, cloned: Bool) =
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    transferQueue.async {
+                        do {
+                            let result = try stageNativeCopy(
+                                input: input,
+                                srcInfo: srcInfo,
+                                isDirectory: isDirectory,
+                                temporary: temporary,
+                                sameVolume: sameVolume,
+                                targetCaps: targetCaps,
+                                jobID: jobID,
+                                throttle: throttle,
+                                isTaskCancelled: { cancelled.withLock { $0 } },
+                                onProgress: onProgress
+                            )
+                            continuation.resume(returning: result)
+                        } catch {
+                            continuation.resume(throwing: error)
+                        }
+                    }
+                }
+            } onCancel: {
+                cancelled.withLock { $0 = true }
+            }
+
+        var staged = stagedResult.staged
+        defer { staged.cleanUp() }
+        try Task.checkCancellation()
+        try publish(temporary, to: target, replacing: replacing)
+        staged.disarm()
+        return CopyResult(preserved: stagedResult.preserved, cloned: stagedResult.cloned)
     }
 
-    /// Publish from the same volume only after byte verification, preserving
-    /// the descriptor across pauses. A recovered copy never deletes its source.
-    @concurrent
-    static func copy(_ input: URL, to target: URL, job: ScheduledFileJob, index: Int,
-                     scheduler: FileScheduler) async throws -> Bool {
-        let item = job.record.job.items[index]
-        let source = item.source.id.source
-        let originalVersion = try LocalFiles.version(at: input)
-        let fd = open(input.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { throw LocalFiles.error() }
-        let reader = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? reader.close() }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              LocalFiles.version(info) == originalVersion,
-              job.versions[index] == originalVersion else { throw changed }
-        let parent = target.deletingLastPathComponent()
-        let parentID = try LocalFiles.resource(at: parent, source: source).id
-        let offset = job.offsets[index]
-        if let offset { try verifyPrefix(offset, input: input, target: target) }
-        let temporary = offset?.temporary ?? staging(at: target)
-        let flags = O_RDWR | O_CLOEXEC | O_NOFOLLOW
-        let out = open(temporary.path, offset == nil ? flags | O_CREAT | O_EXCL : flags, 0o600)
-        guard out >= 0 else { throw LocalFiles.error() }
-        let writer = FileHandle(fileDescriptor: out, closeOnDealloc: true)
-        defer { try? writer.close() }
-        var staged = try StagingEntry(temporary, handle: writer)
-        // Do not take ownership of cleanup for a resumed path until we prove
-        // the opened descriptor matches the checkpoint's recorded identity.
-        var keep = offset != nil
-        defer { if !keep { staged.cleanUp() } }
-        var total = UInt64(0)
-        var hash = SHA256()
-        if let offset {
-            let resumed = try staged.verifyAndRefresh()
-            guard LocalFiles.identity(resumed, path: LocalFiles.path(of: temporary)) == offset.temporaryID.objectID else {
-                throw changed
-            }
-            keep = false
-            while total < offset.count {
-                guard let prefix = try reader.read(upToCount: Int(min(1 << 20, offset.count - total))),
-                      !prefix.isEmpty else { throw changed }
-                hash.update(data: prefix)
-                total += UInt64(prefix.count)
-            }
-            try writer.truncate(atOffset: total)
-            try writer.seek(toOffset: total)
+    private final class CopyCallbackContext {
+        let jobID: String
+        let throttle: TransferThrottle
+        let isTaskCancelled: () -> Bool
+        let onProgress: (UInt64) -> Void
+        var currentFileCopied: UInt64 = 0
+        var totalCopied: UInt64 = 0
+        var lastReportedTime: TimeInterval = 0
+        var lastReportedBytes: UInt64 = 0
+        var metadataDegraded = false
+        var abortedByCancellation = false
+        var dataError: Int32 = 0
+
+        init(jobID: String, throttle: TransferThrottle, isTaskCancelled: @escaping () -> Bool,
+             onProgress: @escaping (UInt64) -> Void) {
+            self.jobID = jobID
+            self.throttle = throttle
+            self.isTaskCancelled = isTaskCancelled
+            self.onProgress = onProgress
         }
-        var last = ProcessInfo.processInfo.systemUptime
-        var checkpoint = total
-        do {
-            while total < UInt64(info.st_size) {
-                let count = try await scheduler.allowance(job.id, maximum: min(1 << 20, Int(info.st_size) - Int(total)))
-                guard let bytes = try reader.read(upToCount: count), !bytes.isEmpty else { throw changed }
-                hash.update(data: bytes)
-                try writer.write(contentsOf: bytes)
-                total += UInt64(bytes.count)
+    }
+
+    private static let copyCallback: copyfile_callback_t = { what, stage, state, _, _, rawContext in
+        guard let rawContext else { return COPYFILE_CONTINUE }
+        let ctx = Unmanaged<CopyCallbackContext>.fromOpaque(rawContext).takeUnretainedValue()
+
+        if stage == COPYFILE_ERR {
+            let err = errno
+            // Only tolerate non-fatal metadata/xattr errors on volumes with restricted semantics.
+            // Never swallow file/directory creation, read, permission, or invalid-name errors.
+            if (what == COPYFILE_COPY_XATTR || what == COPYFILE_RECURSE_DIR_CLEANUP) &&
+                [ENOTSUP, EINVAL, EPERM, EACCES, EROFS].contains(err) {
+                ctx.metadataDegraded = true
+                return COPYFILE_CONTINUE
+            }
+            ctx.dataError = err
+            return COPYFILE_QUIT
+        }
+
+        if (what == COPYFILE_RECURSE_FILE || what == COPYFILE_RECURSE_DIR) && stage == COPYFILE_START {
+            if what == COPYFILE_RECURSE_FILE { ctx.currentFileCopied = 0 }
+            if !ctx.throttle.wait(jobID: ctx.jobID, bytes: 0, isTaskCancelled: ctx.isTaskCancelled) {
+                ctx.abortedByCancellation = true
+                return COPYFILE_QUIT
+            }
+            return COPYFILE_CONTINUE
+        }
+
+        if what == COPYFILE_COPY_DATA && stage == COPYFILE_PROGRESS, let state {
+            var copied: off_t = 0
+            if copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &copied) == 0, copied >= 0 {
+                let value = UInt64(copied)
+                let delta = value >= ctx.currentFileCopied ? value - ctx.currentFileCopied : value
+                ctx.currentFileCopied = value
+                ctx.totalCopied += delta
+
                 let now = ProcessInfo.processInfo.systemUptime
-                if total < UInt64(info.st_size), total - checkpoint >= 8 << 20 || now - last >= 0.15 {
-                    try writer.synchronize()
-                    let current = try staged.verifyAndRefresh()
-                    let currentID = FolioResourceID.with {
-                        $0.source = source
-                        $0.objectID = LocalFiles.identity(current, path: LocalFiles.path(of: temporary))
-                    }
-                    let offset = CopyOffset(temporary: temporary, temporaryID: currentID, parentID: parentID,
-                                            sourceVersion: originalVersion, count: total, digest: Data(hash.finalize()))
-                    try await scheduler.progress(job.id, index: index, offset: offset)
-                    checkpoint = total
-                    last = now
+                if ctx.lastReportedBytes == 0 || now - ctx.lastReportedTime >= 0.12 ||
+                    ctx.totalCopied - ctx.lastReportedBytes >= (4 << 20) {
+                    ctx.lastReportedTime = now
+                    ctx.lastReportedBytes = ctx.totalCopied
+                    ctx.onProgress(ctx.totalCopied)
+                }
+
+                if !ctx.throttle.wait(jobID: ctx.jobID, bytes: delta, isTaskCancelled: ctx.isTaskCancelled) {
+                    ctx.abortedByCancellation = true
+                    return COPYFILE_QUIT
                 }
             }
-            try writer.synchronize()
-            let digest = Data(hash.finalize())
-            guard try Self.digest(temporary) == digest, try Self.digest(input) == digest,
-                  try LocalFiles.version(at: input) == originalVersion else { throw changed }
-            let permissions = info.st_mode & 0o777
-            var written = stat()
-            let preserved = fchmod(out, permissions) == 0 && fstat(out, &written) == 0 && written.st_mode & 0o777 == permissions
-            _ = try await scheduler.allowance(job.id, maximum: 0)
-            guard try LocalFiles.version(at: input) == originalVersion,
-                  try LocalFiles.resource(at: parent, source: source).id == parentID else { throw changed }
-            try staged.detach()
-            try writer.close()
-            try publish(temporary, to: target, replacing: job.choices[index] == .replace ? job.existing[index] : nil)
-            return preserved
-        } catch {
-            if checkpoint > 0, await scheduler.stopping { keep = true }
-            throw error
         }
+        return COPYFILE_CONTINUE
+    }
+
+    private static func stageNativeCopy(
+        input: URL,
+        srcInfo: stat,
+        isDirectory: Bool,
+        temporary: URL,
+        sameVolume: Bool,
+        targetCaps: VolumeCapabilities,
+        jobID: String,
+        throttle: TransferThrottle,
+        isTaskCancelled: @escaping () -> Bool,
+        onProgress: @escaping (UInt64) -> Void
+    ) throws -> (staged: StagingEntry, preserved: Bool, cloned: Bool) {
+        guard throttle.wait(jobID: jobID, bytes: 0, isTaskCancelled: isTaskCancelled) else {
+            throw CancellationError()
+        }
+
+        var staged: StagingEntry?
+        var succeeded = false
+        defer { if !succeeded { staged?.cleanUp() } }
+
+        let rateLimit = throttle.effectiveLimit(for: jobID)
+        var cloned = false
+        var metadataDegraded = false
+
+        // Fast path: APFS/volume-native CoW clone for regular files when same volume and unthrottled.
+        // Directories use copyfile(COPYFILE_RECURSIVE | COPYFILE_CLONE) per `man 2 clonefile` guidance
+        // so each child file gets CoW cloning while preserving ACLs, progress, and cancellation.
+        if !isDirectory && sameVolume && targetCaps.supportsClone && rateLimit == 0 {
+            var cloneFlags = UInt32(CLONE_NOFOLLOW)
+            if targetCaps.supportsACL { cloneFlags |= UInt32(CLONE_ACL) }
+            if clonefile(input.path, temporary.path, cloneFlags) == 0 {
+                staged = try StagingEntry(temporary)
+                cloned = true
+            } else if ![ENOTSUP, EXDEV, EINVAL, EACCES, EPERM].contains(errno) {
+                throw LocalFiles.error()
+            }
+        }
+
+        if !cloned {
+            guard let cfState = copyfile_state_alloc() else { throw DirectoryFailure(.io) }
+            defer { copyfile_state_free(cfState) }
+
+            let context = CopyCallbackContext(
+                jobID: jobID,
+                throttle: throttle,
+                isTaskCancelled: isTaskCancelled,
+                onProgress: onProgress
+            )
+            let contextPointer = Unmanaged.passUnretained(context).toOpaque()
+            let cbPointer = unsafeBitCast(copyCallback, to: UnsafeRawPointer.self)
+            copyfile_state_set(cfState, UInt32(COPYFILE_STATE_STATUS_CB), cbPointer)
+            copyfile_state_set(cfState, UInt32(COPYFILE_STATE_STATUS_CTX), contextPointer)
+
+            if rateLimit > 0 {
+                // Use smaller chunks under throttling so pause/cancel and rate updates feel immediate.
+                var blockSize = UInt32(min(1 << 20, max(16 << 10, rateLimit / 8)))
+                copyfile_state_set(cfState, UInt32(COPYFILE_STATE_BSIZE), &blockSize)
+            }
+
+            var flags: copyfile_flags_t = copyfile_flags_t(COPYFILE_DATA | COPYFILE_STAT | COPYFILE_NOFOLLOW)
+            if targetCaps.supportsNativeXattr {
+                flags |= copyfile_flags_t(COPYFILE_XATTR)
+            }
+            if targetCaps.supportsACL {
+                flags |= copyfile_flags_t(COPYFILE_ACL)
+            }
+            if sameVolume && rateLimit == 0 && targetCaps.supportsClone {
+                flags |= copyfile_flags_t(COPYFILE_CLONE)
+            }
+            if isDirectory {
+                flags |= copyfile_flags_t(COPYFILE_RECURSIVE)
+            } else {
+                flags |= copyfile_flags_t(COPYFILE_EXCL)
+            }
+
+            // Ensure staging cleanup covers any partially created temporary file/directory.
+            defer {
+                if staged == nil {
+                    if let created = try? StagingEntry(temporary) {
+                        created.cleanUp()
+                    }
+                }
+            }
+
+            let rc = copyfile(input.path, temporary.path, cfState, flags)
+            if rc != 0 {
+                let err = context.dataError != 0 ? context.dataError : errno
+                if context.abortedByCancellation || isTaskCancelled() || !throttle.isActive(jobID: jobID) {
+                    throw CancellationError()
+                }
+                errno = err
+                throw LocalFiles.error()
+            }
+
+            staged = try StagingEntry(temporary)
+            metadataDegraded = context.metadataDegraded
+
+            var wasCloned = false
+            if copyfile_state_get(cfState, UInt32(COPYFILE_STATE_WAS_CLONED), &wasCloned) == 0 && wasCloned {
+                cloned = true
+            }
+        }
+
+        // Wait if paused/cancelled just before returning staged output for publication.
+        guard throttle.wait(jobID: jobID, bytes: 0, isTaskCancelled: isTaskCancelled) else {
+            throw CancellationError()
+        }
+
+        let preserved: Bool
+        if cloned {
+            preserved = true
+        } else {
+            preserved = !metadataDegraded && permissionsMatch(source: input, srcInfo: srcInfo,
+                                                              destination: temporary)
+        }
+
+        guard let readyStage = staged else { throw DirectoryFailure(.io) }
+        succeeded = true
+        return (readyStage, preserved, cloned)
+    }
+
+    private static func permissionsMatch(source: URL, srcInfo: stat, destination: URL) -> Bool {
+        if srcInfo.st_mode & S_IFMT == S_IFREG {
+            guard let dstInfo = try? LocalFiles.metadata(destination) else { return false }
+            return (srcInfo.st_mode & 0o777) == (dstInfo.st_mode & 0o777)
+        }
+        guard srcInfo.st_mode & S_IFMT == S_IFDIR else { return true }
+        return directoryModesMatch(source, destination)
+    }
+
+    private static func directoryModesMatch(_ from: URL, _ to: URL) -> Bool {
+        guard let lhs = try? LocalFiles.metadata(from),
+              let rhs = try? LocalFiles.metadata(to) else { return false }
+        let kind = lhs.st_mode & S_IFMT
+        if kind == S_IFREG {
+            return (lhs.st_mode & 0o777) == (rhs.st_mode & 0o777)
+        }
+        if kind == S_IFDIR {
+            guard (lhs.st_mode & 0o777) == (rhs.st_mode & 0o777) else { return false }
+            guard let names = try? LocalFiles.names(in: from) else { return false }
+            for name in names {
+                if !directoryModesMatch(from.appending(path: name), to.appending(path: name)) {
+                    return false
+                }
+            }
+        }
+        return true
     }
 }

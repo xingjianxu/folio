@@ -10,15 +10,6 @@ struct SavedVersion: Codable {
     var backupVersion: String?
 }
 
-struct CopyOffset: Codable {
-    var temporary: URL
-    var temporaryID: FolioResourceID
-    var parentID: FolioResourceID
-    var sourceVersion: String
-    var count: UInt64
-    var digest: Data
-}
-
 struct ScheduledFileJob: Codable {
     var action: FileActionPlan
     var timing: TransferTiming
@@ -32,7 +23,6 @@ struct ScheduledFileJob: Codable {
     var replaceRemaining: [String: FolioConflictChoice] = [:]
     var outputVersions: [Int: String] = [:]
     var safety: [Int: SavedVersion] = [:]
-    var offsets: [Int: CopyOffset] = [:]
     var accepted: Int64 = now
     var queueEntry = FolioQueueEntry()
     var recoveryIndex: Int?

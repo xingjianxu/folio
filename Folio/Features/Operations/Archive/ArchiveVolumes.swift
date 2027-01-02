@@ -4,7 +4,7 @@ extension LocalArchives {
     static func split(_ archive: URL, into directory: URL, volumeBytes: UInt64) throws {
         let temp = FileTransfer.staging(at: directory)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        let stage = try FileTransfer.StagingEntry(temp)
+        var stage = try FileTransfer.StagingEntry(temp)
         defer { stage.cleanUp() }
         let reader = try FileHandle(forReadingFrom: archive)
         defer { try? reader.close() }
@@ -32,6 +32,7 @@ extension LocalArchives {
             part += 1
         }
         try FileTransfer.publish(temp, to: directory)
+        stage.disarm()
     }
 
     static func join(_ first: URL, id: String) throws -> Catalog {

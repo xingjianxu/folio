@@ -29,16 +29,30 @@ extension FileScheduler {
             } else if [.createArchive, .addToArchive, .removeFromArchive, .renameArchiveMember].contains(job.kind) ||
                         !item.source.address.archiveMember.member.isEmpty {
                 entry.state = .redoArchive
-            } else if let offset = job.offsets[index], let target, [.copy, .move].contains(job.kind) {
+            } else if [.copy, .move].contains(job.kind), item.state == .running, let target {
                 if !entry.targetVersion.isEmpty {
                     entry.state = .uncertain
-                } else if let input = try? LocalFiles.resolve(item.source),
-                          (try? LocalFiles.metadata(target.deletingLastPathComponent())) != nil {
+                } else {
                     do {
-                        try FileTransfer.verifyPrefix(offset, input: input, target: target)
-                        entry.state = .canResume
-                    } catch { entry.state = .uncertain }
-                } else { entry.state = .waitingForSource }
+                        let input = try LocalFiles.resolve(item.source)
+                        _ = try NetworkVolumes.check(target, writing: true)
+                        if let root = job.targetRoot { _ = try LocalFiles.resolve(root) }
+                        let parentInfo = try LocalFiles.metadata(target.deletingLastPathComponent())
+                        guard (parentInfo.st_mode & S_IFMT) == S_IFDIR else {
+                            entry.state = .waitingForSource
+                            review.entries.append(entry)
+                            continue
+                        }
+                        if let expectedSource = job.versions[index],
+                           (try? LocalFiles.version(at: input)) != expectedSource {
+                            entry.state = .uncertain
+                        } else {
+                            entry.state = .canResume
+                        }
+                    } catch {
+                        entry.state = .waitingForSource
+                    }
+                }
             } else { entry.state = .uncertain }
             review.entries.append(entry)
         }
@@ -53,15 +67,14 @@ extension FileScheduler {
         switch decision.choice {
         case .resume:
             guard entry.state == .canResume else { throw changedReview }
+            let previousBytes = job.record.job.items[index].bytesDone
+            job.record.job.summary.bytesDone -= min(job.record.job.summary.bytesDone, previousBytes)
+            job.record.job.items[index].bytesDone = 0
             job.record.job.items[index].state = .pending
             job.recoveryIndex = index
             job.transition(.queued)
             job.queueEntry.priority = .immediate
         case .skip:
-            if let offset = job.offsets.removeValue(forKey: index),
-               (try? LocalFiles.resource(at: offset.temporary, source: source).id) == offset.temporaryID {
-                try FileManager.default.removeItem(at: offset.temporary)
-            }
             job.record.job.items[index].clearConflict()
             job.record.job.items[index].state = .skipped
             if review.entries.count == 1 { finish(&job) }

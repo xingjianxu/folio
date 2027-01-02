@@ -2,18 +2,21 @@ import Darwin
 import Foundation
 
 extension FileScheduler {
-    func progress(_ id: String, index: Int, offset: CopyOffset) throws {
-        guard var job = jobs[id], job.active else { throw CancellationError() }
+    func reportProgress(_ id: String, index: Int, bytesDone: UInt64) {
+        guard var job = jobs[id], job.active,
+              job.record.job.items.indices.contains(index),
+              job.record.job.items[index].state == .running else { return }
         let previous = job.record.job.items[index].bytesDone
-        job.record.job.summary.bytesDone += offset.count - min(previous, offset.count)
-        job.record.job.items[index].bytesDone = offset.count
-        job.offsets[index] = offset
-        try commit(&job)
+        guard bytesDone > previous else { return }
+        job.record.job.summary.bytesDone += bytesDone - previous
+        job.record.job.items[index].bytesDone = bytesDone
+        try? commit(&job, checkpoint: false)
     }
 
     func run(_ id: String) async {
         defer {
             workers[id] = nil
+            if jobs[id]?.active != true { throttle.unregister(jobID: id) }
             if let start = started.removeValue(forKey: id) {
                 jobs[id]?.queueEntry.activeMicros += (DispatchTime.now().uptimeNanoseconds - start) / 1000
             }
@@ -93,7 +96,6 @@ extension FileScheduler {
                         }
                     }
                     job.record.job.items[index].permissionsNotPreserved = !result.preserved
-                    job.offsets[index] = nil
                     let item = job.record.job.items[index]
                     if item.hasBytesTotal {
                         job.record.job.summary.bytesDone += item.bytesTotal - min(item.bytesDone, item.bytesTotal)
@@ -126,7 +128,6 @@ extension FileScheduler {
                         message += " 本机备份位于 \(copy.contents.path)"
                     }
                     job.record.job.items[index].failure = message
-                    job.offsets[index] = nil
                     try commit(&job)
                 }
                 await Task.yield()
@@ -232,25 +233,40 @@ extension FileScheduler {
         // Cross-volume deletion is authorized only for the original tree.
         // The last check uses unlink/rmdir on known entries, never a recursive remove.
         let removal = moving ? try capture([input], emptyTrash: false) : nil
+        let targetCaps = VolumeCapabilities.of(target.deletingLastPathComponent())
         var preserved = true
-        let isFile = input.address.local.kind == .file
-        if isFile {
-            preserved = try await FileTransfer.copy(url, to: target, job: job, index: index, scheduler: self)
-        } else {
-            guard replacing == nil, [.directory, .symlink].contains(input.address.local.kind) else { throw stale }
+        let inputKind = input.address.local.kind
+        if inputKind == .file || inputKind == .directory {
+            let copyResult = try await FileTransfer.copy(
+                url,
+                to: target,
+                job: job,
+                index: index,
+                throttle: throttle
+            ) { bytes in
+                Task { await self.reportProgress(job.id, index: index, bytesDone: bytes) }
+            }
+            preserved = copyResult.preserved
+        } else if inputKind == .symlink {
+            guard replacing == nil else { throw stale }
             let staged = FileTransfer.staging(at: target)
-            try files.copyItem(at: url, to: staged)
-            let stage = try FileTransfer.StagingEntry(staged)
+            let linkDestination = try files.destinationOfSymbolicLink(atPath: url.path)
+            try files.createSymbolicLink(atPath: staged.path, withDestinationPath: linkDestination)
+            var stage = try FileTransfer.StagingEntry(staged)
             defer { stage.cleanUp() }
-            preserved = try Self.verifyTree(url, staged, requirePermissions: false)
             try verify(job, at: index)
             try FileTransfer.publish(staged, to: target)
+            stage.disarm()
+        } else {
+            throw DirectoryFailure(.unsupported)
         }
         if moving {
             do {
                 try verify(job, at: index)
-                guard preserved else { throw ActionFailure.rejected("副本权限不一致，已保留源文件。") }
-                _ = try Self.verifyTree(url, target)
+                if targetCaps.supportsPermissions && !preserved {
+                    throw ActionFailure.rejected("副本权限不一致，已保留源文件。")
+                }
+                try Self.verifyTransferStructure(url, target)
                 try NetworkVolumes.check(target)?.ftp?.verify(target)
                 try Task.checkCancellation()
                 try removeReviewed(url, review: removal)
@@ -262,8 +278,10 @@ extension FileScheduler {
         return Output(url: target, preserved: preserved)
     }
 
-    @discardableResult
-    static func verifyTree(_ from: URL, _ to: URL, requirePermissions: Bool = true) throws -> Bool {
+    /// Lightweight structural check before removing the source of a cross-volume move:
+    /// verifies entry kinds, directory child sets, regular file byte sizes, and symlink
+    /// targets without re-reading file contents for full SHA-256 digests.
+    static func verifyTransferStructure(_ from: URL, _ to: URL) throws {
         try Task.checkCancellation()
         let lhs = try LocalFiles.metadata(from)
         let rhs = try LocalFiles.metadata(to)
@@ -273,24 +291,16 @@ extension FileScheduler {
         case S_IFDIR:
             let names = try LocalFiles.names(in: from)
             guard try Set(names) == Set(LocalFiles.names(in: to)) else { throw FileTransfer.changed }
-            var preserved = true
             for name in names {
-                if try !verifyTree(from.appending(path: name), to.appending(path: name),
-                                   requirePermissions: requirePermissions) {
-                    preserved = false
-                }
+                try verifyTransferStructure(from.appending(path: name), to.appending(path: name))
             }
-            return preserved
         case S_IFREG:
-            let samePermissions = lhs.st_mode & 0o777 == rhs.st_mode & 0o777
-            guard !requirePermissions || samePermissions,
-                  try FileTransfer.digest(from) == FileTransfer.digest(to) else { throw FileTransfer.changed }
-            return samePermissions
+            guard lhs.st_size == rhs.st_size else { throw FileTransfer.changed }
         case S_IFLNK:
-            guard try files.destinationOfSymbolicLink(atPath: from.path) == files.destinationOfSymbolicLink(atPath: to.path)
-            else { throw FileTransfer.changed }
-            return true
-        default: throw DirectoryFailure(.unsupported)
+            guard try files.destinationOfSymbolicLink(atPath: from.path) ==
+                files.destinationOfSymbolicLink(atPath: to.path) else { throw FileTransfer.changed }
+        default:
+            throw DirectoryFailure(.unsupported)
         }
     }
 

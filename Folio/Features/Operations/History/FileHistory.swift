@@ -26,24 +26,33 @@ extension FileScheduler {
         return latestOnly ? Array(finished.prefix(1)) : finished
     }
 
-    /// A rename changes ctime. Include the stable identity, mtime and a
-    /// content hash so undoing a move can restore the prior history chain.
+    /// A rename changes ctime. Use stable object identity, size and nanosecond mtime
+    /// (plus recursive child metadata fingerprints for directories) so undo detects external
+    /// edits without re-reading multi-gigabyte file payloads for SHA-256 on every operation.
     func historyVersion(_ url: URL) throws -> String {
-        let file = try LocalFiles.resource(at: url, source: source)
-        let signature = file.id.objectID + "/" + String(file.modifiedUnixMillis)
-        switch file.address.local.kind {
-        case .file:
-            return signature + "/" + (try FileTransfer.digest(url).base64EncodedString())
-        case .directory:
-            let names = try LocalFiles.names(in: url)
+        let info = try LocalFiles.metadata(url)
+        let path = LocalFiles.path(of: url)
+        let identity = LocalFiles.identity(info, path: path)
+        let modified = "\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec)"
+        switch info.st_mode & S_IFMT {
+        case S_IFREG:
+            return "file/\(identity)/\(info.st_size)/\(modified)"
+        case S_IFDIR:
+            let names = try LocalFiles.names(in: url).sorted()
             var hash = SHA256()
-            for name in names.sorted() {
+            for name in names {
                 try Task.checkCancellation()
                 hash.update(data: Data(name.utf8))
+                hash.update(data: Data([0]))
                 hash.update(data: Data(try historyVersion(url.appending(path: name)).utf8))
+                hash.update(data: Data([0]))
             }
-            return signature + "/" + Data(hash.finalize()).base64EncodedString()
-        default: return signature
+            return "dir/\(identity)/\(modified)/\(Data(hash.finalize()).base64EncodedString())"
+        case S_IFLNK:
+            let destination = try FileManager.default.destinationOfSymbolicLink(atPath: url.path)
+            return "lnk/\(identity)/\(destination)"
+        default:
+            return "other/\(identity)/\(modified)"
         }
     }
 
@@ -173,13 +182,12 @@ extension FileScheduler {
         guard try LocalFiles.metadata(folder).st_mode & S_IFMT == S_IFDIR else { throw FileTransfer.changed }
         let backup = folder.appending(path: UUID().uuidString)
         try FileManager.default.copyItem(at: url, to: backup)
-        let entry = try FileTransfer.StagingEntry(backup)
-        var verified = false
-        defer { if !verified { entry.cleanUp() } }
+        var entry = try FileTransfer.StagingEntry(backup)
+        defer { entry.cleanUp() }
         let digest = try FileTransfer.digest(backup)
         guard try FileTransfer.digest(url) == digest else { throw FileTransfer.changed }
         let version = try LocalFiles.version(at: backup)
-        verified = true
+        entry.disarm()
         return SavedVersion(file: url, contents: backup, digest: digest, version: nil,
                             expires: Job.now + Int64(duration), backupVersion: version)
     }
@@ -201,13 +209,14 @@ extension FileScheduler {
             }
             let temporary = FileTransfer.staging(at: copy.file)
             try FileManager.default.copyItem(at: copy.contents, to: temporary)
-            let stage = try FileTransfer.StagingEntry(temporary)
+            var stage = try FileTransfer.StagingEntry(temporary)
             defer { stage.cleanUp() }
             guard try FileTransfer.digest(temporary) == copy.digest else { throw FileTransfer.changed }
             do {
                 try NetworkFileSafety.$replacement.withValue(protection) {
                     try FileTransfer.publish(temporary, to: copy.file, replacing: copy.version)
                 }
+                stage.disarm()
                 if let protection, try LocalFiles.version(at: protection.contents) == protection.backupVersion {
                     try FileManager.default.removeItem(at: protection.contents)
                 }

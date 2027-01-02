@@ -21,7 +21,7 @@ final class ArchiveWriter {
     }
 
     private let handle: OpaquePointer
-    let stagingHandle: FileHandle
+    private let stagingHandle: FileHandle
     private let options: FolioArchiveOptions
     private var layout = ArchiveLayout()
     private var names = WindowsZIPNames()

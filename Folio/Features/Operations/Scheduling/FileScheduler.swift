@@ -9,6 +9,7 @@ actor FileScheduler {
     let journal: OperationJournal
     let information: FileInformation
     let active: OSAllocatedUnfairLock<Bool>
+    let throttle = TransferThrottle()
     var preferences: OperationPreferences
     var jobs: [String: Job] = [:]
     var order: [String] = []
@@ -46,6 +47,7 @@ actor FileScheduler {
         let storage = try OperationJournal(directory: directory)
         journal = storage
         preferences = try storage.preferences()
+        throttle.setGlobalLimit(preferences.limit)
         for var job in try storage.jobs() {
             guard job.record.job.summary.instanceID == source.instanceID else { throw ActionFailure.invalidResponse }
             if job.purgeExpiredBackups(in: directory) { try storage.save(job) }
@@ -107,6 +109,7 @@ actor FileScheduler {
         if !password.isEmpty { passwords[work.id] = password }
         if let review { reviews[work.id] = review }
         try commit(&work)
+        throttle.register(jobID: work.id, limit: work.queueEntry.jobLimit, paused: false)
         order.append(work.id)
         live.append(work.id)
         active.withLock { $0 = true }
@@ -152,6 +155,7 @@ actor FileScheduler {
             edits[job.id] = nil
             passwords[job.id] = nil
             reviews[job.id] = nil
+            if workers[job.id] == nil { throttle.unregister(jobID: job.id) }
             revision += 1
         }
         let busy = !live.isEmpty || !workers.isEmpty
@@ -171,6 +175,7 @@ actor FileScheduler {
 
     func stop() async throws {
         stopping = true
+        throttle.setStopping(true)
         let tasks = Array(workers.values)
         for task in tasks { task.cancel() }
         for task in tasks { await task.value }
@@ -188,6 +193,7 @@ actor FileScheduler {
             }
         } catch {
             stopping = false
+            throttle.setStopping(false)
             schedule()
             throw error
         }
@@ -289,9 +295,12 @@ actor FileScheduler {
         switch command {
         case .pause:
             job.transition(.paused)
+            throttle.setPaused(true, for: id)
         case .resume:
+            throttle.setPaused(false, for: id)
             job.transition(workers[id] == nil ? .queued : .running)
         case .cancel:
+            throttle.setCancelled(true, for: id)
             workers[id]?.cancel()
             job.transition(.cancelled)
         case .retryFailed:
@@ -330,6 +339,7 @@ actor FileScheduler {
             case .globalLimit(let limit):
                 preferences.limit = limit
                 sharedBudget = 0
+                throttle.setGlobalLimit(limit)
             case .priority(let level):
                 guard live.contains(id) else { throw ActionFailure.invalidResponse }
                 jobs[id]?.queueEntry.priority = level
@@ -337,6 +347,7 @@ actor FileScheduler {
                 guard live.contains(id) else { throw ActionFailure.invalidResponse }
                 jobs[id]?.queueEntry.jobLimit = limit
                 lastBudget[id] = nil
+                throttle.setJobLimit(limit, for: id)
             case .swap(let other):
                 guard let left = live.firstIndex(of: id), let right = live.firstIndex(of: other),
                       jobs[id]?.queueEntry.priority == jobs[other]?.queueEntry.priority else {
@@ -429,6 +440,7 @@ actor FileScheduler {
                 job.queueEntry.blockerID = blocker.id
             } else {
                 job.queueEntry.phase = .executing
+                throttle.register(jobID: id, limit: job.queueEntry.jobLimit, paused: false)
                 started[id] = DispatchTime.now().uptimeNanoseconds
                 workers[id] = Task { await self.run(id) }
             }
