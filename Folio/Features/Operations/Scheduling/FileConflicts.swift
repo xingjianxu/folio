@@ -23,31 +23,45 @@ extension FileScheduler {
         return choices
     }
 
-    private func pin(_ job: inout Job, _ index: Int, _ url: URL) throws {
+    private func pin(_ job: inout Job, _ index: Int, _ url: URL) async throws {
+        let currentSource = source
+        let info = try await BlockingIO.run(queue: .transfer) {
+            (
+                existing: try LocalFiles.resource(at: url, source: currentSource),
+                version: try LocalFiles.version(at: url)
+            )
+        }
         var conflict = FolioJobConflict()
         conflict.conflictID = UUID().uuidString
-        conflict.existing = try LocalFiles.resource(at: url, source: source)
-        job.existing[index] = try LocalFiles.version(at: url)
+        conflict.existing = info.existing
+        job.existing[index] = info.version
         job.record.job.items[index].conflict = conflict
         job.record.job.items[index].state = .waiting
     }
 
     /// Return true for a blocking decision. Missing targets are always
     /// published with RENAME_EXCL even when the preflight saw no conflict.
-    func collision(_ job: inout Job, _ index: Int) throws -> Bool {
+    func collision(_ job: inout Job, _ index: Int) async throws -> Bool {
         // Quick ZIP chooses a free name atomically when the verified archive is published.
         if job.kind == .createArchive && job.action.archiveOptions.quickZIP == true { return false }
-        guard let url = job.targets[index], (try? LocalFiles.metadata(url)) != nil,
+        guard let url = job.targets[index],
               ![.saveEdit, .createSymlink, .addToArchive, .removeFromArchive, .renameArchiveMember].contains(job.kind),
               !(job.kind == .copy && job.action.hasName), job.action.relativePaths.isEmpty,
               job.kind != .moveToNewDirectory, job.kind != .rename else { return false }
-        if job.choices[index] != nil, try LocalFiles.version(at: url) == job.existing[index] { return false }
+        let expectedExisting = job.existing[index]
+        let hasChoice = job.choices[index] != nil
+        let probe = await BlockingIO.run(queue: .transfer) { () -> (exists: Bool, unchanged: Bool) in
+            guard (try? LocalFiles.metadata(url)) != nil else { return (false, false) }
+            let unchanged = hasChoice && (try? LocalFiles.version(at: url)) == expectedExisting
+            return (true, unchanged)
+        }
+        if !probe.exists || probe.unchanged { return false }
         job.choices[index] = nil
-        try pin(&job, index, url)
+        try await pin(&job, index, url)
         let scope = direction(job, index)
         if let choice = job.replaceRemaining[scope], available(job, index).contains(choice),
            !protectsPublished(job, index: index, choice: choice) {
-            try apply(choice, name: nil, to: &job, at: index)
+            try await apply(choice, name: nil, to: &job, at: index)
         }
         return job.record.job.items[index].hasConflict
     }
@@ -81,7 +95,7 @@ extension FileScheduler {
         return review
     }
 
-    func decide(_ decision: FolioConflictDecision) throws -> FolioJobSnapshot {
+    func decide(_ decision: FolioConflictDecision) async throws -> FolioJobSnapshot {
         var (job, current) = try conflict(decision.query)
         let choice = decision.choice
         guard available(job, current).contains(choice),
@@ -95,20 +109,81 @@ extension FileScheduler {
                 $0 != current && job.record.job.items[$0].hasConflict && direction(job, $0) == key &&
                     available(job, $0).contains(choice) && !protectsPublished(job, index: $0, choice: choice)
             }
-            job.replaceRemaining[key] = choice
         }
+
+        // Perform all blocking metadata and content checks off-actor before mutating job state.
+        struct Evaluated {
+            enum Outcome { case apply, repin, clearPending }
+            let index: Int
+            let outcome: Outcome
+            let identical: Bool
+            let resolvedTarget: URL?
+        }
+        var plans: [(index: Int, url: URL, expected: String?, original: FolioResource?, existingSize: UInt64)] = []
         for index in indices {
             guard let url = job.targets[index] else { throw staleDecision }
-            if (try? LocalFiles.version(at: url)) != job.existing[index] {
-                if (try? LocalFiles.metadata(url)) != nil {
-                    try pin(&job, index, url)
-                } else {
-                    job.record.job.items[index].clearConflict()
-                    job.record.job.items[index].state = .pending
+            plans.append((
+                index: index,
+                url: url,
+                expected: job.existing[index],
+                original: job.sources[index],
+                existingSize: job.record.job.items[index].conflict.existing.sizeBytes
+            ))
+        }
+        let decisionName = decision.name
+        let jobSnapshot = job
+        let evaluatedPlans = plans
+        let evaluated = try await BlockingIO.run(queue: .transfer) { () -> [Evaluated] in
+            var results: [Evaluated] = []
+            for plan in evaluatedPlans {
+                try BlockingIO.checkCancellation()
+                let observedVersion = try? LocalFiles.version(at: plan.url)
+                if observedVersion != plan.expected {
+                    let exists = (try? LocalFiles.metadata(plan.url)) != nil
+                    results.append(Evaluated(index: plan.index, outcome: exists ? .repin : .clearPending,
+                                             identical: false, resolvedTarget: nil))
+                    continue
                 }
-                continue
+                var identical = false
+                if choice == .skipIfIdentical, let original = plan.original {
+                    if original.sizeBytes == plan.existingSize {
+                        let srcURL = try LocalFiles.url(original.address)
+                        identical = try FileTransfer.digest(srcURL) == FileTransfer.digest(plan.url)
+                    }
+                }
+                var resolved: URL?
+                if choice == .rename || choice == .keepBoth {
+                    let target = choice == .rename
+                        ? plan.url.deletingLastPathComponent().appending(path: decisionName)
+                        : Self.freeName(plan.url, in: jobSnapshot)
+                    guard (try? LocalFiles.metadata(target)) == nil else {
+                        throw ActionFailure.rejected("新名称已被占用。")
+                    }
+                    resolved = target
+                }
+                results.append(Evaluated(index: plan.index, outcome: .apply, identical: identical, resolvedTarget: resolved))
             }
-            try apply(choice, name: decision.name, to: &job, at: index)
+            return results
+        }
+
+        // Re-validate after the await so concurrent state changes cannot be overwritten.
+        (job, current) = try conflict(decision.query)
+        guard available(job, current).contains(choice) else { throw staleDecision }
+        if decision.scope == .remaining {
+            job.replaceRemaining[key] = choice
+        }
+        for result in evaluated {
+            guard let url = job.targets[result.index] else { throw staleDecision }
+            switch result.outcome {
+            case .repin:
+                try await pin(&job, result.index, url)
+            case .clearPending:
+                job.record.job.items[result.index].clearConflict()
+                job.record.job.items[result.index].state = .pending
+            case .apply:
+                applyEvaluated(choice, resolvedTarget: result.resolvedTarget, identical: result.identical,
+                               to: &job, at: result.index)
+            }
         }
         if decision.scope == .saveRule {
             preferences.suggestions[key] = choice
@@ -122,33 +197,61 @@ extension FileScheduler {
         return job.snapshot
     }
 
-    private func apply(_ choice: FolioConflictChoice, name: String?, to job: inout Job, at index: Int) throws {
+    private func apply(_ choice: FolioConflictChoice, name: String?, to job: inout Job, at index: Int) async throws {
         guard let url = job.targets[index] else { throw staleDecision }
+        let original = job.sources[index]
+        let existingSize = job.record.job.items[index].conflict.existing.sizeBytes
+        let jobSnapshot = job
+        let prepared = try await BlockingIO.run(queue: .transfer) { () -> (resolved: URL?, identical: Bool) in
+            var identical = false
+            if choice == .skipIfIdentical, let original {
+                if original.sizeBytes == existingSize {
+                    identical = try FileTransfer.digest(LocalFiles.url(original.address)) == FileTransfer.digest(url)
+                }
+            }
+            var resolved: URL?
+            if choice == .rename || choice == .keepBoth {
+                let target = choice == .rename
+                    ? url.deletingLastPathComponent().appending(path: name ?? "")
+                    : Self.freeName(url, in: jobSnapshot)
+                guard (try? LocalFiles.metadata(target)) == nil else {
+                    throw ActionFailure.rejected("新名称已被占用。")
+                }
+                resolved = target
+            }
+            return (resolved, identical)
+        }
+        applyEvaluated(choice, resolvedTarget: prepared.resolved, identical: prepared.identical, to: &job, at: index)
+    }
+
+    private func applyEvaluated(_ choice: FolioConflictChoice, resolvedTarget: URL?, identical: Bool,
+                                to job: inout Job, at index: Int) {
         let existing = job.record.job.items[index].conflict.existing
         let original = job.sources[index]
         var next: FolioItemState = .pending
         switch choice {
-        case .skip: next = .skipped
+        case .skip:
+            next = .skipped
         case .rename, .keepBoth:
-            let target = choice == .rename ? url.deletingLastPathComponent().appending(path: name ?? "") : Self.freeName(url, in: job)
-            guard (try? LocalFiles.metadata(target)) == nil else { throw ActionFailure.rejected("新名称已被占用。") }
+            guard let target = resolvedTarget else { return }
             job.targets[index] = target
             job.record.targets[UInt64(index)] = LocalFiles.path(of: target)
             job.existing[index] = nil
         case .skipIfIdentical:
-            guard let original else { throw staleDecision }
-            if try FileTransfer.digest(LocalFiles.url(original.address)) != FileTransfer.digest(url) { return }
+            guard original != nil, identical else { return }
             next = .skipped
-        case .mergeDirectories: job.choices[index] = .mergeDirectories
+        case .mergeDirectories:
+            job.choices[index] = .mergeDirectories
         case .replace, .replaceIfSmaller, .replaceIfOlder:
-            guard let original else { throw staleDecision }
+            guard let original else { return }
             if choice == .replaceIfOlder && original.modifiedUnixMillis <= existing.modifiedUnixMillis ||
                 choice == .replaceIfSmaller && original.sizeBytes <= existing.sizeBytes {
                 next = .skipped
             } else {
                 job.choices[index] = .replace
             }
-        default: throw staleDecision
+        default:
+            return
         }
         job.record.job.items[index].state = next
         job.record.job.items[index].clearConflict()

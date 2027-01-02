@@ -1,8 +1,106 @@
 import Foundation
 import os
 
+/// Cached snapshot payload for active jobs so high-frequency progress callbacks
+/// update only the affected `CopyTarget` entry in O(1) without rescanning `job.items`.
+struct JobSnapshotCache {
+    var copyTargets: [CopyTarget] = []
+    var targetPositions: [Int: Int] = [:]
+    var compactItems: [FolioJobItemResult]?
+    var tracksCopyTargets: Bool
+    var compactsItems: Bool
+
+    static func build(for job: ScheduledFileJob) -> JobSnapshotCache {
+        let collectCopyTargets = job.kind == .copy && job.state != .cancelled && job.state != .succeeded
+        let compact = job.record.job.summary.selectedCount > 1 && job.action.archiveOptions.quickZIP != true
+        var cache = JobSnapshotCache(tracksCopyTargets: collectCopyTargets, compactsItems: compact)
+        if !collectCopyTargets && !compact {
+            return cache
+        }
+        var filteredItems: [FolioJobItemResult] = []
+        var failures = 0
+        var warnings = 0
+        let isActive = job.active
+        let jobState = job.state
+        let verification = job.record.job.summary.verification
+
+        for item in job.record.job.items {
+            if collectCopyTargets {
+                let index = Int(item.index)
+                if let target = job.targets[index],
+                   let copyTarget = ScheduledFileJob.makeCopyTarget(
+                       item: item,
+                       target: target,
+                       isDirectory: job.sources[index]?.address.local.kind == .directory,
+                       jobState: jobState,
+                       isActive: isActive,
+                       verification: verification,
+                       hasExisting: job.existing[index] != nil
+                   ) {
+                    cache.targetPositions[index] = cache.copyTargets.count
+                    cache.copyTargets.append(copyTarget)
+                }
+            }
+            if compact {
+                if item.hasConflict {
+                    filteredItems.append(item)
+                } else if item.didFail {
+                    failures += 1
+                    if failures <= 32 { filteredItems.append(item) }
+                } else if item.permissionsNotPreserved {
+                    warnings += 1
+                    if warnings <= 32 { filteredItems.append(item) }
+                }
+            }
+        }
+        if compact {
+            cache.compactItems = filteredItems
+        }
+        return cache
+    }
+
+    mutating func updateProgress(for job: ScheduledFileJob, index: Int) -> FolioJobSnapshot {
+        var snapshot = job.record.job
+        if tracksCopyTargets {
+            if let pos = targetPositions[index],
+               job.record.job.items.indices.contains(index),
+               let target = job.targets[index],
+               let updated = ScheduledFileJob.makeCopyTarget(
+                   item: job.record.job.items[index],
+                   target: target,
+                   isDirectory: job.sources[index]?.address.local.kind == .directory,
+                   jobState: job.state,
+                   isActive: job.active,
+                   verification: job.record.job.summary.verification,
+                   hasExisting: job.existing[index] != nil
+               ) {
+                copyTargets[pos] = updated
+            }
+            snapshot.copyTargets = copyTargets.isEmpty ? nil : copyTargets
+        }
+        if compactsItems, let compactItems {
+            snapshot.items = compactItems
+        }
+        return snapshot
+    }
+
+    func snapshot(for job: ScheduledFileJob) -> FolioJobSnapshot {
+        var snapshot = job.record.job
+        if tracksCopyTargets {
+            snapshot.copyTargets = copyTargets.isEmpty ? nil : copyTargets
+        }
+        if compactsItems, let compactItems {
+            snapshot.items = compactItems
+        }
+        return snapshot
+    }
+}
+
 actor FileScheduler {
     typealias Job = ScheduledFileJob
+    static let deltaFlushBatchLimit = 32
+    static let deltaFlushInterval: TimeInterval = 0.15
+
     let source: FolioSourceKey
     let directory: URL
     let archives: LocalArchives
@@ -10,6 +108,9 @@ actor FileScheduler {
     let information: FileInformation
     let active: OSAllocatedUnfairLock<Bool>
     let throttle = TransferThrottle()
+    let trashStore: TrashStore
+    let historyVerifier: HistoryVerifier
+    let messageStore: MessageStore
     var preferences: OperationPreferences
     var jobs: [String: Job] = [:]
     var order: [String] = []
@@ -22,8 +123,9 @@ actor FileScheduler {
     var stopping = false
     var revision: UInt64 = 1
     var watches: [String: [UUID: AsyncStream<FolioJobSnapshot>.Continuation]] = [:]
-    var lastBudget: [String: TimeInterval] = [:]
-    var sharedBudget: TimeInterval = 0
+    var snapshotCaches: [String: JobSnapshotCache] = [:]
+    var pendingDeltas: [String: [Int: JobItemDelta]] = [:]
+    var lastDeltaFlush: [String: TimeInterval] = [:]
 
     func uses(_ volume: VolumeReceipt) -> Bool {
         jobs.values.contains { job in
@@ -38,7 +140,8 @@ actor FileScheduler {
     }
 
     init(source: FolioSourceKey, directory: URL, archives: LocalArchives, information: FileInformation,
-         active: OSAllocatedUnfairLock<Bool>) throws {
+         active: OSAllocatedUnfairLock<Bool>,
+         historyLimit: Int? = OperationJournal.defaultStartupHistoryLimit) throws {
         self.source = source
         self.directory = directory
         self.archives = archives
@@ -46,11 +149,14 @@ actor FileScheduler {
         self.active = active
         let storage = try OperationJournal(directory: directory)
         journal = storage
+        trashStore = TrashStore(directory: directory, source: source)
+        historyVerifier = HistoryVerifier(directory: directory, source: source)
+        messageStore = MessageStore(journal: storage, source: source)
         preferences = try storage.preferences()
         throttle.setGlobalLimit(preferences.limit)
-        for var job in try storage.jobs() {
+        for var job in try storage.jobs(historyLimit: historyLimit) {
             guard job.record.job.summary.instanceID == source.instanceID else { throw ActionFailure.invalidResponse }
-            if job.purgeExpiredBackups(in: directory) { try storage.save(job) }
+            if HistoryVerifier.purgeExpiredBackups(in: directory, job: &job) { try storage.save(job) }
             // No writes are replayed on launch. A conflict remains actionable
             // only after rechecking both the saved inputs and the existing file.
             if job.active {
@@ -73,21 +179,21 @@ actor FileScheduler {
 
     func enqueue(_ intent: FileActionPlan, timing: TransferTiming = .deferred,
                  password: String = "", edit: (Data, Data)? = nil, review: DeleteReview? = nil,
-                 archiveFile: URL? = nil, reversing step: FolioHistoryStep? = nil) throws -> FolioJobSnapshot {
+                 archiveFile: URL? = nil, reversing step: FolioHistoryStep? = nil) async throws -> FolioJobSnapshot {
         try Task.checkCancellation()
         guard !stopping, intent.instanceID == source.instanceID else { throw ActionFailure.invalidResponse }
         if let original = jobs.values.first(where: { $0.action.requestID == intent.requestID }) {
             guard original.action.kind == intent.kind else { throw ActionFailure.invalidResponse }
             return original.snapshot
         }
-        var work = Job(action: intent, timing: timing)
+        var draft = Job(action: intent, timing: timing)
         // Clipboard contents, drafts, passwords and destructive reviews live
         // in memory only. Never retry with an empty file or without encryption.
         if intent.hasInitialContent || edit != nil || !password.isEmpty || review != nil {
-            work.requiresSession = true
+            draft.requiresSession = true
         }
-        work.action.clearInitialContent()
-        work.record.job.summary = .with {
+        draft.action.clearInitialContent()
+        draft.record.job.summary = .with {
             $0.instanceID = source.instanceID
             $0.kind = intent.kind
             $0.jobID = UUID().uuidString
@@ -95,13 +201,40 @@ actor FileScheduler {
             if let step { $0.historyStep = step }
             if intent.sources.count > DirectoryWindow.selectionLimit { $0.selectedCount = UInt64(intent.sources.count) }
         }
-        work.queueEntry.jobID = work.id
+        draft.queueEntry.jobID = draft.id
+
+        let knownOrigins: [FolioActionSource: URL] = intent.kind == .restore ? knownTrashOriginURLs() : [:]
+        let currentSource = source
+        let currentTrashStore = trashStore
+        let editVersion = edit?.0
+        var work: Job
         do {
-            try plan(&work, version: edit?.0, review: review, archiveFile: archiveFile)
+            work = try await BlockingIO.run(queue: .transfer) { [draft] in
+                var planned = draft
+                try FilePlanner.plan(
+                    &planned,
+                    source: currentSource,
+                    trashStore: currentTrashStore,
+                    knownOrigins: knownOrigins,
+                    version: editVersion,
+                    review: review,
+                    archiveFile: archiveFile
+                )
+                return planned
+            }
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let failure as ActionFailure {
             throw failure
         } catch {
             throw ActionFailure.rejected("所选项目或目标位置已更改，请重新检查。")
+        }
+
+        try Task.checkCancellation()
+        guard !stopping else { throw ActionFailure.invalidResponse }
+        if let original = jobs.values.first(where: { $0.action.requestID == intent.requestID }) {
+            guard original.action.kind == intent.kind else { throw ActionFailure.invalidResponse }
+            return original.snapshot
         }
         work.transition(.queued)
         if intent.hasInitialContent { edits[work.id] = intent.initialContent }
@@ -119,14 +252,43 @@ actor FileScheduler {
     }
 
     static func message(_ job: Job, category: FolioMessageCategory) -> FolioJobMessage {
-        .with {
-            $0.job = job.record.job.summary
-            $0.category = category
-            $0.createdMs = Job.now
-            $0.elapsedMs = UInt64(max(0, $0.createdMs - job.accepted))
-            if job.record.job.hasFailure { $0.reason = job.record.job.failure }
-            else if let first = job.record.job.itemFailures.first { $0.reason = first.failure }
+        MessageStore.makeMessage(job, category: category)
+    }
+
+    func flushDeltas(for id: String? = nil) throws {
+        let targets: [String]
+        if let id {
+            targets = pendingDeltas[id]?.isEmpty == false ? [id] : []
+        } else {
+            targets = pendingDeltas.keys.filter { pendingDeltas[$0]?.isEmpty == false }
         }
+        guard !targets.isEmpty else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        try journal.transaction {
+            for jobID in targets {
+                guard let deltas = pendingDeltas[jobID], !deltas.isEmpty else { continue }
+                let sorted = deltas.keys.sorted().compactMap { deltas[$0] }
+                try journal.saveItemDeltas(sorted, for: jobID)
+            }
+        }
+        for jobID in targets {
+            pendingDeltas[jobID] = nil
+            lastDeltaFlush[jobID] = now
+        }
+    }
+
+    func commitItemDelta(_ job: inout Job, index: Int, immediate: Bool = false) throws {
+        job.record.job.summary.revision += 1
+        jobs[job.id] = job
+        pendingDeltas[job.id, default: [:]][index] = job.itemDelta(at: index)
+        let now = ProcessInfo.processInfo.systemUptime
+        let count = pendingDeltas[job.id]?.count ?? 0
+        let lastFlush = lastDeltaFlush[job.id] ?? 0
+        if immediate || count >= Self.deltaFlushBatchLimit || now - lastFlush >= Self.deltaFlushInterval {
+            try flushDeltas(for: job.id)
+        }
+        snapshotCaches[job.id] = nil
+        publish(job)
     }
 
     func commit(_ job: inout Job, checkpoint: Bool = true) throws {
@@ -148,6 +310,8 @@ actor FileScheduler {
                     if let category { try journal.append(Self.message(job, category: category)) }
                 }
             }
+            pendingDeltas[job.id] = nil
+            lastDeltaFlush[job.id] = ProcessInfo.processInfo.systemUptime
         }
         jobs[job.id] = job
         if !job.active {
@@ -155,8 +319,13 @@ actor FileScheduler {
             edits[job.id] = nil
             passwords[job.id] = nil
             reviews[job.id] = nil
+            snapshotCaches[job.id] = nil
+            pendingDeltas[job.id] = nil
+            lastDeltaFlush[job.id] = nil
             if workers[job.id] == nil { throttle.unregister(jobID: job.id) }
             revision += 1
+        } else {
+            snapshotCaches[job.id] = nil
         }
         let busy = !live.isEmpty || !workers.isEmpty
         active.withLock { $0 = busy }
@@ -164,13 +333,38 @@ actor FileScheduler {
     }
 
     func publish(_ job: Job) {
-        guard let subscribers = watches[job.id] else { return }
-        let snapshot = job.snapshot
+        guard let subscribers = watches[job.id], !subscribers.isEmpty else { return }
+        let snapshot: FolioJobSnapshot
+        if job.active {
+            let cache = JobSnapshotCache.build(for: job)
+            snapshotCaches[job.id] = cache
+            snapshot = cache.snapshot(for: job)
+        } else {
+            snapshot = job.snapshot
+        }
         for subscription in subscribers.values {
             subscription.yield(snapshot)
             if !job.record.job.isTracking { subscription.finish() }
         }
-        if !job.record.job.isTracking { watches[job.id] = nil }
+        if !job.record.job.isTracking {
+            watches[job.id] = nil
+            snapshotCaches[job.id] = nil
+        }
+    }
+
+    func publishProgress(_ job: Job, updatedIndex: Int) {
+        guard let subscribers = watches[job.id], !subscribers.isEmpty else { return }
+        var cache = snapshotCaches[job.id] ?? JobSnapshotCache.build(for: job)
+        let snapshot = cache.updateProgress(for: job, index: updatedIndex)
+        snapshotCaches[job.id] = cache
+        for subscription in subscribers.values {
+            subscription.yield(snapshot)
+            if !job.record.job.isTracking { subscription.finish() }
+        }
+        if !job.record.job.isTracking {
+            watches[job.id] = nil
+            snapshotCaches[job.id] = nil
+        }
     }
 
     func stop() async throws {
@@ -180,12 +374,14 @@ actor FileScheduler {
         for task in tasks { task.cancel() }
         for task in tasks { await task.value }
         do {
+            try flushDeltas()
             for id in live {
                 guard var job = jobs[id] else { continue }
                 if job.state == .waiting || job.state == .interrupted {
                     // Persist a last interrupted snapshot even if a worker's
                     // own checkpoint could not be saved during cancellation.
                     try journal.save(job)
+                    pendingDeltas[id] = nil
                 } else {
                     job.transition(.interrupted)
                     try commit(&job)
@@ -200,9 +396,17 @@ actor FileScheduler {
     }
 
     func current(_ summary: FolioJobSummary) throws -> FolioJobSnapshot {
-        guard let job = jobs[summary.jobID], summary.instanceID == source.instanceID,
-              summary.requestID == job.action.requestID else { throw ActionFailure.rejected("找不到该任务。") }
-        return job.snapshot
+        guard summary.instanceID == source.instanceID else { throw ActionFailure.rejected("找不到该任务。") }
+        if let job = jobs[summary.jobID] {
+            guard summary.requestID == job.action.requestID else { throw ActionFailure.rejected("找不到该任务。") }
+            return job.snapshot
+        }
+        if let stored = try journal.job(id: summary.jobID),
+           stored.record.job.summary.instanceID == source.instanceID,
+           summary.requestID == stored.action.requestID {
+            return stored.snapshot
+        }
+        throw ActionFailure.rejected("找不到该任务。")
     }
 
     func lookup(_ key: ActionRequestID) throws -> FolioJobSnapshot {
@@ -259,35 +463,23 @@ actor FileScheduler {
         return stream
     }
 
-    private func stopWatch(_ id: String, key: UUID) { watches[id]?[key] = nil }
-
-    func messages(_ query: MessageQuery) throws -> FolioMessagePage {
-        guard query.instanceID == source.instanceID else { throw ActionFailure.invalidResponse }
-        return try journal.messages(query)
-    }
-
-    func update(_ change: MessageEdit) throws {
-        guard change.instanceID == source.instanceID else { throw ActionFailure.invalidResponse }
-        try journal.transaction {
-            for var message in try journal.messages() {
-                switch change.scope {
-                case .messageID(let id): guard message.id == id else { continue }
-                case .throughID(let end):
-                    guard message.id <= end, change.category == .all || change.category == message.category else { continue }
-                case nil: throw ActionFailure.invalidResponse
-                }
-                switch change.operation {
-                case .clear: try journal.clear(message.id)
-                case .markRead, .markUnread:
-                    message.isRead = change.operation == .markRead
-                    try journal.modify(message)
-                default: throw ActionFailure.invalidResponse
-                }
-            }
+    private func stopWatch(_ id: String, key: UUID) {
+        watches[id]?[key] = nil
+        if watches[id]?.isEmpty == true {
+            watches[id] = nil
+            snapshotCaches[id] = nil
         }
     }
 
-    func control(_ command: FolioJobControl, job previous: FolioJobSnapshot) throws -> FolioJobSnapshot {
+    func messages(_ query: MessageQuery) throws -> FolioMessagePage {
+        try messageStore.list(query)
+    }
+
+    func update(_ change: MessageEdit) throws {
+        try messageStore.update(change)
+    }
+
+    func control(_ command: FolioJobControl, job previous: FolioJobSnapshot) async throws -> FolioJobSnapshot {
         let id = previous.summary.jobID
         guard var job = jobs[id], previous.summary.instanceID == source.instanceID,
               previous.summary.requestID == job.action.requestID, previous.controls.contains(command),
@@ -312,10 +504,13 @@ actor FileScheduler {
             } else {
                 retry.relativePaths = failed.map { retry.relativePaths[Int($0.index)] }
             }
-            let child = try enqueue(retry, timing: job.timing)
-            job.record.job.controls = []
-            try journal.save(job)
-            jobs[id] = job
+            let child = try await enqueue(retry, timing: job.timing)
+            if var latest = jobs[id] {
+                latest.record.job.controls = []
+                try journal.save(latest)
+                pendingDeltas[id] = nil
+                jobs[id] = latest
+            }
             return child
         default: throw ActionFailure.invalidResponse
         }
@@ -338,7 +533,6 @@ actor FileScheduler {
             case .manual(let value): preferences.manual = value
             case .globalLimit(let limit):
                 preferences.limit = limit
-                sharedBudget = 0
                 throttle.setGlobalLimit(limit)
             case .priority(let level):
                 guard live.contains(id) else { throw ActionFailure.invalidResponse }
@@ -346,7 +540,6 @@ actor FileScheduler {
             case .jobLimit(let limit):
                 guard live.contains(id) else { throw ActionFailure.invalidResponse }
                 jobs[id]?.queueEntry.jobLimit = limit
-                lastBudget[id] = nil
                 throttle.setJobLimit(limit, for: id)
             case .swap(let other):
                 guard let left = live.firstIndex(of: id), let right = live.firstIndex(of: other),
@@ -380,32 +573,6 @@ actor FileScheduler {
             snapshot.entries.append(item)
         }
         return snapshot
-    }
-
-    /// Reserve only a small chunk at a time. A changed rate or cancellation
-    /// takes effect even while a one-byte-per-second transfer is waiting.
-    func allowance(_ id: String, maximum: Int) async throws -> Int {
-        while true {
-            try Task.checkCancellation()
-            guard let job = jobs[id], !stopping, job.active else { throw CancellationError() }
-            if job.state == .paused {
-                try await Task.sleep(for: .milliseconds(40))
-                continue
-            }
-            let now = ProcessInfo.processInfo.systemUptime
-            let global = preferences.limit
-            let individual = job.queueEntry.jobLimit
-            let next = max(global > 0 ? sharedBudget : 0, individual > 0 ? lastBudget[id, default: 0] : 0)
-            if next > now {
-                try await Task.sleep(for: .seconds(min(0.05, next - now)))
-                continue
-            }
-            var n = maximum
-            for rate in [individual, global] where rate > 0 { n = min(n, max(1, Int(rate / 20))) }
-            if global > 0 { sharedBudget = now + Double(n) / Double(global) }
-            if individual > 0 { lastBudget[id] = now + Double(n) / Double(individual) }
-            return n
-        }
     }
 
     private func blocks(_ other: Job, _ candidate: Job) -> Bool {

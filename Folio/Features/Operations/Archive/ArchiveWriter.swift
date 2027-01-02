@@ -43,7 +43,7 @@ final class ArchiveWriter {
     deinit { fa_free(handle) }
 
     func append(_ url: URL, path: String) throws {
-        try Task.checkCancellation()
+        try BlockingIO.checkCancellation()
         let info = try LocalFiles.metadata(url)
         let folder = info.st_mode & S_IFMT == S_IFDIR
         guard folder || info.st_mode & S_IFMT == S_IFREG else { throw DirectoryFailure(.unsupported) }
@@ -109,8 +109,8 @@ final class ArchiveWriter {
                           original?.handle, { context, index in
             guard let context else { return -1 }
             return Unmanaged<ArchiveWriter>.fromOpaque(context).takeUnretainedValue().descriptor(at: Int(index))
-        }, Unmanaged.passUnretained(self).toOpaque(), { Task.isCancelled })
-        try Task.checkCancellation()
+        }, Unmanaged.passUnretained(self).toOpaque(), { BlockingIO.isCancelled })
+        try BlockingIO.checkCancellation()
         guard ok else { throw ArchiveReader.invalid }
     }
 
@@ -132,7 +132,7 @@ final class ArchiveWriter {
             tar = nil
         }
         for case let source? in sources {
-            try Task.checkCancellation()
+            try BlockingIO.checkCancellation()
             guard try LocalFiles.version(at: source.url) == source.version else { throw FileTransfer.changed }
         }
         try stagingHandle.synchronize()

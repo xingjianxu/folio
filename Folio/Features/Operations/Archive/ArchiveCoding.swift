@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-private func cancelled() -> Bool { Task.isCancelled }
+private func cancelled() -> Bool { BlockingIO.isCancelled }
 
 /// An unlinked, seekable intermediate for the TAR inside gzip, bzip2, xz or zstd.
 func archiveScratch() throws -> FileHandle {
@@ -16,15 +16,15 @@ func archiveScratch() throws -> FileHandle {
 private final class ArchiveSink {
     var error: Error?
     var remaining: UInt64
-    let write: (Data) throws -> Void
+    let write: (UnsafeRawBufferPointer) throws -> Void
 
-    init(limit: UInt64, write: @escaping (Data) throws -> Void) {
+    init(limit: UInt64, write: @escaping (UnsafeRawBufferPointer) throws -> Void) {
         remaining = limit
         self.write = write
     }
 
     static func extract(_ handle: OpaquePointer, index: UInt32, limit: UInt64,
-                        into write: (Data) throws -> Void) throws -> UInt64 {
+                        into write: (UnsafeRawBufferPointer) throws -> Void) throws -> UInt64 {
         try withoutActuallyEscaping(write) { callback in
             let sink = ArchiveSink(limit: limit, write: callback)
             let ok = fa_extract(handle, index, { context, data, count in
@@ -32,13 +32,16 @@ private final class ArchiveSink {
                 let sink = Unmanaged<ArchiveSink>.fromOpaque(context).takeUnretainedValue()
                 guard UInt64(count) <= sink.remaining else { return false }
                 do {
-                    try Task.checkCancellation()
-                    try sink.write(Data(bytes: data, count: Int(count)))
+                    try BlockingIO.checkCancellation()
+                    try sink.write(UnsafeRawBufferPointer(start: data, count: Int(count)))
                     sink.remaining -= UInt64(count)
                     return true
-                } catch { sink.error = error; return false }
+                } catch {
+                    sink.error = error
+                    return false
+                }
             }, Unmanaged.passUnretained(sink).toOpaque())
-            try Task.checkCancellation()
+            try BlockingIO.checkCancellation()
             if let error = sink.error { throw error }
             guard ok else { throw ArchiveReader.invalid }
             return limit - sink.remaining
@@ -167,7 +170,7 @@ final class ArchiveReader {
         for candidate in candidates {
             var protected = false
             guard let archive = fa_open(input.fileDescriptor, candidate.id, password, cancelled, &protected) else {
-                try Task.checkCancellation()
+                try BlockingIO.checkCancellation()
                 if protected { requestedPassword = true }
                 continue
             }
@@ -180,7 +183,7 @@ final class ArchiveReader {
                         break
                     }
                     fa_close(fallback)
-                } else if Task.isCancelled {
+                } else if BlockingIO.isCancelled {
                     fa_close(archive)
                     throw CancellationError()
                 }
@@ -189,7 +192,7 @@ final class ArchiveReader {
             break
         }
         guard let opened else {
-            try Task.checkCancellation()
+            try BlockingIO.checkCancellation()
             if requestedPassword { throw PasswordRequired() }
             throw Self.invalid
         }
@@ -213,15 +216,15 @@ final class ArchiveReader {
         var space = statfs()
         guard fstatfs(output.fileDescriptor, &space) == 0 else { throw invalid }
         let free = UInt64(space.f_bavail) * UInt64(space.f_bsize)
-        _ = try ArchiveSink.extract(stream, index: 0, limit: min(limit, free - min(free, 512 << 20))) {
-            try output.write(contentsOf: $0)
+        _ = try ArchiveSink.extract(stream, index: 0, limit: min(limit, free - min(free, 512 << 20))) { buffer in
+            try POSIXIO.writeAll(fd: output.fileDescriptor, buffer: buffer)
         }
     }
 
     private static func detect(_ archive: OpaquePointer) throws -> ArchiveEncoding {
         var sample = Data()
         for index in 0..<fa_count(archive) {
-            try Task.checkCancellation()
+            try BlockingIO.checkCancellation()
             var item = FAItem()
             guard fa_item(archive, index, &item), let name = item.name else { throw invalid }
             guard item.legacy else { continue }
@@ -236,7 +239,7 @@ final class ArchiveReader {
 
     func next() throws -> Entry? {
         while index < fa_count(handle) {
-            try Task.checkCancellation()
+            try BlockingIO.checkCancellation()
             let current = index
             index += 1
             var item = FAItem()
@@ -260,7 +263,7 @@ final class ArchiveReader {
         return nil
     }
 
-    func stream(_ entry: Entry, into output: (Data) throws -> Void) throws {
+    func stream(_ entry: Entry, into output: (UnsafeRawBufferPointer) throws -> Void) throws {
         guard entry.readable, try ArchiveSink.extract(handle, index: entry.index, limit: entry.size, into: output) == entry.size
         else { throw Self.invalid }
     }
@@ -270,7 +273,12 @@ final class ArchiveReader {
             if entry.path != path { continue }
             guard entry.size <= limit else { throw ActionFailure.rejected("压缩包成员超过预览大小限制。") }
             var data = Data()
-            try stream(entry) { data.append($0) }
+            data.reserveCapacity(Int(entry.size))
+            try stream(entry) { buffer in
+                if let base = buffer.baseAddress, buffer.count > 0 {
+                    data.append(base.assumingMemoryBound(to: UInt8.self), count: buffer.count)
+                }
+            }
             return data
         }
         throw Self.invalid
