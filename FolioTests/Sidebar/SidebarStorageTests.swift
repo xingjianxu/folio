@@ -11,6 +11,20 @@ struct SidebarStorageTests {
         #expect(SidebarStorage.category(local: false, internalDrive: false, removable: false, model: nil) == .network)
     }
 
+    @Test func sidebarMountActionIconsAreAvailableAndDistinct() {
+        let mount = SidebarMountAction.mount
+        let unmount = SidebarMountAction.unmount
+        #expect(mount != unmount)
+        #expect(mount.title == "挂载")
+        #expect(unmount.title == "卸载")
+        #expect(mount.showsSlash == false)
+        #expect(unmount.showsSlash == true)
+        #expect(mount.rotationDegrees == -45)
+        #expect(unmount.rotationDegrees == -45)
+        #expect(NSImage(systemSymbolName: mount.symbol, accessibilityDescription: nil) != nil)
+        #expect(NSImage(systemSymbolName: unmount.symbol, accessibilityDescription: nil) != nil)
+    }
+
     @Test func networkVolumeSymbolsMatchKnownProtocolsAndFallBackForUnknownVolumes() {
         let symbols = NetworkProtocol.allCases.map(\.sidebarSymbol)
         #expect(Set(symbols).count == NetworkProtocol.allCases.count)

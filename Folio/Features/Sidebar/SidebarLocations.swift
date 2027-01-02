@@ -130,7 +130,7 @@ struct SidebarLocations: View {
                     .help(BreadcrumbPath(location: target).text)
                 } else {
                     Button(action: changeMount) {
-                        SidebarPlaceLabel(place: .externalDisks, title: volume.title)
+                        SidebarPlaceLabel(place: .externalDisks, title: volume.title, dimmed: true)
                     }
                     .buttonStyle(.plain)
                     .disabled(busy)
@@ -159,7 +159,8 @@ struct SidebarLocations: View {
                         connect()
                     }
                 } label: {
-                    SidebarPlaceLabel(place: .network, title: spec.name, symbol: spec.kind.sidebarSymbol)
+                    SidebarPlaceLabel(place: .network, title: spec.name, symbol: spec.kind.sidebarSymbol,
+                                      dimmed: !mounted)
                 }
                 .buttonStyle(.plain)
                 .disabled(!mounted && busy)
@@ -209,56 +210,94 @@ struct SidebarLocations: View {
     }
 }
 
+enum SidebarMountAction: Equatable {
+    case mount
+    case unmount
+
+    var title: String {
+        switch self {
+        case .mount: "挂载"
+        case .unmount: "卸载"
+        }
+    }
+
+    var symbol: String { "powerplug.fill" }
+
+    var rotationDegrees: Double { -45 }
+
+    var showsSlash: Bool { self == .unmount }
+}
+
 private struct SidebarMountButton: View {
     let mounted: Bool
     let busy: Bool
     let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if busy {
             ProgressView().controlSize(.mini)
                 .frame(width: 22)
         } else {
-            let title = mounted ? "卸载" : "挂载"
+            let state: SidebarMountAction = mounted ? .unmount : .mount
             Button(action: action) {
-                Group {
-                    if mounted {
-                        Image(systemName: "eject")
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 11, weight: .medium))
-                    } else {
-                        MountSymbol()
-                            .stroke(lineWidth: 0.9)
-                            .frame(width: 10, height: 11)
+                SidebarMountActionIcon(action: state)
+                    .foregroundStyle(hovering ? .primary : .secondary)
+                    .frame(width: 22, height: 20)
+                    .background {
+                        if hovering {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                        }
                     }
-                }
-                .foregroundStyle(.secondary)
-                .frame(width: 22, height: 20)
-                .contentShape(Rectangle())
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(title)
-            .help(title)
+            .onHover { hovering = $0 }
+            .onDisappear { hovering = false }
+            .accessibilityLabel(state.title)
+            .help(state.title)
         }
     }
 }
 
-/// The two opposed triangles with a bar between them match Disk Utility's mount control.
-private struct MountSymbol: Shape {
+private struct SidebarMountActionIcon: View {
+    let action: SidebarMountAction
+
+    var body: some View {
+        let pointSize: CGFloat = 11
+        let boxSize: CGFloat = 16
+        ZStack {
+            Image(systemName: action.symbol)
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: pointSize, weight: .medium))
+                .rotationEffect(.degrees(action.rotationDegrees))
+            if action.showsSlash {
+                PlugSlashShape(inset: boxSize * 0.14)
+                    .stroke(style: StrokeStyle(lineWidth: 2.75, lineCap: .round))
+                    .blendMode(.destinationOut)
+            }
+        }
+        .frame(width: boxSize, height: boxSize)
+        .compositingGroup()
+        .overlay {
+            if action.showsSlash {
+                PlugSlashShape(inset: boxSize * 0.14)
+                    .stroke(style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+            }
+        }
+    }
+}
+
+/// Diagonal cutout slash perpendicular to the 45°-rotated plug silhouette.
+private struct PlugSlashShape: Shape {
+    let inset: CGFloat
+
     func path(in rect: CGRect) -> Path {
-        let left = rect.minX + 0.5, right = rect.maxX - 0.5
-        let half = rect.midY
-        return Path { path in
-            path.move(to: CGPoint(x: left, y: half - 1.7))
-            path.addLine(to: CGPoint(x: rect.midX, y: rect.minY + 0.5))
-            path.addLine(to: CGPoint(x: right, y: half - 1.7))
-            path.closeSubpath()
-            path.move(to: CGPoint(x: left, y: half))
-            path.addLine(to: CGPoint(x: right, y: half))
-            path.move(to: CGPoint(x: left, y: half + 1.7))
-            path.addLine(to: CGPoint(x: right, y: half + 1.7))
-            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY - 0.5))
-            path.closeSubpath()
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX + inset, y: rect.minY + inset))
+            path.addLine(to: CGPoint(x: rect.maxX - inset, y: rect.maxY - inset))
         }
     }
 }
@@ -285,9 +324,10 @@ private struct SidebarPlaceLabel: View {
     let place: SidebarPlace
     let title: String
     var symbol: String? = nil
+    var dimmed: Bool = false
 
     var body: some View {
-        FolioDensityLabel(title: title, systemImage: symbol ?? place.symbol)
+        FolioDensityLabel(title: title, systemImage: symbol ?? place.symbol, dimmed: dimmed)
             .contentShape(Rectangle())
             .draggable(SidebarPlaceDrag(profile: SettingsStore.shared.active.id, place: place))
     }
