@@ -98,8 +98,10 @@ struct FTPControl {
     /// operations/* bypasses the VFS cache. Compare bytes even when the server lacks HASH.
     private func compare(_ url: URL, removed: Bool) throws {
         try Task.checkCancellation()
-        guard url.path.hasPrefix(connection.mountPath + "/") else { throw MountFailure.offline }
-        let relative = String(url.path.dropFirst(connection.mountPath.count + 1))
+        let prefix = (connection.mountPath + "/").utf8
+        let path = url.path.utf8
+        guard path.starts(with: prefix) else { throw MountFailure.offline }
+        let relative = String(decoding: path.dropFirst(prefix.count), as: UTF8.self)
         let parameters = ["fs": connection.remote, "remote": relative]
         let result = try socket.post("operations/stat", parameters)
         if removed {

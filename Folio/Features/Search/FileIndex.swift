@@ -305,7 +305,7 @@ extension FileInformation {
                         if inputs.count >= Int(policy.writerThreads) { break }
                         guard let next = stack.popLast() else { break }
                         let path = LocalFiles.path(of: next)
-                        guard NetworkVolumes.known(next) == nil, !NetworkVolumes.reserved(next),
+                        guard NetworkVolumes.known(next) == nil,
                               settings.scope(for: path)?.path == scope.path,
                               !LocalFiles.path(of: root).covers(path) else {
                             settings.scopes[i].progress.entriesSkipped += 1

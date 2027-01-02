@@ -53,8 +53,13 @@ struct NetworkConnection: Identifiable, Codable, Equatable {
     var account: ProfileCredentials.Account { .init(profile: profile, connection: credentialID ?? id) }
     var usesPassword: Bool { kind != .sftp && !guest && !user.isEmpty }
     var remote: String { "folio:" + directory }
-    static let mountRoot = URL.homeDirectory.appending(path: "Folio Volumes", directoryHint: .isDirectory)
-    var mountPath: String { Self.mountRoot.path + "/" + id.uuidString }
+    static let mountRoot = URL.homeDirectory.appending(path: "Volumes", directoryHint: .isDirectory)
+    var mountPath: String { Self.mountRoot.path + "/" + name }
+
+    static func isMountName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." &&
+            name.rangeOfCharacter(from: CharacterSet(charactersIn: "/").union(.controlCharacters)) == nil
+    }
     var session = UUID()
     var endpoint: String { host.contains(":") ? "[\(host)]" : host }
     var smbURL: URL? {
@@ -171,10 +176,12 @@ struct NetworkCatalog {
             let bytes = try Data(contentsOf: url)
             let values = try JSONDecoder().decode([Record].self, from: bytes)
             guard Set(values.map(\.id)).count == values.count,
-                  try values.allSatisfy({ try $0.connection.validated() == $0.connection && $0.validReceipt })
+                  try values.allSatisfy({ try $0.connection.validated() == $0.connection &&
+                      ($0.connection.kind != .smb || $0.validReceipt) })
             else { throw MountFailure.offline }
             original = bytes
-            records = values
+            // A saved connection is usable even if its previous mount no longer applies.
+            records = values.map { $0.validReceipt ? $0 : Record(connection: $0.connection) }
         } catch CocoaError.fileReadNoSuchFile {
         } catch { unreadable = true }
     }

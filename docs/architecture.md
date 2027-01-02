@@ -16,7 +16,7 @@
 
 ## 网络挂载
 
-每个 `FolioContext` 共享一个 [NetworkMounts](../Folio/Features/NetworkMounts/NetworkMounts.swift)。界面共用挂载、取消、打开和卸载操作。连接文件保存卷所在路径、启动会话、文件系统 ID 和挂载来源摘要。重开和写入时核对系统挂载表。外部卸载后保留旧路径保护，不自动登录。
+每个 `FolioContext` 共享一个 [NetworkMounts](../Folio/Features/NetworkMounts/NetworkMounts.swift)。界面共用挂载、取消、打开和卸载操作。连接文件保存卷所在路径、启动会话、文件系统 ID 和挂载来源摘要。重开和写入时核对系统挂载表。不适用的挂载记录按未连接处理，连接配置仍可使用。SFTP、FTP 和 FTPS 使用 `~/Volumes/<连接名>`，保存和挂载时检查跨配置方案的同名连接。外部卸载后用挂载记录保护曾使用的路径。
 
 [系统适配](../Folio/Platform/NetworkMounts/) 使用 Bonjour 和 NetFS 管理 SMB。仅为挂载调用固定路径的 SSHFS 和 rclone-mac，参数以数组传递。SSHFS 由 OpenSSH 负责认证，同一应用可作为 SSH_ASKPASS 处理单次确认和密码输入。FTP 每个连接启动一个 rclone 控制进程，控制套接字只在所属用户的私有目录内监听。配置保留在内存中，写入由 VFS 缓存，文件任务通过 [rclone 远程控制接口](https://rclone.org/rc/) 核对队列、远端对象和回读摘要。应用退出不终止已挂载的服务。
 

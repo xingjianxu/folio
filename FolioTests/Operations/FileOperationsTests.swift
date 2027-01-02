@@ -1472,7 +1472,7 @@ extension FileOperationsTests {
 
     @Test func copyPreservesNetworkReplacementTaskLocalAcrossTransferQueue() async throws {
         let files = FileManager.default
-        let spec = NetworkConnection(profile: UUID(), kind: .sftp, host: "example.invalid", user: "u")
+        let spec = NetworkConnection(profile: UUID(), name: UUID().uuidString, kind: .sftp, host: "example.invalid", user: "u")
         let mount = URL(filePath: spec.mountPath, directoryHint: .isDirectory)
         let work = files.temporaryDirectory.appending(path: "folio-net-dmg-\(UUID().uuidString.prefix(8))")
         let image = work.appending(path: "volume.dmg")

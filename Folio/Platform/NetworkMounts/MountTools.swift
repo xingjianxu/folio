@@ -37,16 +37,19 @@ struct MountTools: Equatable {
         return arguments
     }
 
-    static func prepare(_ url: URL, parent: URL) throws {
-        // A clean, private directory only. A foreign mount, a symlink, or even one hidden file is a conflict.
-        for path in [parent.path, url.path] {
-            var info = stat()
-            guard (mkdir(path, 0o700) == 0 || errno == EEXIST), lstat(path, &info) == 0,
-                  info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o077 == 0
-            else { throw MountFailure("挂载目录必须为当前用户的私有目录，不能使用符号链接。") }
-        }
-        guard VolumeReceipt.current()[url.path] == nil, try FileManager.default.contentsOfDirectory(atPath: url.path).isEmpty
-        else { throw MountFailure("挂载目录已被使用。请先检查其中的文件。") }
+    static func prepare(_ url: URL, parent: URL, reusing: Bool = false) throws {
+        var info = stat()
+        guard (mkdir(parent.path, 0o700) == 0 || errno == EEXIST), lstat(parent.path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o022 == 0
+        else { throw MountFailure("挂载目录的上级必须由当前用户拥有，且不能是符号链接或允许其他用户写入。") }
+        if mkdir(url.path, 0o700) == 0 { return }
+        guard errno == EEXIST else { throw LocalFiles.error() }
+        // Finder can eject a Folio volume and leave its empty mount directory behind.
+        guard reusing, lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+              info.st_uid == getuid(), info.st_mode & 0o077 == 0,
+              VolumeReceipt.current()[url.path] == nil,
+              try FileManager.default.contentsOfDirectory(atPath: url.path).isEmpty
+        else { throw MountFailure("挂载路径已被占用。请检查该路径后重试。") }
     }
 
     @concurrent
@@ -60,7 +63,11 @@ struct MountTools: Equatable {
         try Task.checkCancellation()
         let path = spec.mountPath
         guard VolumeReceipt.current()[path] == nil else { throw MountFailure("此路径已有其他挂载。") }
-        try Self.prepare(URL(filePath: path), parent: NetworkConnection.mountRoot)
+        let url = URL(filePath: path, directoryHint: .isDirectory)
+        let reusing = NetworkVolumes.known(url)?.connection.id == spec.id
+        try Self.prepare(url, parent: NetworkConnection.mountRoot, reusing: reusing)
+        var mounted = false
+        defer { if !mounted { rmdir(path) } }
         let process = Process()
         process.executableURL = URL(filePath: tool)
         // Do not inherit rclone remote overrides, logging options or user-provided askpass helpers.
@@ -86,7 +93,10 @@ struct MountTools: Equatable {
             try process.run()
             if let ftp { try ftp.mount(password: password ?? "") }
             for _ in 0..<1200 {
-                if VolumeReceipt.current()[path] != nil { return [path] }
+                if VolumeReceipt.current()[path] != nil {
+                    mounted = true
+                    return [path]
+                }
                 try Task.checkCancellation()
                 if !process.isRunning {
                     throw MountFailure("SFTP 挂载失败。请检查 SSH 配置、主机指纹和登录信息，并确认已在系统设置中启用 macFUSE 文件系统扩展。")
@@ -95,10 +105,12 @@ struct MountTools: Equatable {
             }
             throw Self.mountError
         } catch {
-            if VolumeReceipt.current()[path] != nil { return [path] }
+            if VolumeReceipt.current()[path] != nil {
+                mounted = true
+                return [path]
+            }
             if let ftp { ftp.stop() }
             if process.isRunning { process.terminate() }
-            rmdir(path)
             throw error
         }
     }

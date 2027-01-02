@@ -23,7 +23,7 @@ extension FileInformation {
                       let match = query.match(String(name), path: path),
                       matches.count < 50 || match.rank < (matches.last?.0 ?? Int.max),
                       settings.scope(for: bytes) != nil,
-                      let url = try? bytes.indexURL(), !NetworkVolumes.reserved(url), NetworkVolumes.known(url) == nil,
+                      let url = try? bytes.indexURL(), NetworkVolumes.known(url) == nil,
                       let version = try? LocalFiles.version(at: url), version == String(cString: sqlite3_column_text(row, 2)),
                       let resource = try? LocalFiles.resource(at: url, source: source, rememberLocation: false),
                       resource.capabilities.read, ![.other, .symlink].contains(resource.address.local.kind),

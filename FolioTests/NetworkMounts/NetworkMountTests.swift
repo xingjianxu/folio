@@ -50,6 +50,109 @@ struct NetworkMountTests {
         #expect(NetworkConnection(profile: profile, kind: .ftp, transport: .implicit).defaultPort == 990)
     }
 
+    @Test func namedMountPathsUseHomeVolumesForSFTPAndAllFTPTransports() throws {
+        let profile = UUID()
+        let name = "项目备份 100%"
+        let expected = URL.homeDirectory.path + "/Volumes/" + name
+        let sftp = try NetworkConnection(profile: profile, name: name, kind: .sftp, host: "dev").validated()
+        #expect(sftp.mountPath == expected)
+        #expect(MountTools.sshArguments(sftp)[2] == expected)
+        for transport in FTPTransport.allCases {
+            let ftp = try NetworkConnection(profile: profile, name: name, kind: .ftp, host: "ftp", guest: true,
+                                            transport: transport).validated()
+            #expect(FTPControl(ftp).connection.mountPath == expected)
+            #expect(VolumeReceipt(path: expected, identity: "fixture").valid)
+        }
+        #expect(!NetworkConnection.isMountName("."))
+        #expect(!NetworkConnection.isMountName(".."))
+        #expect(!NetworkConnection.isMountName("folder/child"))
+        var combining = sftp
+        combining.name = "\u{0301}" + UUID().uuidString
+        let receipt = VolumeReceipt(path: combining.mountPath, identity: "fixture")
+        NetworkVolumes.register(.init(connection: combining, volume: receipt))
+        let child = receipt.url.appending(path: "doc")
+        #expect(receipt.valid && receipt.contains(child.path))
+        #expect(NetworkVolumes.known(child)?.volume == receipt)
+        let unused = NetworkConnection.mountRoot.appending(path: UUID().uuidString)
+        #expect(try NetworkVolumes.check(unused) == nil)
+    }
+
+    @Test func invalidMountReceiptDoesNotDiscardConnectionSettings() throws {
+        let settings = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let spec = try NetworkConnection(profile: settings.active.id, kind: .sftp, host: "dev").validated()
+        let stale = VolumeReceipt(path: root.appending(path: "old-mount").path, identity: "fixture")
+        let data = try JSONEncoder().encode([NetworkCatalog.Record(connection: spec, receipt: stale)])
+        try data.write(to: root.appending(path: "network-connections.json"))
+        let mounts = NetworkMounts(directory: root, settings: settings, volumes: { [stale.path: stale] })
+        #expect(!mounts.unreadable)
+        #expect(mounts.connections == [spec])
+        #expect(mounts.volume(spec.id) == nil)
+    }
+
+    @Test func duplicateNamesAcrossProfilesRequireManualRenameBeforeMounting() async throws {
+        let settings = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let firstProfile = settings.active.id
+        let secondProfile = try settings.createProfile(name: "Team")
+        let first = try NetworkConnection(profile: firstProfile, name: "Backup", kind: .sftp, host: "dev").validated()
+        let second = try NetworkConnection(profile: secondProfile, name: "backup", kind: .sftp, host: "prod").validated()
+        let records = [NetworkCatalog.Record(connection: first), .init(connection: second)]
+        try JSONEncoder().encode(records).write(to: root.appending(path: "network-connections.json"))
+        let provider = Provider()
+        let mounts = NetworkMounts(directory: root, settings: settings, provider: provider,
+                                   volumes: { provider.volumes }, route: { _ in })
+        try settings.selectProfile(firstProfile)
+        var third = first
+        third.id = UUID()
+        await #expect(throws: MountFailure.self) { try await mounts.save(third, password: nil) }
+        await #expect(throws: MountFailure.self) { try await mounts.save(first, password: nil) }
+        mounts.connect(first)
+        while mounts.busy(first.id) { await Task.yield() }
+        #expect(mounts.messages[first.id]?.contains("同名") == true)
+        #expect(provider.count == 0)
+
+        var renamed = first
+        renamed.name = "项目归档"
+        try await mounts.save(renamed, password: nil)
+        mounts.connect(renamed)
+        while mounts.busy(first.id) { await Task.yield() }
+        #expect(mounts.volume(first.id)?.path == renamed.mountPath)
+        try settings.selectProfile(secondProfile)
+        mounts.connect(second)
+        while mounts.busy(second.id) { await Task.yield() }
+        #expect(mounts.volume(second.id)?.path == second.mountPath)
+    }
+
+    @Test func canRenameOnlyAfterSuccessfulUnmount() async throws {
+        let settings = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let provider = Provider()
+        let mounts = NetworkMounts(directory: root, settings: settings, provider: provider,
+                                   volumes: { provider.volumes }, route: { _ in })
+        let spec = try await mounts.save(NetworkConnection(profile: settings.active.id, name: UUID().uuidString,
+                                                          kind: .sftp, host: "dev"), password: nil)
+        mounts.connect(spec)
+        while mounts.busy(spec.id) { await Task.yield() }
+        #expect(mounts.volume(spec.id)?.path == spec.mountPath)
+        var renamed = spec
+        renamed.name = "备份 " + UUID().uuidString
+        await #expect(throws: MountFailure.self) { try await mounts.save(renamed, password: nil) }
+        provider.failUnmount = true
+        mounts.disconnect(spec)
+        while mounts.busy(spec.id) { await Task.yield() }
+        await #expect(throws: MountFailure.self) { try await mounts.save(renamed, password: nil) }
+        #expect(mounts.volume(spec.id)?.path == spec.mountPath)
+        provider.failUnmount = false
+        mounts.disconnect(spec)
+        while mounts.busy(spec.id) { await Task.yield() }
+        #expect(mounts.volume(spec.id) == nil)
+        let saved = try await mounts.save(renamed, password: nil)
+        mounts.connect(saved)
+        while mounts.busy(saved.id) { await Task.yield() }
+        #expect(mounts.volume(saved.id)?.path == saved.mountPath)
+    }
+
     @Test func savedConnectionsSurviveRestartAndFollowProfilesWithoutSecrets() async throws {
         let settings = try setup()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -96,12 +199,16 @@ struct NetworkMountTests {
         let folder = root.appending(path: "mount")
         defer { try? FileManager.default.removeItem(at: root) }
         try MountTools.prepare(folder, parent: root)
+        try #require(chmod(root.path, 0o755) == 0)
+        try MountTools.prepare(root.appending(path: "another"), parent: root)
+        #expect(throws: MountFailure.self) { try MountTools.prepare(folder, parent: root) }
+        try MountTools.prepare(folder, parent: root, reusing: true)
         let file = folder.appending(path: ".hidden")
         try Data("keep".utf8).write(to: file)
-        #expect(throws: MountFailure.self) { try MountTools.prepare(folder, parent: root) }
+        #expect(throws: MountFailure.self) { try MountTools.prepare(folder, parent: root, reusing: true) }
         let link = root.appending(path: "link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
-        #expect(throws: MountFailure.self) { try MountTools.prepare(link, parent: root) }
+        #expect(throws: MountFailure.self) { try MountTools.prepare(link, parent: root, reusing: true) }
         #expect(try String(contentsOf: file, encoding: .utf8) == "keep")
     }
 
@@ -187,6 +294,7 @@ struct NetworkMountTests {
         var volumes = [String: VolumeReceipt]()
         var shares = [String]()
         var wait = false
+        var failUnmount = false
         func mount(_ connection: NetworkConnection, password: String?) async throws -> [String] {
             count += 1
             if wait { try await Task.sleep(for: .seconds(5)) }
@@ -198,7 +306,10 @@ struct NetworkMountTests {
             volumes[path] = .init(path: path, identity: UUID().uuidString)
             return [path]
         }
-        func unmount(_ volume: VolumeReceipt) async throws { volumes[volume.path] = nil }
+        func unmount(_ volume: VolumeReceipt) async throws {
+            if failUnmount { throw MountFailure.busy }
+            volumes[volume.path] = nil
+        }
     }
 
     private struct MountedDirectorySource: BrowserDirectorySource {
@@ -362,7 +473,7 @@ struct NetworkMountTests {
         let provider = Provider()
         let mounts = NetworkMounts(directory: root, settings: settings, provider: provider,
                                    volumes: { provider.volumes }, route: { _ in })
-        let spec = try NetworkConnection(profile: settings.active.id, kind: .sftp, host: "work").validated()
+        let spec = try NetworkConnection(profile: settings.active.id, name: UUID().uuidString, kind: .sftp, host: "work").validated()
         try await mounts.save(spec, password: nil)
         try Data("changed".utf8).write(to: root.appending(path: "network-connections.json"))
         var issue: String?
@@ -387,7 +498,7 @@ struct NetworkMountTests {
             NetworkMounts(directory: root, settings: settings, provider: provider, volumes: { provider.volumes }, route: { _ in })
         }
         let mounts = manager()
-        let spec = try NetworkConnection(profile: settings.active.id, kind: .sftp, host: "dev").validated()
+        let spec = try NetworkConnection(profile: settings.active.id, name: UUID().uuidString, kind: .sftp, host: "dev").validated()
         try await mounts.save(spec, password: nil)
         provider.wait = true
         mounts.connect(spec)
@@ -412,7 +523,10 @@ struct NetworkMountTests {
         #expect(throws: MountFailure.self) { try NetworkVolumes.check(URL(filePath: spec.mountPath + "/doc"), writing: true) }
         #expect(NetworkVolumes.known(URL(filePath: spec.mountPath + "-other/doc")) == nil)
         reopened.disconnect(spec)
-        #expect(provider.volumes[spec.mountPath] != nil)
+        reopened.connect(spec)
+        while reopened.busy(spec.id) { await Task.yield() }
+        #expect(provider.count == 2)
+        #expect(provider.volumes[spec.mountPath]?.identity == "another-device")
     }
 
     @Test func savingAloneDoesNotMountAndConnectingRoutesOnlyLiveVolumesToFolio() async throws {
@@ -467,7 +581,7 @@ struct NetworkMountTests {
     }
 
     @Test func writingAnFTPStagingFileChangesItsVersionButKeepsItsIdentity() {
-        let spec = NetworkConnection(profile: UUID(), kind: .ftp, host: "test", guest: true)
+        let spec = NetworkConnection(profile: UUID(), name: UUID().uuidString, kind: .ftp, host: "test", guest: true)
         let volume = VolumeReceipt(path: spec.mountPath, identity: "session")
         NetworkVolumes.register(.init(connection: spec, volume: volume))
         let path = Data((spec.mountPath + "/.folio-test.tmp").utf8)
@@ -486,7 +600,7 @@ struct NetworkMountTests {
     }
 
     @Test func ftpDirectoryIdentityTracksMountAndInodeInsteadOfSyntheticBirthTime() throws {
-        let spec = NetworkConnection(profile: UUID(), kind: .ftp, host: "test", guest: true)
+        let spec = NetworkConnection(profile: UUID(), name: UUID().uuidString, kind: .ftp, host: "test", guest: true)
         let volume = VolumeReceipt(path: spec.mountPath, identity: "one")
         NetworkVolumes.register(.init(connection: spec, volume: volume))
         let path = Data((spec.mountPath + "/folder").utf8)
