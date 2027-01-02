@@ -61,7 +61,7 @@ extension Catalog {
         result.key = key.identifier
         switch key.kind {
         case .collection:
-            result.name = albums.first(where: { $0.record.id == key.id })?.record.name ?? ""
+            result.name = album(id: key.id)?.record.name ?? ""
         case .file:
             if let file = current(key.id) {
                 result.resource = file
@@ -74,7 +74,7 @@ extension Catalog {
     func validateLabel(_ value: String, scope: AttributeScope, replacing: String? = nil) throws -> String {
         let label = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty, label.utf8.count <= 192, !label.utf8.contains(0) else { throw InformationError.invalid }
-        if case .collectionMember(let id) = scope, !albums.contains(where: { $0.record.id == id }) {
+        if case .collectionMember(let id) = scope, album(id: id) == nil {
             throw InformationError.unavailable
         }
         guard !definitions.contains(where: { $0.id != replacing && $0.scope == scope && $0.label == label }) else {
@@ -113,7 +113,7 @@ extension FileInformation {
         for id in catalog.files.keys.sorted() {
             for field in catalog.files[id]?.fields ?? [] {
                 guard field.value == .relation(key), catalog.isVisible(field.scope, for: id),
-                      let definition = catalog.definitions.first(where: { $0.scope == field.scope && $0.fieldKey == field.fieldKey }) else { continue }
+                      let definition = catalog.definition(scope: field.scope, fieldKey: field.fieldKey) else { continue }
                 if result.backlinks.count >= 128 {
                     result.hasMoreBacklinks = true
                     return result

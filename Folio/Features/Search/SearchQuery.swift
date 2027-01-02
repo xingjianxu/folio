@@ -23,28 +23,326 @@ enum SearchCombination: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-indirect enum SearchPredicate {
+indirect enum SearchPredicate: Hashable, Codable, Sendable {
+    enum TextField: String, Codable, Hashable, Sendable {
+        case name, path
+    }
+
+    enum TextMode: String, Codable, Hashable, Sendable {
+        case contains, exact, fuzzy
+        case startsWith = "starts_with"
+        case endsWith = "ends_with"
+        case wildcard, regex
+    }
+
+    enum ListField: String, Codable, Hashable, Sendable {
+        case kind
+        case `extension`
+    }
+
+    enum TagLookup: String, Codable, Hashable, Sendable {
+        case id
+        case nameOrAlias = "name_or_alias"
+    }
+
+    enum TimeField: String, Codable, Hashable, Sendable {
+        case modified, created
+    }
+
+    enum ComparisonOperator: String, Codable, Hashable, Sendable {
+        case eq, ne, lt, lte, gt, gte
+        case at, before
+        case atOrBefore = "at_or_before"
+        case after
+        case atOrAfter = "at_or_after"
+    }
+
+    enum AttributeOperator: String, Codable, Hashable, Sendable {
+        case eq, ne, lt, lte, gt, gte
+        case at, before
+        case atOrBefore = "at_or_before"
+        case after
+        case atOrAfter = "at_or_after"
+        case exists, missing, contains
+    }
+
+    enum AttributeScalar: Hashable, Sendable {
+        case number(Double, type: String? = nil)
+        case text(String, type: String? = nil)
+        case bool(Bool, type: String? = nil)
+
+        var numericValue: Double? {
+            switch self {
+            case .number(let n, _): n
+            case .bool(let b, _): b ? 1 : 0
+            case .text: nil
+            }
+        }
+
+        var stringValue: String? {
+            if case .text(let s, _) = self { return s }
+            return nil
+        }
+    }
+
     case all([Self])
     case any([Self])
     case not(Self)
-    case comparison([String: Any])
+    case text(field: TextField, mode: TextMode, value: String, caseSensitive: Bool = false)
+    case list(field: ListField, oneOf: [String], caseSensitive: Bool = false)
+    case tag(by: TagLookup, value: String, includeDescendants: Bool = false)
+    case size(comparison: ComparisonOperator, bytes: Double)
+    case time(field: TimeField, comparison: ComparisonOperator, epochMS: Double)
+    case attribute(fieldKey: String, comparison: AttributeOperator, text: String? = nil, value: AttributeScalar? = nil)
 
-    private var object: [String: Any] {
+    private struct Envelope: Codable {
+        let version: Int
+        let predicate: SearchPredicate
+    }
+
+    private struct TagTarget: Codable {
+        let by: String?
+        let value: String
+    }
+
+    private struct SizeCondition: Codable {
+        let cmp: ComparisonOperator
+        let bytes: Double
+
+        init(cmp: ComparisonOperator, bytes: Double) {
+            self.cmp = cmp
+            self.bytes = bytes
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(cmp, forKey: .cmp)
+            if let exact = UInt64(exactly: bytes) {
+                try container.encode(exact, forKey: .bytes)
+            } else {
+                try container.encode(bytes, forKey: .bytes)
+            }
+        }
+    }
+
+    private struct TimeCondition: Codable {
+        let cmp: ComparisonOperator
+        let epochMS: Double
+
+        enum CodingKeys: String, CodingKey {
+            case cmp
+            case epochMS = "epoch_ms"
+        }
+
+        init(cmp: ComparisonOperator, epochMS: Double) {
+            self.cmp = cmp
+            self.epochMS = epochMS
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(cmp, forKey: .cmp)
+            if let exact = Int64(exactly: epochMS) {
+                try container.encode(exact, forKey: .epochMS)
+            } else {
+                try container.encode(epochMS, forKey: .epochMS)
+            }
+        }
+    }
+
+    private struct AttributeRef: Codable {
+        struct Scope: Codable {
+            let kind: String
+        }
+        let scope: Scope?
+        let fieldKey: String
+
+        enum CodingKeys: String, CodingKey {
+            case scope
+            case fieldKey = "field_key"
+        }
+    }
+
+    private struct AttributeValueBox: Codable {
+        let scalar: AttributeScalar
+
+        enum CodingKeys: String, CodingKey {
+            case type, value
+        }
+
+        init(_ scalar: AttributeScalar) {
+            self.scalar = scalar
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let type = try container.decodeIfPresent(String.self, forKey: .type)
+            if let bool = try? container.decode(Bool.self, forKey: .value) {
+                scalar = .bool(bool, type: type)
+            } else if let number = try? container.decode(Double.self, forKey: .value) {
+                scalar = .number(number, type: type)
+            } else if let text = try? container.decode(String.self, forKey: .value) {
+                scalar = .text(text, type: type)
+            } else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .value,
+                    in: container,
+                    debugDescription: "Unsupported attribute value"
+                )
+            }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            switch scalar {
+            case let .number(number, type):
+                if let type { try container.encode(type, forKey: .type) }
+                if let exact = Int64(exactly: number) {
+                    try container.encode(exact, forKey: .value)
+                } else {
+                    try container.encode(number, forKey: .value)
+                }
+            case let .text(text, type):
+                if let type { try container.encode(type, forKey: .type) }
+                try container.encode(text, forKey: .value)
+            case let .bool(bool, type):
+                if let type { try container.encode(type, forKey: .type) }
+                try container.encode(bool, forKey: .value)
+            }
+        }
+    }
+
+    private struct AttributeCondition: Codable {
+        let cmp: AttributeOperator
+        let text: String?
+        let value: AttributeValueBox?
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case op, items, item, mode, value
+        case caseSensitive = "case_sensitive"
+        case oneOf = "one_of"
+        case target
+        case includeDescendants = "include_descendants"
+        case condition, field, comparison, attribute
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let op = try container.decode(String.self, forKey: .op)
+        switch op {
+        case "and":
+            let items = try container.decode([Self].self, forKey: .items)
+            guard !items.isEmpty else {
+                throw DecodingError.dataCorruptedError(forKey: .items, in: container, debugDescription: "Empty and items")
+            }
+            self = .all(items)
+        case "or":
+            let items = try container.decode([Self].self, forKey: .items)
+            guard !items.isEmpty else {
+                throw DecodingError.dataCorruptedError(forKey: .items, in: container, debugDescription: "Empty or items")
+            }
+            self = .any(items)
+        case "not":
+            self = .not(try container.decode(Self.self, forKey: .item))
+        case "name", "path":
+            guard let field = TextField(rawValue: op) else {
+                throw DecodingError.dataCorruptedError(forKey: .op, in: container, debugDescription: "Invalid text field")
+            }
+            let mode = try container.decode(TextMode.self, forKey: .mode)
+            let value = try container.decode(String.self, forKey: .value)
+            let sensitive = try container.decodeIfPresent(Bool.self, forKey: .caseSensitive) ?? false
+            self = .text(field: field, mode: mode, value: value, caseSensitive: sensitive)
+        case "kind", "extension":
+            guard let field = ListField(rawValue: op) else {
+                throw DecodingError.dataCorruptedError(forKey: .op, in: container, debugDescription: "Invalid list field")
+            }
+            let options = try container.decode([String].self, forKey: .oneOf)
+            let sensitive = try container.decodeIfPresent(Bool.self, forKey: .caseSensitive) ?? false
+            self = .list(field: field, oneOf: options, caseSensitive: sensitive)
+        case "tag":
+            let target = try container.decode(TagTarget.self, forKey: .target)
+            let by: TagLookup = target.by == "id" ? .id : .nameOrAlias
+            let descendants = try container.decodeIfPresent(Bool.self, forKey: .includeDescendants) ?? false
+            self = .tag(by: by, value: target.value, includeDescendants: descendants)
+        case "size":
+            let condition = try container.decode(SizeCondition.self, forKey: .condition)
+            self = .size(comparison: condition.cmp, bytes: condition.bytes)
+        case "time":
+            let rawField = try container.decodeIfPresent(String.self, forKey: .field)
+            let field: TimeField = rawField == "created" ? .created : .modified
+            let comparison = try container.decode(TimeCondition.self, forKey: .comparison)
+            self = .time(field: field, comparison: comparison.cmp, epochMS: comparison.epochMS)
+        case "attribute":
+            let ref = try container.decode(AttributeRef.self, forKey: .attribute)
+            let condition = try container.decode(AttributeCondition.self, forKey: .condition)
+            self = .attribute(fieldKey: ref.fieldKey, comparison: condition.cmp,
+                              text: condition.text, value: condition.value?.scalar)
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .op, in: container, debugDescription: "Unsupported predicate op: \(op)")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .all(items): ["op": "and", "items": items.map(\.object)]
-        case let .any(items): ["op": "or", "items": items.map(\.object)]
-        case let .not(item): ["op": "not", "item": item.object]
-        case let .comparison(fields): fields
+        case let .all(items):
+            try container.encode("and", forKey: .op)
+            try container.encode(items, forKey: .items)
+        case let .any(items):
+            try container.encode("or", forKey: .op)
+            try container.encode(items, forKey: .items)
+        case let .not(item):
+            try container.encode("not", forKey: .op)
+            try container.encode(item, forKey: .item)
+        case let .text(field, mode, value, caseSensitive):
+            try container.encode(field.rawValue, forKey: .op)
+            try container.encode(mode, forKey: .mode)
+            try container.encode(value, forKey: .value)
+            try container.encode(caseSensitive, forKey: .caseSensitive)
+        case let .list(field, oneOf, caseSensitive):
+            try container.encode(field.rawValue, forKey: .op)
+            try container.encode(oneOf, forKey: .oneOf)
+            if caseSensitive { try container.encode(caseSensitive, forKey: .caseSensitive) }
+        case let .tag(by, value, includeDescendants):
+            try container.encode("tag", forKey: .op)
+            try container.encode(TagTarget(by: by.rawValue, value: value), forKey: .target)
+            try container.encode(includeDescendants, forKey: .includeDescendants)
+        case let .size(comparison, bytes):
+            try container.encode("size", forKey: .op)
+            try container.encode(SizeCondition(cmp: comparison, bytes: bytes), forKey: .condition)
+        case let .time(field, comparison, epochMS):
+            try container.encode("time", forKey: .op)
+            try container.encode(field.rawValue, forKey: .field)
+            try container.encode(TimeCondition(cmp: comparison, epochMS: epochMS), forKey: .comparison)
+        case let .attribute(fieldKey, comparison, text, value):
+            try container.encode("attribute", forKey: .op)
+            try container.encode(AttributeRef(scope: .init(kind: "global"), fieldKey: fieldKey), forKey: .attribute)
+            try container.encode(AttributeCondition(cmp: comparison, text: text, value: value.map(AttributeValueBox.init)),
+                                 forKey: .condition)
         }
     }
 
     func encoded() throws -> String {
-        let bytes = try JSONSerialization.data(withJSONObject: ["version": 1, "predicate": object], options: [.sortedKeys])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let bytes = try encoder.encode(Envelope(version: 1, predicate: self))
         return String(decoding: bytes, as: UTF8.self)
     }
 
-    static func text(_ field: String, mode: String, value: String, caseSensitive: Bool) -> Self {
-        .comparison(["op": field, "mode": mode, "value": value, "case_sensitive": caseSensitive])
+    static func decode(from text: String) throws -> Self {
+        guard !text.isEmpty, text.utf8.count <= 65_536 else { throw InformationError.invalid }
+        do {
+            let envelope = try JSONDecoder().decode(Envelope.self, from: Data(text.utf8))
+            guard envelope.version == 1 else { throw InformationError.invalid }
+            return envelope.predicate
+        } catch {
+            throw InformationError.invalid
+        }
+    }
+
+    static func textPredicate(_ field: TextField, mode: TextMode, value: String, caseSensitive: Bool) -> Self {
+        .text(field: field, mode: mode, value: value, caseSensitive: caseSensitive)
     }
 }
 
@@ -169,36 +467,37 @@ struct SearchCriterion: Identifiable, Equatable, Codable {
             throw SearchProblem.condition(field.title)
         }
         switch field {
-        case .name, .path:
-            return .text(field.rawValue, mode: "contains", value: text, caseSensitive: false)
+        case .name:
+            return .textPredicate(.name, mode: .contains, value: text, caseSensitive: false)
+        case .path:
+            return .textPredicate(.path, mode: .contains, value: text, caseSensitive: false)
         case .fileExtension:
-            return .comparison(["op": "extension", "one_of": [text]])
+            return .list(field: .extension, oneOf: [text])
         case .tag:
-            return .comparison(["op": "tag", "target": ["by": "name_or_alias", "value": text],
-                                "include_descendants": includeDescendants])
+            return .tag(by: .nameOrAlias, value: text, includeDescendants: includeDescendants)
         case .size:
             guard let bytes = UInt64(text) else { throw SearchProblem.condition(field.title) }
-            return .comparison(["op": "size", "condition": ["cmp": "gte", "bytes": bytes]])
+            return .size(comparison: .gte, bytes: Double(bytes))
         case .rating:
             guard let rating = UInt8(text), rating <= 5 else { throw SearchProblem.condition(field.title) }
-            return attribute("rating", condition: ["cmp": "gte", "value": ["type": "rating", "value": rating]])
+            return .attribute(fieldKey: "rating", comparison: .gte, value: .number(Double(rating), type: "rating"))
         case .attributeText:
-            return attribute(try customKey(), condition: ["cmp": "contains", "text": text])
+            return .attribute(fieldKey: try customKey(), comparison: .contains, text: text)
         case .modifiedAfter, .createdAfter:
             let start = Calendar.current.startOfDay(for: date)
             guard let epoch = Int64(exactly: (start.timeIntervalSince1970 * 1000).rounded()) else {
                 throw SearchProblem.condition(field.title)
             }
-            return .comparison(["op": "time", "field": field == .modifiedAfter ? "modified" : "created",
-                                "comparison": ["cmp": "at_or_after", "epoch_ms": epoch]])
+            return .time(field: field == .modifiedAfter ? .modified : .created,
+                         comparison: .atOrAfter, epochMS: Double(epoch))
         case .attributeNumber, .mediaWidth, .duration, .pageCount:
             guard let number = Double(text), number.isFinite, field.custom || number >= 0 else {
                 throw SearchProblem.condition(field.title)
             }
             let key = try field.indexKey ?? customKey()
-            return attribute(key, condition: ["cmp": "gte", "value": ["type": "number", "value": number]])
+            return .attribute(fieldKey: key, comparison: .gte, value: .number(number, type: "number"))
         case .kind:
-            return .comparison(["op": "kind", "one_of": [kind.rawValue]])
+            return .list(field: .kind, oneOf: [kind.rawValue])
         }
     }
 
@@ -208,11 +507,6 @@ struct SearchCriterion: Identifiable, Equatable, Codable {
             throw SearchProblem.condition(field.title)
         }
         return key
-    }
-
-    private func attribute(_ key: String, condition: [String: Any]) -> SearchPredicate {
-        .comparison(["op": "attribute", "attribute": ["scope": ["kind": "global"], "field_key": key],
-                     "condition": condition])
     }
 }
 
@@ -269,7 +563,7 @@ struct SearchDraft: Equatable, Codable {
             request.text.pattern = pattern.criteria
             request.text.caseSensitive = caseSensitive
         }
-        if let predicate = try predicate() { request.predicateJson = try predicate.encoded() }
+        request.predicate = try predicate()
         return request
     }
 
@@ -277,7 +571,15 @@ struct SearchDraft: Equatable, Codable {
         var items: [SearchPredicate] = []
         if !term.isEmpty {
             guard target == .name || target == .path else { throw SearchProblem.indexOnly }
-            items.append(.text(target.rawValue, mode: pattern.rawValue, value: term, caseSensitive: caseSensitive))
+            let textField: SearchPredicate.TextField = target == .name ? .name : .path
+            let textMode: SearchPredicate.TextMode = switch pattern {
+            case .fuzzy: .fuzzy
+            case .contains: .contains
+            case .exact: .exact
+            case .wildcard: .wildcard
+            case .regex: .regex
+            }
+            items.append(.textPredicate(textField, mode: textMode, value: term, caseSensitive: caseSensitive))
         }
         guard !groups.flatMap(\.criteria).contains(where: {
             $0.field.indexKey != nil || ($0.field.custom && $0.attributeKey.trimmingCharacters(in: .whitespaces).hasPrefix("media."))
@@ -290,7 +592,7 @@ struct SearchDraft: Equatable, Codable {
         }
         // The source root as an exclusion rejects every absolute address.
         let exclusions = try paths.excluded.map {
-            try Self.pathPredicate($0) ?? .text("path", mode: "starts_with", value: "/", caseSensitive: true)
+            try Self.pathPredicate($0) ?? .textPredicate(.path, mode: .startsWith, value: "/", caseSensitive: true)
         }
         if let excluded = SearchCombination.none.combine(exclusions) { items.append(excluded) }
         guard let rule = SearchCombination.all.combine(items) else { throw SearchProblem.emptyRule }
@@ -331,8 +633,8 @@ struct SearchDraft: Equatable, Codable {
         guard let path = String(data: data, encoding: .utf8) else { throw SearchProblem.unrepresentablePath }
         guard path != "/" else { return nil }
         return .any([
-            .text("path", mode: "exact", value: path, caseSensitive: true),
-            .text("path", mode: "starts_with", value: path + "/", caseSensitive: true)
+            .textPredicate(.path, mode: .exact, value: path, caseSensitive: true),
+            .textPredicate(.path, mode: .startsWith, value: path + "/", caseSensitive: true)
         ])
     }
 }

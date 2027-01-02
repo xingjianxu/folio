@@ -163,11 +163,20 @@ private struct GraphExplorer: View {
     private func locate(_ id: Key) async {
         defer { reveal = nil }
         do {
-            let target = try await reader.resolve(id)
+            let targetResource: FolioResource?
+            if let untracked = graph?.untrackedCenter, id == graph?.center.id {
+                let reference = FolioActionSource.with { $0.id = untracked.id; $0.address = untracked.address }
+                targetResource = try await reader.context.information.resource(reference)
+            } else if id.kind == .file {
+                targetResource = try await reader.resolve(id).resource
+            } else {
+                _ = try await reader.resolve(id)
+                targetResource = nil
+            }
             guard let context = browser.localFiles?.context,
                   ObjectIdentifier(context) == ObjectIdentifier(reader.context),
                   browser.requestID == nil else { throw InspectorFailure.unavailable }
-            let opened = id.kind == .file ? browser.locateRelationTarget(target.resource) : browser.openCollection(id: id.id)
+            let opened = targetResource.map { browser.locateRelationTarget($0) } ?? browser.openCollection(id: id.id)
             guard opened else { throw InspectorFailure.unavailable }
             browser.viewKind = .list
             didLocate?()

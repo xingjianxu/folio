@@ -68,7 +68,12 @@ struct SearchSessionTests {
         #expect(request.scope.traverseUnindexed)
         #expect(request.text.pattern == .wildcard)
         #expect(request.text.caseSensitive)
-        #expect(request.predicateJson.contains(#""op":"or""#))
+        #expect(request.predicateJson.isEmpty)
+        if case .any(let items)? = request.predicate {
+            #expect(items.count == 2)
+        } else {
+            Issue.record("Expected strongly typed OR predicate on SearchRequest")
+        }
         let rule = try draft.collectionRule(currentPath: nil)
         #expect(rule.contains(#""mode":"wildcard""#))
         #expect(rule.contains(#""mode":"starts_with","op":"path","value":"\/Pictures\/Year\/""#))

@@ -3,6 +3,7 @@ import Foundation
 struct FolioSearchRequest: ModelValue {
     var scope: FolioSearchScope = FolioSearchScope()
     var text: FolioSearchText = FolioSearchText()
+    var predicate: SearchPredicate? = nil
     var predicateJson: String = ""
     var limit: UInt32 = 0
     var batchSize: UInt32 = 0

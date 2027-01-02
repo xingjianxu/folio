@@ -125,4 +125,106 @@ extension LibraryBackupTests {
         _ = try await service.confirm(archive, categories: [.attributes], preview: preview)
         #expect(await context.information.catalog.files[id]?.fields.isEmpty == true)
     }
+
+    @Test func rejectsMalformedManifestBeforeCopyingOrCreatingStagingDirectory() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appending(path: "backup-bad-\(UUID().uuidString.prefix(8))")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+
+        func restoreTempDirs() -> Set<String> {
+            let names = (try? files.contentsOfDirectory(atPath: files.temporaryDirectory.path)) ?? []
+            return Set(names.filter { $0.hasPrefix("folio-restore-") })
+        }
+
+        let before = restoreTempDirs()
+        let cases = [
+            "not json\n",
+            #"{"record":"manifest","format":"other","version":1,"instance_id":"x","created_ms":1,"categories":["tags"]}"# + "\n",
+            #"{"record":"manifest","format":"folio-native-library","version":2,"instance_id":"x","created_ms":1,"categories":["tags"]}"# + "\n",
+            #"{"record":"manifest","format":"folio-native-library","version":1,"instance_id":"x","created_ms":1,"categories":[]}"# + "\n",
+            #"{"record":"manifest","format":"folio-native-library","version":1,"instance_id":"x","created_ms":1,"categories":["tags","tags"]}"# + "\n"
+        ]
+        let file = folder.appending(path: "bad.ndjson")
+        for (index, header) in cases.enumerated() {
+            let payload = Data(header.utf8) + Data(repeating: 0x20, count: 65_536)
+            try payload.write(to: file, options: .atomic)
+            #expect(throws: LibraryBackupFailure.self, "case \(index) should fail") {
+                _ = try LibraryBackupArchive(copying: file)
+            }
+            #expect(restoreTempDirs() == before)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func reusesVerifiedPayloadAndRestoresLargeLibraryWithoutQuadraticSlowdown() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appending(path: "backup-large-\(UUID().uuidString.prefix(8))")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let context = FolioContext(dataDirectory: folder.appending(path: "data"))
+        let info = context.information
+        let instance = context.instanceID
+        let tagIDs = (0..<50).map { "tag\($0)" }
+        let fileCount = 2_000
+        let sampleURL = folder.appending(path: "sample.txt")
+        try Data("ok".utf8).write(to: sampleURL)
+        let sampleResource = try LocalFiles.resource(at: sampleURL, source: context.source)
+
+        try await info.change { @Sendable state in
+            for (index, tagID) in tagIDs.enumerated() {
+                state.tags[tagID] = "Tag-\(index)"
+            }
+            state.definitions.append(.init(id: "def-note", instanceID: instance, fieldKey: "custom_note",
+                                           label: "自定义", valueType: .text))
+            var ids: [String] = []
+            for i in 0..<fileCount {
+                var resource = sampleResource
+                resource.id.objectID = "obj-\(i)"
+                resource.address.local.path = Data("/virtual/file-\(i).txt".utf8)
+                resource.displayName = "file-\(i).txt"
+                let id = "f\(i)"
+                state.setFile(id, FileRecord(
+                    resource: resource,
+                    updatedMS: 1_000 + Int64(i),
+                    tags: [tagIDs[i % tagIDs.count]],
+                    fields: [.init(scope: .global, fieldKey: "custom_note", version: 1, value: .text("v\(i)"), updatedAt: .now)],
+                    pending: true
+                ))
+                ids.append(id)
+            }
+            for c in 0..<20 {
+                let start = c * 100
+                let manual = Array(ids[start..<(start + 100)])
+                state.albums.append(Album(
+                    record: .with { $0.id = "album-\(c)"; $0.name = "Album \(c)" },
+                    manual: manual
+                ))
+            }
+        }
+
+        let backupURL = folder.appending(path: "large.ndjson")
+        let service = LibraryBackup(context: context)
+        let categories: Set<LibraryBackupCategory> = [.identities, .tags, .collections, .attributes]
+        try await service.export(categories, to: backupURL)
+
+        let target = FolioContext(dataDirectory: folder.appending(path: "target"))
+        let receiver = LibraryBackup(context: target)
+        let archive = try LibraryBackupArchive(copying: backupURL)
+        let start = ContinuousClock.now
+        let preview = try await receiver.preview(archive, categories: categories)
+        let applied = try await receiver.confirm(archive, categories: categories, preview: preview)
+        let elapsed = start.duration(to: .now)
+        #expect(applied.applied)
+        #expect(elapsed < .seconds(15))
+        let restored = await target.information.catalog
+        #expect(restored.files.count == fileCount)
+        #expect(restored.tags.count == 50)
+        #expect(restored.albums.count == 20)
+        #expect(restored.files["f42"]?.tags == [tagIDs[42]])
+        #expect(restored.files["f42"]?.field("custom_note")?.value == .text("v42"))
+        await #expect(throws: LibraryBackupFailure.self) {
+            try await receiver.confirm(archive, categories: categories, preview: preview)
+        }
+    }
 }

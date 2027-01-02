@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 enum LibraryBackupCategory: String, CaseIterable, Codable, Sendable {
     case identities, tags, collections, attributes, manualOrder = "manual_order", records
@@ -16,7 +17,6 @@ enum LibraryBackupCategory: String, CaseIterable, Codable, Sendable {
         case .records: "运行记录摘要"
         }
     }
-
 }
 
 enum LibraryBackupFailure: LocalizedError {
@@ -35,7 +35,7 @@ enum LibraryBackupFailure: LocalizedError {
 
 /// Hold a private copy so confirmation uses exactly the bytes used for preview.
 final class LibraryBackupArchive: Sendable {
-    struct Manifest: Codable, Sendable {
+    struct Manifest: Codable, Equatable, Sendable {
         let record: String
         let format: String
         let version: Int
@@ -50,10 +50,16 @@ final class LibraryBackupArchive: Sendable {
         }
     }
 
+    struct VerifiedPayload: Sendable {
+        let digest: String
+        let rows: [LibraryRow]
+    }
+
     private let directory: URL
     let file: URL
     let manifest: Manifest
     let name: String
+    private let payloadCache = OSAllocatedUnfairLock<VerifiedPayload?>(initialState: nil)
 
     init(copying source: URL) throws {
         let access = source.startAccessingSecurityScopedResource()
@@ -63,6 +69,8 @@ final class LibraryBackupArchive: Sendable {
             throw LibraryBackupFailure.invalidArchive
         }
 
+        let header = try Self.readManifest(from: source)
+
         let files = FileManager.default
         let directory = files.temporaryDirectory.appending(path: "folio-restore-\(UUID().uuidString)")
         try files.createDirectory(at: directory, withIntermediateDirectories: false,
@@ -70,12 +78,8 @@ final class LibraryBackupArchive: Sendable {
         let file = directory.appending(path: "backup.ndjson")
         do {
             try files.copyItem(at: source, to: file)
-            let handle = try FileHandle(forReadingFrom: file)
-            defer { try? handle.close() }
-            guard let prefix = try handle.read(upToCount: 65_536), let end = prefix.firstIndex(of: 0x0a),
-                  let header = try? JSONDecoder().decode(Manifest.self, from: prefix[..<end]),
-                  header.record == "manifest", header.format == "folio-native-library", header.version == 1,
-                  !header.categories.isEmpty, Set(header.categories).count == header.categories.count else {
+            let copiedHeader = try Self.readManifest(from: file)
+            guard copiedHeader == header else {
                 throw LibraryBackupFailure.invalidArchive
             }
             self.directory = directory
@@ -86,6 +90,52 @@ final class LibraryBackupArchive: Sendable {
             try? files.removeItem(at: directory)
             throw error
         }
+    }
+
+    private static func readManifest(from url: URL) throws -> Manifest {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let prefix = try handle.read(upToCount: 65_536), let end = prefix.firstIndex(of: 0x0a),
+              let header = try? JSONDecoder().decode(Manifest.self, from: prefix[..<end]),
+              header.record == "manifest", header.format == "folio-native-library", header.version == 1,
+              !header.categories.isEmpty, Set(header.categories).count == header.categories.count else {
+            throw LibraryBackupFailure.invalidArchive
+        }
+        return header
+    }
+
+    func verifiedPayload(cancellation: CancellationFlag) throws -> VerifiedPayload {
+        if let cached = payloadCache.withLock({ $0 }) {
+            return cached
+        }
+        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        guard bytes.last == 10, let endIndex = bytes.dropLast().lastIndex(of: 10) else {
+            throw LibraryBackupFailure.invalidArchive
+        }
+        let decoder = JSONDecoder()
+        let payload = bytes[...endIndex]
+        let digest = SHA256.hash(data: payload).hex
+        guard let end = try? decoder.decode(ArchiveEnd.self, from: bytes[(endIndex + 1)...]),
+              end.record == "end", end.sha256 == digest else {
+            throw LibraryBackupFailure.invalidArchive
+        }
+        let allowed = Set(manifest.categories)
+        var rows: [LibraryRow] = []
+        var start = payload.startIndex
+        for newline in payload.indices where payload[newline] == 10 {
+            defer { start = newline + 1 }
+            if start == payload.startIndex { continue }
+            try cancellation.check()
+            guard let row = try? decoder.decode(LibraryRow.self, from: payload[start..<newline]),
+                  !row.id.isEmpty, allowed.contains(row.table) else {
+                throw LibraryBackupFailure.invalidArchive
+            }
+            rows.append(row)
+        }
+        guard rows.count == end.rowCount else { throw LibraryBackupFailure.invalidArchive }
+        let verified = VerifiedPayload(digest: digest, rows: rows)
+        payloadCache.withLock { $0 = verified }
+        return verified
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }
@@ -111,12 +161,12 @@ struct LibraryBackup {
     }
 }
 
-private struct LibraryRow: Codable {
+struct LibraryRow: Codable, Sendable {
     let table: LibraryBackupCategory
     let id: String
     let value: Content
 
-    enum Content: Codable {
+    enum Content: Codable, Sendable {
         case identity(FolioResource, Int64, Bool)
         case tag(String)
         case attached(Set<String>)
@@ -212,36 +262,56 @@ extension FileInformation {
     }
 
     func restore(_ archive: LibraryBackupArchive, categories: Set<LibraryBackupCategory>,
-                 confirmation: BackupRestoreReport? = nil) throws -> BackupRestoreReport {
+                 confirmation: BackupRestoreReport? = nil) async throws -> BackupRestoreReport {
         guard !categories.isEmpty, categories.isSubset(of: Set(archive.manifest.categories)) else {
             throw LibraryBackupFailure.noCategories
         }
+        let verified = try await BackgroundIO.run { flag in
+            try archive.verifiedPayload(cancellation: flag)
+        }
+        try Task.checkCancellation()
         try open()
-        let bytes = try Data(contentsOf: archive.file, options: .mappedIfSafe)
-        guard bytes.last == 10, let endIndex = bytes.dropLast().lastIndex(of: 10) else { throw LibraryBackupFailure.invalidArchive }
         let decoder = JSONDecoder()
-        let payload = bytes[...endIndex]
-        let digest = SHA256.hash(data: payload).hex
-        guard let end = try? decoder.decode(ArchiveEnd.self, from: bytes[(endIndex + 1)...]),
-              end.record == "end", end.sha256 == digest else { throw LibraryBackupFailure.invalidArchive }
         var state = catalog
         var report = BackupRestoreReport()
         report.sourceInstanceID = archive.manifest.instanceID
         report.targetInstanceID = source.instanceID
         report.createdMs = archive.manifest.createdMS
         let selected = LibraryBackupCategory.allCases.filter(categories.contains)
+        let selectedIndex = Dictionary(uniqueKeysWithValues: selected.enumerated().map { ($0.element, $0.offset) })
         report.categories = selected.map { table in .with { $0.category = table } }
-        var count = 0
-        var start = payload.startIndex
+
+        func normalizeTag(_ name: String) -> String {
+            name.folding(options: .caseInsensitive, locale: .current)
+        }
+
+        var activeResourceIDs = Set<FolioResourceID>()
+        activeResourceIDs.reserveCapacity(state.files.count)
+        for file in state.files.values where !file.pending {
+            activeResourceIDs.insert(file.resource.id)
+        }
+        var normalizedTagNames = Set<String>(state.tags.values.map(normalizeTag))
+        var albumIndexByID = [String: Int]()
+        albumIndexByID.reserveCapacity(state.albums.count)
+        var albumManualSets = [String: Set<String>]()
+        albumManualSets.reserveCapacity(state.albums.count)
+        for (offset, album) in state.albums.enumerated() {
+            albumIndexByID[album.record.id] = offset
+            albumManualSets[album.record.id] = Set(album.manual)
+        }
+        var definitionByScopeKey = [DefinitionLookupKey: AttributeDefinitionRecord]()
+        definitionByScopeKey.reserveCapacity(state.definitions.count)
+        var definitionIDs = Set<String>()
+        definitionIDs.reserveCapacity(state.definitions.count)
+        for definition in state.definitions {
+            definitionByScopeKey[DefinitionLookupKey(scope: definition.scope, fieldKey: definition.fieldKey)] = definition
+            definitionIDs.insert(definition.id)
+        }
+
         var restoredAlbums = Set<String>()
-        for end in payload.indices where payload[end] == 10 {
-            defer { start = end + 1 }
-            if start == 0 { continue }
+        for row in verified.rows {
             try Task.checkCancellation()
-            guard let row = try? decoder.decode(LibraryRow.self, from: payload[start..<end]),
-                  !row.id.isEmpty, archive.manifest.categories.contains(row.table) else { throw LibraryBackupFailure.invalidArchive }
-            count += 1
-            guard let i = selected.firstIndex(of: row.table) else { continue }
+            guard let i = selectedIndex[row.table] else { continue }
             var result = report.categories[i]
             var issue: FolioRestoreBackupIssue.Kind?
             let id = row.id
@@ -255,97 +325,128 @@ extension FileInformation {
                     else { issue = .existingConflict }
                 } else {
                     let verify = report.sourceInstanceID == source.instanceID && !pending &&
-                        !state.files.values.contains(where: { !$0.pending && $0.resource.id == resource.id })
-                    state.files[id] = FileRecord(resource: resource, updatedMS: updated, pending: !verify)
+                        !activeResourceIDs.contains(resource.id)
+                    state.setFile(id, FileRecord(resource: resource, updatedMS: updated, pending: !verify))
                     if state.current(id) == nil {
-                        state.files[id]?.pending = true
+                        state.updateRecord(id) { $0.pending = true }
                         issue = .pendingIdentity
+                    } else {
+                        activeResourceIDs.insert(resource.id)
                     }
                     result.inserted += 1
                 }
             case let (.tags, .tag(name)):
                 guard !name.isEmpty else { throw LibraryBackupFailure.invalidArchive }
+                let folded = normalizeTag(name)
                 if let old = state.tags[id] {
                     if old == name { result.unchanged += 1 } else { issue = .existingConflict }
-                } else if state.tags.values.contains(where: { $0.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+                } else if normalizedTagNames.contains(folded) {
                     issue = .existingConflict
                 } else {
                     state.tags[id] = name
+                    normalizedTagNames.insert(folded)
                     result.inserted += 1
                 }
             case let (.tags, .attached(tags)):
-                if var file = state.files[id], tags.allSatisfy({ state.tags[$0] != nil }) {
-                    if file.tags.isSuperset(of: tags) { result.unchanged += 1 }
-                    else {
-                        file.tags.formUnion(tags)
-                        state.files[id] = file
+                if let existing = state.files[id], tags.allSatisfy({ state.tags[$0] != nil }) {
+                    if existing.tags.isSuperset(of: tags) {
+                        result.unchanged += 1
+                    } else {
+                        state.updateRecord(id) { $0.tags.formUnion(tags) }
                         result.inserted += 1
                     }
                 } else { issue = .missingReference }
             case let (.collections, .collection(album)):
+                let manualSet = Set(album.manual)
                 guard album.record.id == id, !album.record.name.isEmpty,
-                      Set(album.manual).count == album.manual.count else { throw LibraryBackupFailure.invalidArchive }
+                      manualSet.count == album.manual.count else { throw LibraryBackupFailure.invalidArchive }
                 if album.record.hasPredicateJson { _ = try LibraryRule(album.record.predicateJson) }
-                if let old = state.albums.first(where: { $0.record.id == id }) {
-                    if old.record == album.record && Set(old.manual) == Set(album.manual) { result.unchanged += 1 }
+                if let existingIndex = albumIndexByID[id] {
+                    let old = state.albums[existingIndex]
+                    if old.record == album.record && albumManualSets[id] == manualSet { result.unchanged += 1 }
                     else { issue = .existingConflict }
-                } else if album.record.hasParentID && !state.albums.contains(where: { $0.record.id == album.record.parentID })
+                } else if (album.record.hasParentID && albumIndexByID[album.record.parentID] == nil)
                             || !album.manual.allSatisfy({ state.files[$0] != nil }) {
                     issue = .missingReference
                 } else {
+                    albumIndexByID[id] = state.albums.count
+                    albumManualSets[id] = manualSet
                     state.albums.append(album)
                     restoredAlbums.insert(id)
                     result.inserted += 1
                 }
             case let (.attributes, .definition(definition)):
                 guard definition.id == id, !definition.fieldKey.isEmpty else { throw LibraryBackupFailure.invalidArchive }
+                let lookupKey = DefinitionLookupKey(scope: definition.scope, fieldKey: definition.fieldKey)
                 if case let .collectionMember(project) = definition.scope,
-                   !state.albums.contains(where: { $0.record.id == project }) {
+                   albumIndexByID[project] == nil {
                     issue = .missingReference
-                } else if let old = state.definitions.first(where: { $0.scope == definition.scope && $0.fieldKey == definition.fieldKey }) {
-                    if old.id == id || old.valueType == definition.valueType && ["rating", "notes"].contains(old.fieldKey) {
+                } else if let old = definitionByScopeKey[lookupKey] {
+                    if old.id == id || (old.valueType == definition.valueType && ["rating", "notes"].contains(old.fieldKey)) {
                         result.unchanged += 1
                     } else { issue = .existingConflict }
-                } else if state.definitions.contains(where: { $0.id == id }) {
+                } else if definitionIDs.contains(id) {
                     issue = .existingConflict
                 } else {
-                    state.definitions.append(AttributeDefinitionRecord(
+                    let created = AttributeDefinitionRecord(
                         id: id, instanceID: source.instanceID, scope: definition.scope, fieldKey: definition.fieldKey,
                         label: definition.label, valueType: definition.valueType, description: definition.description,
                         readOnly: definition.readOnly, isMultiline: definition.isMultiline, options: definition.options,
-                        formulaExpression: definition.formulaExpression, updatedUnixMillis: definition.updatedUnixMillis))
+                        formulaExpression: definition.formulaExpression, updatedUnixMillis: definition.updatedUnixMillis)
+                    state.definitions.append(created)
+                    definitionByScopeKey[lookupKey] = created
+                    definitionIDs.insert(id)
                     result.inserted += 1
                 }
             case let (.attributes, .fields(fields)):
                 if var file = state.files[id] {
+                    var fieldMap = [DefinitionLookupKey: AttributeFieldState]()
+                    fieldMap.reserveCapacity(file.fields.count + fields.count)
+                    for existing in file.fields {
+                        fieldMap[DefinitionLookupKey(scope: existing.scope, fieldKey: existing.fieldKey)] = existing
+                    }
+                    var mutated = false
                     for field in fields {
-                        guard let def = state.definitions.first(where: { $0.scope == field.scope && $0.fieldKey == field.fieldKey })
-                        else { issue = .missingReference; continue }
+                        let lookupKey = DefinitionLookupKey(scope: field.scope, fieldKey: field.fieldKey)
+                        guard let def = definitionByScopeKey[lookupKey] else {
+                            issue = .missingReference
+                            continue
+                        }
                         if case let .collectionMember(project) = field.scope {
-                            guard let album = state.albums.first(where: { $0.record.id == project }),
-                                  !album.excluded.contains(id), album.record.hasPredicateJson || album.manual.contains(id) else {
+                            guard let albumIndex = albumIndexByID[project] else {
+                                issue = .missingReference
+                                continue
+                            }
+                            let album = state.albums[albumIndex]
+                            let isManual = albumManualSets[project]?.contains(id) == true
+                            guard !album.excluded.contains(id), album.record.hasPredicateJson || isManual else {
                                 issue = .missingReference
                                 continue
                             }
                         }
                         if case let .relation(target) = field.value {
                             let exists = target.kind == .file ? state.files[target.id] != nil :
-                                state.albums.contains { $0.record.id == target.id }
+                                albumIndexByID[target.id] != nil
                             guard exists else { issue = .missingReference; continue }
                         }
                         if let value = field.value { _ = try AttributeValueValidator.validate(value, definition: def) }
-                        if let old = file.field(field.fieldKey, field.scope) {
+                        if let old = fieldMap[lookupKey] {
                             if old == field { result.unchanged += 1 } else { issue = .existingConflict }
                         } else {
                             file.fields.append(field)
+                            fieldMap[lookupKey] = field
+                            mutated = true
                             result.inserted += 1
                         }
                     }
-                    state.files[id] = file
+                    if mutated {
+                        state.setFile(id, file)
+                    }
                 } else { issue = .missingReference }
             case let (.manualOrder, .order(order)):
-                if let index = state.albums.firstIndex(where: { $0.record.id == id }), Set(order) == Set(state.albums[index].manual),
-                   order.count == state.albums[index].manual.count {
+                if let index = albumIndexByID[id],
+                   order.count == state.albums[index].manual.count,
+                   Set(order) == albumManualSets[id] {
                     if order == state.albums[index].manual { result.unchanged += 1 }
                     else if restoredAlbums.contains(id) { state.albums[index].manual = order; result.inserted += 1 }
                     else { issue = .existingConflict }
@@ -367,14 +468,14 @@ extension FileInformation {
             }
             report.categories[i] = result
         }
-        guard count == end.rowCount else { throw LibraryBackupFailure.invalidArchive }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let token = try encoder.encode(report) + Data("\(revision):\(digest)".utf8)
+        let token = try encoder.encode(report) + Data("\(revision):\(verified.digest)".utf8)
         report.previewDigest = SHA256.hash(data: token).hex
         if let confirmation {
             guard report == confirmation else { throw LibraryBackupFailure.changedInstance }
             try Task.checkCancellation()
+            state.rebuildCachesIfNeeded()
             try change { $0 = state }
             report.applied = true
         }

@@ -9,6 +9,11 @@ struct BrowserGraph {
         let id: Key
         let name: String
 
+        init(id: Key, name: String) {
+            self.id = id
+            self.name = name
+        }
+
         init?(_ target: FolioInspectorRelationTarget, source: FolioSourceKey) {
             guard let key = Key(identifier: target.key), !target.name.isEmpty else { return nil }
             switch key.kind {
@@ -34,11 +39,20 @@ struct BrowserGraph {
     let neighbors: [Node]
     let edges: [Key: [Edge]]
     let truncated: Bool
+    let untrackedCenter: FolioResource?
 
     static func readable(_ resource: FolioResource, source: FolioSourceKey) -> Bool {
         guard resource.id.source == source, !resource.id.objectID.isEmpty, resource.capabilities.read,
               case let .local(address) = resource.address.value else { return false }
         return address.path.first == 0x2F
+    }
+
+    init(untrackedCenter resource: FolioResource) {
+        center = Node(id: Key(kind: .file, id: String(repeating: "0", count: 32)), name: resource.displayName)
+        neighbors = []
+        edges = [:]
+        truncated = false
+        untrackedCenter = resource
     }
 
     init(center key: Key, outgoing: [Edge], snapshot: FolioInspectorRelationSnapshot,
@@ -47,6 +61,7 @@ struct BrowserGraph {
         let resolved = Dictionary(targets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         guard let center = resolved[key] else { throw InspectorFailure.unavailable }
         self.center = center
+        untrackedCenter = nil
         var nodes = [Node]()
         var edges = [Key: [Edge]]()
         var seen = Set<Edge>()
@@ -105,8 +120,12 @@ struct BrowserGraphReader {
             let repository = LocalAttributeRepository(context: context)
             _ = try await repository.load([resource], projectScope: project)
             let item = resource.id.objectID
-            guard repository.instanceID == source.instanceID, let id = repository.folioID(forItemKey: item),
-                  let file = Key(identifier: "file:" + id) else { throw InspectorFailure.invalidReply }
+            guard repository.instanceID == source.instanceID else { throw InspectorFailure.invalidReply }
+            guard let id = repository.folioID(forItemKey: item),
+                  let file = Key(identifier: "file:" + id) else {
+                if case .row = origin { return BrowserGraph(untrackedCenter: resource) }
+                throw InspectorFailure.unavailable
+            }
             if case let .target(expected) = origin, file != expected { throw InspectorFailure.unavailable }
             key = file
             for scope in [AttributeScope.global, project].compactMap({ $0 }) {

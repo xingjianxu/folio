@@ -2,13 +2,13 @@ import Foundation
 
 extension Catalog {
     func matches(_ album: Album, id: String) -> Bool {
-        guard album.record.hasPredicateJson, let file = files[id], !file.pending,
-              let rule = try? LibraryRule(album.record.predicateJson) else { return false }
+        guard let file = files[id], !file.pending,
+              let rule = compiledRule(for: album) else { return false }
         return rule.matches(file, tags: tags)
     }
 
     func isMember(_ id: String, of albumID: String) -> Bool {
-        guard let album = albums.first(where: { $0.record.id == albumID }), !album.excluded.contains(id) else { return false }
+        guard let album = album(id: albumID), !album.excluded.contains(id) else { return false }
         return album.manual.contains(id) || matches(album, id: id)
     }
 
@@ -18,7 +18,7 @@ extension Catalog {
     }
 
     func members(of album: Album) -> [FolioCollectionEntry] {
-        let rule = try? LibraryRule(album.record.predicateJson)
+        let rule = compiledRule(for: album)
         let manual = Set(album.manual)
         let matching = Set(rule.map { rule in
             files.compactMap { id, file in
@@ -51,7 +51,7 @@ extension FileInformation {
 
     func collection(_ id: String) throws -> CollectionContents {
         try open()
-        guard let album = catalog.albums.first(where: { $0.record.id == id }) else { throw InformationError.unavailable }
+        guard let album = catalog.album(id: id) else { throw InformationError.unavailable }
         var result = CollectionContents()
         result.collection = album.record
         result.members = catalog.members(of: album)

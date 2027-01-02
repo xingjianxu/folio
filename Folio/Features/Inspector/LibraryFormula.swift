@@ -7,7 +7,7 @@ enum FormulaFailure: Error {
 
 /// Only arithmetic and explicitly named field lookups are accepted. Expressions
 /// are never interpreted as predicates, shell commands or executable code.
-private indirect enum Formula {
+indirect enum Formula: Sendable {
     case number(Double)
     case operation(Character, Formula, Formula)
     case field(String, global: Bool)
@@ -16,6 +16,7 @@ private indirect enum Formula {
     struct Parser {
         private var rest: Substring
         private var nodes = 0
+        private let decoder = JSONDecoder()
 
         init(_ input: String) { rest = input[...] }
 
@@ -90,7 +91,7 @@ private indirect enum Formula {
             while let ch = rest.popFirst() {
                 raw.append(ch)
                 if ch == "\"" {
-                    guard let value = try? JSONDecoder().decode(String.self, from: Data(raw.utf8)), !value.isEmpty else {
+                    guard let value = try? decoder.decode(String.self, from: Data(raw.utf8)), !value.isEmpty else {
                         throw FormulaFailure.invalidExpression
                     }
                     return value
@@ -100,6 +101,11 @@ private indirect enum Formula {
             throw FormulaFailure.invalidExpression
         }
     }
+}
+
+struct FormulaEvaluationCache {
+    var current: [String: FolioResource?] = [:]
+    var liveAlbumMembers: [String: [String]] = [:]
 }
 
 extension FileInformation {
@@ -135,30 +141,62 @@ extension FileInformation {
 
 extension Catalog {
     func evaluate(_ field: AttributeDefinitionRecord, file: String) -> InspectorFormulaOutput {
+        var cache = FormulaEvaluationCache()
+        return evaluate(field, file: file, cache: &cache)
+    }
+
+    func evaluate(
+        _ field: AttributeDefinitionRecord,
+        file: String?,
+        cache: inout FormulaEvaluationCache
+    ) -> InspectorFormulaOutput {
         var budget = 2_048
         var stack = Set<String>()
-        func number(_ id: String, _ scope: AttributeScope, _ name: String) throws -> Double {
+
+        func resolvedCurrent(_ id: String) -> FolioResource? {
+            if let cached = cache.current[id] { return cached }
+            let resolved = current(id)
+            cache.current[id] = resolved
+            return resolved
+        }
+
+        func liveMembers(of album: Album) -> [String] {
+            if let cached = cache.liveAlbumMembers[album.record.id] { return cached }
+            let memberIDs = members(of: album).filter(\.hasResource).map(\.folioID)
+            cache.liveAlbumMembers[album.record.id] = memberIDs
+            return memberIDs
+        }
+
+        func number(_ id: String?, _ scope: AttributeScope, _ name: String) throws -> Double {
             budget -= 1
             guard budget >= 0, stack.count < 24 else { throw FormulaFailure.limitExceeded }
-            guard let item = files[id], isVisible(scope, for: id) else { throw FormulaFailure.unavailableTarget }
-            guard let definition = definitions.first(where: { $0.scope == scope && $0.fieldKey == name }) else {
+            let item: FileRecord?
+            if let id {
+                guard let stored = files[id], isVisible(scope, for: id) else { throw FormulaFailure.unavailableTarget }
+                item = stored
+            } else {
+                guard scope == .global else { throw FormulaFailure.unavailableTarget }
+                item = nil
+            }
+            guard let definition = definition(scope: scope, fieldKey: name) else {
                 throw FormulaFailure.unknownField
             }
             if let text = definition.formulaExpression {
-                let key = id + "." + definition.id
+                let key = (id ?? "") + "." + definition.id
                 guard stack.insert(key).inserted else { throw FormulaFailure.cycle }
                 defer { stack.remove(key) }
-                var parser = Formula.Parser(text)
-                return try compute(parser.parse(), id, scope)
+                guard let parsed = parsedFormula(for: text) else { throw FormulaFailure.invalidExpression }
+                return try compute(parsed, id, scope)
             }
-            switch item.field(name, scope)?.value {
+            switch item?.field(name, scope)?.value {
             case .rating(let n): return Double(n)
             case .number(let n), .progress(let n): return n
             case nil: throw FormulaFailure.missingValue
             default: throw FormulaFailure.invalidType
             }
         }
-        func compute(_ formula: Formula, _ id: String, _ scope: AttributeScope) throws -> Double {
+
+        func compute(_ formula: Formula, _ id: String?, _ scope: AttributeScope) throws -> Double {
             budget -= 1
             guard budget >= 0 else { throw FormulaFailure.limitExceeded }
             switch formula {
@@ -177,19 +215,24 @@ extension Catalog {
                 }
             case let .field(name, global): return try number(id, global ? .global : scope, name)
             case let .relation(key, sum):
+                guard let id else { throw FormulaFailure.missingValue }
                 let value = files[id]?.field(key, scope) ?? files[id]?.field(key)
                 guard case .relation(let target) = value?.value else { throw FormulaFailure.missingValue }
                 let references: [String]
                 let project = AttributeScope.collectionMember(collectionID: target.id)
-                if target.kind == .file, current(target.id) != nil { references = [target.id] }
-                else if target.kind == .collection, let album = albums.first(where: { $0.record.id == target.id }) {
-                    references = members(of: album).filter(\.hasResource).map(\.folioID)
-                } else { throw FormulaFailure.unavailableTarget }
+                if target.kind == .file, resolvedCurrent(target.id) != nil {
+                    references = [target.id]
+                } else if target.kind == .collection, let album = album(id: target.id) {
+                    references = liveMembers(of: album)
+                } else {
+                    throw FormulaFailure.unavailableTarget
+                }
                 guard let sum else { return Double(references.count) }
-                let local = target.kind == .collection && definitions.contains { $0.scope == project && $0.fieldKey == sum }
+                let local = target.kind == .collection && definition(scope: project, fieldKey: sum) != nil
                 return try references.reduce(0) { $0 + (try number($1, local ? project : .global, sum)) }
             }
         }
+
         do {
             let value = try number(file, field.scope, field.fieldKey)
             guard value.isFinite else { throw FormulaFailure.nonfinite }

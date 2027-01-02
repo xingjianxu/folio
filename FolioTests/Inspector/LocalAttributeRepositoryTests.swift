@@ -23,10 +23,11 @@ struct LocalAttributeRepositoryTests {
         #expect(await context.information.catalog.files.isEmpty)
         let initRepository = LocalAttributeRepository(context: context)
         _ = try await initRepository.load([resource], projectScope: nil)
+        #expect(await context.information.catalog.files.isEmpty)
 
         let a = String(repeating: "a", count: 32)
         let b = String(repeating: "b", count: 32)
-        try await seedProjects(context: context, a: a, b: b)
+        try await seedProjects(context: context, files: [resource], a: a, b: b)
 
         let aScope = AttributeScope.collectionMember(collectionID: a)
         let bScope = AttributeScope.collectionMember(collectionID: b)
@@ -96,7 +97,7 @@ struct LocalAttributeRepositoryTests {
             let repository = LocalAttributeRepository(context: context)
             _ = try await repository.load([original], projectScope: nil)
             let project = String(repeating: "a", count: 32)
-            try await seedProjects(context: context, a: project, b: String(repeating: "b", count: 32))
+            try await seedProjects(context: context, files: [original], a: project, b: String(repeating: "b", count: 32))
             try #require(browser.openCollection(id: project))
             await browser.loadPending()
             let member = try #require(browser.visibleItems.first)
@@ -147,13 +148,14 @@ struct LocalAttributeRepositoryTests {
     }
     #endif
 
-    private func seedProjects(context: FolioContext, a: String, b: String) async throws {
+    private func seedProjects(context: FolioContext, files: [FolioResource], a: String, b: String) async throws {
         let instance = context.instanceID
         try await context.information.change { @Sendable state in
+            let manualIDs = files.map { state.identify($0) }
             for (id, name, option) in [(a, "图鉴", "定稿"), (b, "展览", "待审")] {
                 let record = FolioCollectionRecord.with { $0.id = id; $0.name = name }
                 let field = Catalog.id()
-                state.albums.append(Album(record: record, manual: Array(state.files.keys)))
+                state.albums.append(Album(record: record, manual: manualIDs))
                 state.definitions.append(AttributeDefinitionRecord(
                     id: field, instanceID: instance, scope: .collectionMember(collectionID: id),
                     fieldKey: "status", label: "项目状态", valueType: .singleSelect,

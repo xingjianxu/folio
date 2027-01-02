@@ -36,6 +36,7 @@ struct LiveInspectorAttributes: View {
     var body: some View {
         VStack(alignment: .leading, spacing: FolioVisualStyle.Spacing.small) {
             if loaded {
+                let revision = session.revision
                 InspectorAttributesSection(
                     items: items, session: session, projectScope: selection.projectScope,
                     projectAvailable: repository.projectAvailable,
@@ -57,7 +58,7 @@ struct LiveInspectorAttributes: View {
                    let item = selection.resources.first, let id = repository.folioID(forItemKey: item.id.objectID) {
                     Divider()
                     InspectorRelationBacklinks(
-                        target: .init(kind: .file, id: id), environment: environment, revision: session.revision
+                        target: .init(kind: .file, id: id), environment: environment, revision: revision
                     )
                 }
             }

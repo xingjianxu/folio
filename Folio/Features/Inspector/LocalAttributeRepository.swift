@@ -5,6 +5,7 @@ struct AttributeSnapshot: Sendable {
     var definitions: [AttributeDefinitionRecord]
     var projectAvailable: Bool
     var identities = [String: String]()
+    var resources = [String: FolioResource]()
     var values = [String: [AttributeScope: [String: AttributeFieldState]]]()
     var formulas = [String: [String: InspectorFormulaOutput]]()
 }
@@ -49,6 +50,10 @@ final class LocalAttributeRepository: AttributeRepository {
 
     func folioID(forItemKey key: String) -> String? { snapshot.identities[key] }
 
+    func hasLoadedItem(forKey key: String) -> Bool {
+        snapshot.resources[key] != nil || snapshot.identities[key] != nil
+    }
+
     func installDefinition(_ definition: AttributeDefinitionRecord) throws {
         guard instanceID == definition.instanceID else { throw InspectorFailure.invalidReply }
         if !snapshot.definitions.contains(where: { $0.id == definition.id }) { snapshot.definitions.append(definition) }
@@ -68,10 +73,21 @@ final class LocalAttributeRepository: AttributeRepository {
 
     func patchValuesBatch(_ patches: [AttributeBatchItemPatch]) async throws -> AttributeBatchPatchResult {
         let ids = snapshot.identities
-        let result = try await information.patch(patches, identities: ids)
+        let resources = snapshot.resources
+        let (result, resolvedIDs) = try await information.patch(patches, identities: ids, resources: resources)
+        func matchesCurrentTarget(_ key: String) -> Bool {
+            if let originalID = ids[key] {
+                return snapshot.identities[key] == originalID
+            }
+            return snapshot.resources[key] != nil &&
+                (snapshot.identities[key] == nil || snapshot.identities[key] == resolvedIDs[key])
+        }
+        for (key, id) in resolvedIDs where matchesCurrentTarget(key) && snapshot.identities[key] == nil {
+            snapshot.identities[key] = id
+        }
         func merge(_ key: String, _ field: AttributeFieldState) {
             let current = snapshot.values[key]?[field.scope]?[field.fieldKey]
-            guard ids[key] == snapshot.identities[key], field.version > current?.version ?? 0 else { return }
+            guard matchesCurrentTarget(key), field.version > current?.version ?? 0 else { return }
             snapshot.values[key, default: [:]][field.scope, default: [:]][field.fieldKey] = field
         }
         switch result {
@@ -109,54 +125,114 @@ extension FileInformation {
         let current = try resource(.with { $0.id = sample.id; $0.address = sample.address })
         guard current.capabilities.read else { throw InformationError.unavailable }
         let available = project.map { scope in
-            catalog.files.contains { id, file in
-                !file.pending && file.resource.id == current.id && catalog.isVisible(scope, for: id)
-            }
+            catalog.folioID(for: current.id).map { catalog.isVisible(scope, for: $0) } ?? false
         } ?? false
         return catalog.definitions.filter { $0.scope == .global || (available && project == $0.scope) }
     }
 
+    /// Purely read-only: verifies resources and looks up existing identities
+    /// without inserting untracked files or writing to SQLite.
     func attributes(_ resources: [FolioResource], project: AttributeScope?) throws -> AttributeSnapshot {
-        let ids = try change { state in
-            var identities = [String: String]()
-            for listed in resources {
-                let reference = FolioActionSource.with { $0.id = listed.id; $0.address = listed.address }
-                let current = try resource(reference)
-                identities[current.id.objectID] = state.identify(current)
+        try open()
+        var verifiedResources = [String: FolioResource]()
+        var ids = [String: String]()
+        verifiedResources.reserveCapacity(resources.count)
+        for listed in resources {
+            let reference = FolioActionSource.with { $0.id = listed.id; $0.address = listed.address }
+            let current = try resource(reference)
+            let key = current.id.objectID
+            verifiedResources[key] = current
+            if let existingID = catalog.folioID(for: current.id) {
+                ids[key] = existingID
             }
-            return identities
         }
-        let available = project.map { scope in ids.values.allSatisfy { catalog.isVisible(scope, for: $0) } } ?? false
+        let available = project.map { scope in
+            verifiedResources.keys.allSatisfy { key in
+                ids[key].map { catalog.isVisible(scope, for: $0) } ?? false
+            }
+        } ?? false
         let definitions = catalog.definitions.filter { $0.scope == .global || (available && project == $0.scope) }
         var result = AttributeSnapshot(revision: revision, definitions: definitions, projectAvailable: available)
         result.identities = ids
+        result.resources = verifiedResources
+        var formulaCache = FormulaEvaluationCache()
         for (key, id) in ids {
-            guard let file = catalog.files[id] else { continue }
-            for field in file.fields where field.scope == .global || (available && project == field.scope) {
-                result.values[key, default: [:]][field.scope, default: [:]][field.fieldKey] = field
+            if let resource = verifiedResources[key] {
+                formulaCache.current[id] = resource
             }
-            for formula in definitions where formula.valueType == .formula {
-                result.formulas[key, default: [:]][formula.id] = catalog.evaluate(formula, file: id)
+        }
+        let formulaDefinitions = definitions.filter { $0.valueType == .formula }
+        for key in verifiedResources.keys {
+            let id = ids[key]
+            if let id, let file = catalog.files[id] {
+                for field in file.fields where field.scope == .global || (available && project == field.scope) {
+                    result.values[key, default: [:]][field.scope, default: [:]][field.fieldKey] = field
+                }
+            }
+            for formula in formulaDefinitions {
+                result.formulas[key, default: [:]][formula.id] = catalog.evaluate(formula, file: id, cache: &formulaCache)
             }
         }
         return result
     }
 
-    func patch(_ patches: [AttributeBatchItemPatch], identities: [String: String]) throws -> AttributeBatchPatchResult {
+    func patch(
+        _ patches: [AttributeBatchItemPatch],
+        identities: [String: String],
+        resources: [String: FolioResource] = [:]
+    ) throws -> (AttributeBatchPatchResult, [String: String]) {
         try open()
         guard !patches.isEmpty else { throw AttributeRepositoryError.emptyUpdate }
-        var changes: [(itemKey: String, fields: [AttributeFieldState])] = []
+        enum Target {
+            case tracked(id: String, file: FileRecord)
+            case untracked(FolioResource)
+        }
+        var changes: [(itemKey: String, target: Target, fields: [AttributeFieldState])] = []
         var conflicts: [AttributeFieldConflict] = []
-        var visited = Set<String>()
+        var resolvedIDs: [String: String] = [:]
+        var visitedIDs = Set<String>()
+        var visitedResources = Set<FolioResourceID>()
         for patch in patches {
-            guard let id = identities[patch.itemKey], let file = catalog.files[id],
-                  catalog.current(id)?.id.objectID == patch.itemKey, visited.insert(id).inserted,
-                  !patch.updates.isEmpty else { throw InformationError.stale }
+            guard !patch.updates.isEmpty else { throw InformationError.stale }
+            let target: Target
+            if let id = identities[patch.itemKey] {
+                guard let file = catalog.files[id],
+                      catalog.current(id)?.id.objectID == patch.itemKey,
+                      visitedIDs.insert(id).inserted else { throw InformationError.stale }
+                target = .tracked(id: id, file: file)
+            } else if let listed = resources[patch.itemKey] {
+                let reference = FolioActionSource.with { $0.id = listed.id; $0.address = listed.address }
+                let current = try resource(reference)
+                guard current.id.objectID == patch.itemKey else { throw InformationError.stale }
+                if let existingID = catalog.folioID(for: current.id), let file = catalog.files[existingID] {
+                    guard visitedIDs.insert(existingID).inserted else { throw InformationError.stale }
+                    resolvedIDs[patch.itemKey] = existingID
+                    target = .tracked(id: existingID, file: file)
+                } else {
+                    guard visitedResources.insert(current.id).inserted else { throw InformationError.stale }
+                    target = .untracked(current)
+                }
+            } else {
+                throw InformationError.stale
+            }
+
             var fields: [AttributeFieldState] = []
             for update in patch.updates {
                 let key = update.fieldKey
-                guard let def = catalog.definitions.first(where: { $0.scope == update.scope && $0.fieldKey == key }),
-                      catalog.isVisible(update.scope, for: id) else { throw InformationError.unavailable }
+                guard let def = catalog.definition(scope: update.scope, fieldKey: key) else {
+                    throw InformationError.unavailable
+                }
+                let visible: Bool
+                let old: AttributeFieldState?
+                switch target {
+                case let .tracked(id, file):
+                    visible = catalog.isVisible(update.scope, for: id)
+                    old = file.field(key, update.scope)
+                case .untracked:
+                    visible = update.scope == .global
+                    old = nil
+                }
+                guard visible else { throw InformationError.unavailable }
                 guard !def.readOnly, def.valueType != .formula else {
                     throw AttributeRepositoryError.readOnly(fieldKey: key, label: def.label)
                 }
@@ -164,8 +240,9 @@ extension FileInformation {
                     throw AttributeRepositoryError.duplicateFieldUpdate(fieldKey: key)
                 }
                 let value = try update.value.map { try AttributeValueValidator.validate($0, definition: def) }
-                if case .relation(let target) = value, catalog.target(target).name.isEmpty { throw InformationError.stale }
-                let old = file.field(key, update.scope)
+                if case .relation(let relationTarget) = value, catalog.target(relationTarget).name.isEmpty {
+                    throw InformationError.stale
+                }
                 if (old?.version ?? 0) != update.expectedVersion {
                     conflicts.append(.init(itemKey: patch.itemKey, scope: update.scope, fieldKey: key,
                                              expectedVersion: update.expectedVersion, current: old))
@@ -174,18 +251,29 @@ extension FileInformation {
                 fields.append(.init(scope: update.scope, fieldKey: key, version: update.expectedVersion + 1,
                                     value: value, updatedAt: .now))
             }
-            changes.append((patch.itemKey, fields))
+            changes.append((patch.itemKey, target, fields))
         }
-        if !conflicts.isEmpty { return .conflict(conflicts) }
+        if !conflicts.isEmpty { return (.conflict(conflicts), resolvedIDs) }
+        var applied: [(itemKey: String, fields: [AttributeFieldState])] = []
         try change { state in
-            for (key, fields) in changes {
-                guard let id = identities[key] else { throw InformationError.stale }
-                for field in fields {
-                    state.files[id]?.fields.removeAll { $0.scope == field.scope && $0.fieldKey == field.fieldKey }
-                    state.files[id]?.fields.append(field)
+            for (key, target, fields) in changes {
+                let id: String
+                switch target {
+                case let .tracked(existingID, _):
+                    id = existingID
+                case let .untracked(current):
+                    id = state.identify(current)
+                    resolvedIDs[key] = id
                 }
+                state.updateRecord(id) { file in
+                    for field in fields {
+                        file.fields.removeAll { $0.scope == field.scope && $0.fieldKey == field.fieldKey }
+                        file.fields.append(field)
+                    }
+                }
+                applied.append((key, fields))
             }
         }
-        return .applied(changes)
+        return (.applied(applied), resolvedIDs)
     }
 }

@@ -87,7 +87,7 @@ extension FileInformation {
             result.matches.append(.with {
                 $0.id = entry.id
                 $0.displayName = entry.displayName
-                $0.alreadyTagged = catalog.files.values.contains { !$0.pending && $0.resource.id == entry.id && $0.tags.contains(rule.tagID) }
+                $0.alreadyTagged = catalog.folioID(for: entry.id).flatMap { catalog.files[$0]?.tags.contains(rule.tagID) } ?? false
             })
         }
         return result
@@ -101,7 +101,9 @@ extension FileInformation {
             var result = TagRuleResult()
             for reference in rule.files where matched.contains(reference.id) {
                 let id = state.identify(try resource(reference))
-                if state.files[id]?.tags.insert(rule.tagID).inserted == true {
+                var inserted = false
+                state.updateRecord(id) { inserted = $0.tags.insert(rule.tagID).inserted }
+                if inserted {
                     result.changedAssignments += 1
                 } else { result.unchangedAssignments += 1 }
             }

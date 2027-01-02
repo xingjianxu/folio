@@ -23,7 +23,7 @@ extension AttributeSession {
               repository.definition(scope: field.scope, fieldKey: field.fieldKey) == field else { return false }
         if let localFiles = repository as? LocalAttributeRepository {
             return (field.scope == .global || localFiles.projectAvailable)
-                && localFiles.folioID(forItemKey: Self.itemKey(for: item)) != nil
+                && localFiles.hasLoadedItem(forKey: Self.itemKey(for: item))
         }
         return true
     }

@@ -64,47 +64,54 @@ extension FileInformation {
         return result
     }
 
-    func inspect(_ location: FolioLocation, original: FolioPendingRelinkRecord, fingerprint: Bool) throws -> FolioRelinkCandidate {
+    func inspect(_ location: FolioLocation, original: FolioPendingRelinkRecord, fingerprint: Bool) async throws -> FolioRelinkCandidate {
         try open()
         guard location.source == source, pending(original.folioID) == original else { throw InformationError.stale }
-        let url = try LocalFiles.url(location.address)
-        let resource = try LocalFiles.resource(at: url, source: source)
-        guard resource.address.local.kind == original.lastLocation.address.local.kind else { throw InformationError.invalid }
-        guard !catalog.files.contains(where: { $0.key != original.folioID && !$0.value.pending && $0.value.resource.id == resource.id }) else {
+        let source = self.source
+        let candidate = try await BackgroundIO.run { flag in
+            try flag.check()
+            let url = try LocalFiles.url(location.address)
+            let resource = try LocalFiles.resource(at: url, source: source)
+            guard resource.address.local.kind == original.lastLocation.address.local.kind else { throw InformationError.invalid }
+            let version = try LocalFiles.version(at: url)
+            let info = try LocalFiles.metadata(url)
+            var candidate = FolioRelinkCandidate()
+            candidate.resource = resource
+            candidate.changedSeconds = Int64(info.st_ctimespec.tv_sec)
+            candidate.changedNanoseconds = Int64(info.st_ctimespec.tv_nsec)
+            candidate.hints = .init()
+            if resource.hasSizeBytes { candidate.hints.sizeBytes = resource.sizeBytes }
+            let (value, overflow) = Int64(info.st_mtimespec.tv_sec).multipliedReportingOverflow(by: 1_000_000_000)
+            if !overflow { candidate.hints.modifiedNs = value + Int64(info.st_mtimespec.tv_nsec) }
+            if fingerprint && resource.address.local.kind == .file {
+                let fd = url.withUnsafeFileSystemRepresentation { $0.map { Darwin.open($0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) } ?? -1 }
+                guard fd >= 0 else { throw InformationError.unavailable }
+                let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                defer { try? file.close() }
+                var opened = stat()
+                guard fstat(fd, &opened) == 0, opened.st_dev == info.st_dev, opened.st_ino == info.st_ino,
+                      opened.st_mode & S_IFMT == S_IFREG else { throw InformationError.stale }
+                var digest = SHA256()
+                while let block = try file.read(upToCount: 1 << 20), !block.isEmpty {
+                    try flag.check()
+                    digest.update(data: block)
+                }
+                candidate.hints.contentSha256 = Data(digest.finalize())
+            }
+            guard try LocalFiles.version(at: url) == version else { throw InformationError.stale }
+            return candidate
+        }
+        try Task.checkCancellation()
+        guard pending(original.folioID) == original else { throw InformationError.stale }
+        if let existingID = catalog.folioID(for: candidate.resource.id), existingID != original.folioID {
             throw InformationError.duplicates
         }
-        let version = try LocalFiles.version(at: url)
-        let info = try LocalFiles.metadata(url)
-        var candidate = FolioRelinkCandidate()
-        candidate.resource = resource
-        candidate.changedSeconds = Int64(info.st_ctimespec.tv_sec)
-        candidate.changedNanoseconds = Int64(info.st_ctimespec.tv_nsec)
-        candidate.hints = .init()
-        if resource.hasSizeBytes { candidate.hints.sizeBytes = resource.sizeBytes }
-        let (value, overflow) = Int64(info.st_mtimespec.tv_sec).multipliedReportingOverflow(by: 1_000_000_000)
-        if !overflow { candidate.hints.modifiedNs = value + Int64(info.st_mtimespec.tv_nsec) }
-        if fingerprint && resource.address.local.kind == .file {
-            let fd = url.withUnsafeFileSystemRepresentation { $0.map { Darwin.open($0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) } ?? -1 }
-            guard fd >= 0 else { throw InformationError.unavailable }
-            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            defer { try? file.close() }
-            var opened = stat()
-            guard fstat(fd, &opened) == 0, opened.st_dev == info.st_dev, opened.st_ino == info.st_ino,
-                  opened.st_mode & S_IFMT == S_IFREG else { throw InformationError.stale }
-            var digest = SHA256()
-            while let block = try file.read(upToCount: 1 << 20), !block.isEmpty {
-                try Task.checkCancellation()
-                digest.update(data: block)
-            }
-            candidate.hints.contentSha256 = Data(digest.finalize())
-        }
-        guard try LocalFiles.version(at: url) == version else { throw InformationError.stale }
         return candidate
     }
 
-    func relink(_ candidate: FolioRelinkCandidate, original: FolioPendingRelinkRecord) throws -> FolioInspectorRelationTarget {
+    func relink(_ candidate: FolioRelinkCandidate, original: FolioPendingRelinkRecord) async throws -> FolioInspectorRelationTarget {
         let location = FolioLocation.with { $0.source = source; $0.address = candidate.resource.address }
-        guard try inspect(location, original: original, fingerprint: candidate.hints.hasContentSha256) == candidate else {
+        guard try await inspect(location, original: original, fingerprint: candidate.hints.hasContentSha256) == candidate else {
             throw InformationError.stale
         }
         try change { $0.update(original.folioID, to: candidate.resource) }

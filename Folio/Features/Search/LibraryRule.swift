@@ -5,12 +5,20 @@ struct LocalTextMatch: Sendable {
     let pattern: String
     let options: String.CompareOptions
     private let regex: NSRegularExpression?
+    private let foldedQuery: [Character]
+    private let canMatchLatinTransform: Bool
 
     init(_ query: String, mode: String, sensitive: Bool = false) throws {
         guard query.utf8.count <= 1_024, !query.utf8.contains(0) else { throw InformationError.invalid }
         self.query = query
         self.pattern = mode
         options = sensitive ? [] : [.caseInsensitive, .diacriticInsensitive]
+        foldedQuery = Array(query.folding(options: options, locale: nil).filter { !$0.isWhitespace })
+        canMatchLatinTransform = query.unicodeScalars.contains { scalar in
+            (scalar.isASCII && scalar.properties.isAlphabetic) ||
+                (0x00C0...0x024F).contains(scalar.value) ||
+                (0x1E00...0x1EFF).contains(scalar.value)
+        }
         let expression: String
         switch mode {
         case "regex": expression = query
@@ -52,17 +60,18 @@ struct LocalTextMatch: Sendable {
         }
         if text.range(of: query, options: options) != nil { return true }
         guard pattern == "fuzzy" else { return false }
-        let target = query.folding(options: options, locale: nil).filter { !$0.isWhitespace }
         func accepts(_ value: String) -> Bool {
-            var remaining = target[...]
-            for char in value where char == remaining.first {
-                remaining.removeFirst()
-                if remaining.isEmpty { return true }
+            guard !foldedQuery.isEmpty else { return true }
+            var index = 0
+            for char in value where char == foldedQuery[index] {
+                index += 1
+                if index == foldedQuery.count { return true }
             }
-            return remaining.isEmpty
+            return false
         }
         if accepts(text.folding(options: options, locale: nil)) { return true }
-        guard text.unicodeScalars.contains(where: { $0.value > 127 }),
+        guard canMatchLatinTransform,
+              text.unicodeScalars.contains(where: { $0.value > 127 }),
               let pinyin = text.applyingTransform(.toLatin, reverse: false) else { return false }
         return accepts(pinyin.folding(options: options.union(.diacriticInsensitive), locale: nil))
     }
@@ -70,97 +79,91 @@ struct LocalTextMatch: Sendable {
 
 struct LibraryRule: Sendable {
     private typealias Test = @Sendable (FileRecord, [String: String], [String: Double]) -> Bool
-    private typealias Object = [String: Any]
     private let accepts: Test
+    let usesMediaAttributes: Bool
+
+    init(_ predicate: SearchPredicate) throws {
+        var usesAttributes = false
+        accepts = try Self.compile(predicate, depth: 0, usesAttributes: &usesAttributes)
+        usesMediaAttributes = usesAttributes
+    }
 
     init(_ text: String) throws {
-        guard !text.isEmpty, text.utf8.count <= 65_536,
-              let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? Object,
-              object["version"] as? Int == 1, let item = object["predicate"] as? Object else { throw InformationError.invalid }
-        accepts = try Self.compile(item, depth: 0)
+        try self.init(SearchPredicate.decode(from: text))
     }
 
     func matches(_ file: FileRecord, tags: [String: String], media: [String: Double] = [:]) -> Bool {
         accepts(file, tags, media)
     }
 
-    private static func compile(_ data: Object, depth: Int) throws -> Test {
-        guard depth < 24, let operation = data["op"] as? String else { throw InformationError.invalid }
-        let sensitive = data["case_sensitive"] as? Bool ?? false
-        switch operation {
-        case "and", "or":
-            guard let list = data["items"] as? [Object], !list.isEmpty else { throw InformationError.invalid }
-            let tests = try list.map { try compile($0, depth: depth + 1) }
-            return { item, tags, media in
-                operation == "and" ? tests.allSatisfy { $0(item, tags, media) } : tests.contains { $0(item, tags, media) }
-            }
-        case "not":
-            guard let item = data["item"] as? Object else { throw InformationError.invalid }
-            let test = try compile(item, depth: depth + 1)
+    private static func compile(_ predicate: SearchPredicate, depth: Int, usesAttributes: inout Bool) throws -> Test {
+        guard depth < 24 else { throw InformationError.invalid }
+        switch predicate {
+        case let .all(items):
+            guard !items.isEmpty else { throw InformationError.invalid }
+            let tests = try items.map { try compile($0, depth: depth + 1, usesAttributes: &usesAttributes) }
+            return { item, tags, media in tests.allSatisfy { $0(item, tags, media) } }
+        case let .any(items):
+            guard !items.isEmpty else { throw InformationError.invalid }
+            let tests = try items.map { try compile($0, depth: depth + 1, usesAttributes: &usesAttributes) }
+            return { item, tags, media in tests.contains { $0(item, tags, media) } }
+        case let .not(inner):
+            let test = try compile(inner, depth: depth + 1, usesAttributes: &usesAttributes)
             return { !test($0, $1, $2) }
-        case "path", "name":
-            guard let mode = data["mode"] as? String, let value = data["value"] as? String else { throw InformationError.invalid }
-            let match = try LocalTextMatch(value, mode: mode, sensitive: sensitive)
+        case let .text(field, mode, value, caseSensitive):
+            let match = try LocalTextMatch(value, mode: mode.rawValue, sensitive: caseSensitive)
             return { item, _, _ in
-                match.matches(operation == "name" ? item.resource.displayName : String(decoding: item.resource.address.local.path, as: UTF8.self))
+                match.matches(field == .name ? item.resource.displayName : String(decoding: item.resource.address.local.path, as: UTF8.self))
             }
-        case "kind", "extension":
-            guard let options = data["one_of"] as? [String] else { throw InformationError.invalid }
+        case let .list(field, options, caseSensitive):
             return { item, _, _ in
-                let actual = operation == "kind" ? String(describing: item.resource.address.local.kind)
+                let actual = field == .kind ? String(describing: item.resource.address.local.kind)
                     : (item.resource.displayName as NSString).pathExtension
-                return options.contains { actual.compare($0, options: sensitive ? [] : .caseInsensitive) == .orderedSame }
+                return options.contains { actual.compare($0, options: caseSensitive ? [] : .caseInsensitive) == .orderedSame }
             }
-        case "tag":
-            guard let target = data["target"] as? [String: String], let value = target["value"] else { throw InformationError.invalid }
-            let nested = data["include_descendants"] as? Bool == true
+        case let .tag(by, value, includeDescendants):
+            let lowerPrefix = value.lowercased() + "/"
             return { item, tags, _ in
                 item.tags.contains { key in
-                    if target["by"] == "id" { return key == value }
+                    if by == .id { return key == value }
                     guard let label = tags[key] else { return false }
                     return label.localizedCaseInsensitiveCompare(value) == .orderedSame ||
-                        nested && label.lowercased().hasPrefix(value.lowercased() + "/")
+                        includeDescendants && label.lowercased().hasPrefix(lowerPrefix)
                 }
             }
-        case "size":
-            guard let spec = data["condition"] as? Object, let number = spec["bytes"] as? NSNumber,
-                  let cmp = spec["cmp"] as? String else { throw InformationError.invalid }
-            let limit = number.doubleValue
-            return { file, _, _ in file.resource.hasSizeBytes && compare(Double(file.resource.sizeBytes), cmp, limit) }
-        case "time":
-            guard let spec = data["comparison"] as? Object, let date = spec["epoch_ms"] as? NSNumber,
-                  let cmp = spec["cmp"] as? String else { throw InformationError.invalid }
-            let created = data["field"] as? String == "created"
-            let limit = date.doubleValue
+        case let .size(cmp, limit):
+            let op = cmp.rawValue
+            return { file, _, _ in file.resource.hasSizeBytes && compare(Double(file.resource.sizeBytes), op, limit) }
+        case let .time(field, cmp, limit):
+            let created = field == .created
+            let op = cmp.rawValue
             return { file, _, _ in
                 if created {
                     guard let url = try? LocalFiles.url(file.resource.address), let stat = try? LocalFiles.metadata(url) else { return false }
-                    return compare(Double(stat.st_birthtimespec.tv_sec) * 1_000, cmp, limit)
+                    return compare(Double(stat.st_birthtimespec.tv_sec) * 1_000, op, limit)
                 }
-                return compare(Double(file.resource.modifiedUnixMillis), cmp, limit)
+                return compare(Double(file.resource.modifiedUnixMillis), op, limit)
             }
-        case "attribute":
-            guard let info = data["attribute"] as? Object, let key = info["field_key"] as? String,
-                  let spec = data["condition"] as? Object, let cmp = spec["cmp"] as? String else { throw InformationError.invalid }
-            let value = (spec["value"] as? Object)?["value"]
-            let expected = (value as? NSNumber)?.doubleValue
-            let term = spec["text"] as? String ?? value as? String
+        case let .attribute(key, cmp, text, value):
+            usesAttributes = true
+            let op = cmp.rawValue
+            let expected = value?.numericValue
+            let term = text ?? value?.stringValue
             return { item, _, media in
-                if let number = media[key], let expected { return compare(number, cmp, expected) }
+                if let number = media[key], let expected { return compare(number, op, expected) }
                 let actual = item.field(key)?.value
-                if cmp == "exists" { return actual != nil }
-                if cmp == "missing" { return actual == nil }
+                if cmp == .exists { return actual != nil }
+                if cmp == .missing { return actual == nil }
                 switch actual {
                 case .text(let s), .date(let s), .singleSelect(let s), .url(let s), .color(let s):
                     guard let term else { return false }
-                    return cmp == "contains" ? s.localizedCaseInsensitiveContains(term) : s == term
-                case .rating(let n): return expected.map { compare(Double(n), cmp, $0) } ?? false
-                case .number(let n), .progress(let n): return expected.map { compare(n, cmp, $0) } ?? false
+                    return cmp == .contains ? s.localizedCaseInsensitiveContains(term) : s == term
+                case .rating(let n): return expected.map { compare(Double(n), op, $0) } ?? false
+                case .number(let n), .progress(let n): return expected.map { compare(n, op, $0) } ?? false
                 case .boolean(let b): return expected == (b ? 1 : 0)
                 default: return false
                 }
             }
-        default: throw InformationError.invalid
         }
     }
 
