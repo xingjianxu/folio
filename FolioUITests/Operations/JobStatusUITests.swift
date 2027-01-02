@@ -153,7 +153,7 @@ final class JobStatusUITests: XCTestCase {
             let clear = window.jobDock.buttons["clearJobHistory"]
             XCTAssertFalse(clear.isEnabled)
             app.buttons["skipConflict.0"].click()
-            XCTAssertTrue(window.jobDock.staticTexts["暂无进行中的任务"].waitForExistence(timeout: 5))
+            XCTAssertTrue(window.jobDock.staticTexts["暂无进行中或出错的任务"].waitForExistence(timeout: 5))
             XCTAssertFalse(state.exists)
             window.showJobHistory()
             XCTAssertTrue(waitForState("已跳过", in: state))
@@ -165,7 +165,7 @@ final class JobStatusUITests: XCTestCase {
             XCTAssertFalse(clear.isEnabled)
             window.buttons["collapseJobs"].click()
             window.buttons["jobStatus"].click()
-            XCTAssertEqual(window.jobDock.checkBoxes["jobsActiveOnly"].value as? Int, 0)
+            XCTAssertEqual(window.jobDock.checkBoxes["jobsHideCompleted"].value as? Int, 0)
             XCTAssertFalse(state.exists)
         }
     }
@@ -218,7 +218,7 @@ final class JobStatusUITests: XCTestCase {
             resizeWindow(window, toWidth: 520)
             defer { resizeWindow(window, toWidth: 720) }
             XCTAssertLessThan(window.jobDock.frame.width, 300)
-            XCTAssertTrue(window.jobDock.checkBoxes["jobsActiveOnly"].isHittable)
+            XCTAssertTrue(window.jobDock.checkBoxes["jobsHideCompleted"].isHittable)
             XCTAssertTrue(window.jobDock.buttons["clearJobHistory"].exists)
             XCTAssertTrue(resume.wait(for: \.isHittable, toEqual: true, timeout: 5), window.jobDock.debugDescription)
             XCTAssertTrue(window.buttons["jobCancel." + id].isHittable, window.jobDock.debugDescription)
@@ -254,9 +254,13 @@ final class JobStatusUITests: XCTestCase {
 
     func testRetryAfterRecoveringTheOriginalSource() throws {
         try withWaitingCopy { app, fixture, state in
-            let id = String(state.identifier.dropFirst("jobState.".count))
-            app.windows.firstMatch.showJobHistory()
-            let original = app.staticTexts[state.identifier]
+            let originalID = state.identifier
+            let id = String(originalID.dropFirst("jobState.".count))
+            let window = app.windows.firstMatch
+            let filter = window.jobDock.checkBoxes["jobsHideCompleted"]
+            XCTAssertEqual(filter.label, "隐藏完成任务")
+            XCTAssertEqual(filter.value as? Int, 1)
+            let original = app.staticTexts[originalID]
             let source = fixture.directory.appending(path: "Draft.txt")
             let held = fixture.directory.appending(path: "Held.txt")
             try FileManager.default.moveItem(at: source, to: held)
@@ -269,10 +273,18 @@ final class JobStatusUITests: XCTestCase {
             retry.click()
             let keep = app.buttons["keepBoth.0"]
             XCTAssertTrue(keep.waitForExistence(timeout: 7), app.debugDescription)
+            let retried = window.jobDock.staticTexts.matching(NSPredicate(
+                format: "identifier BEGINSWITH 'jobState.' AND identifier != %@", originalID
+            )).firstMatch
+            XCTAssertTrue(retried.waitForExistence(timeout: 5))
+            let retryState = window.jobDock.staticTexts[retried.identifier]
             keep.click()
-            XCTAssertTrue(app.windows.firstMatch.jobDock.staticTexts["Draft 2.txt"].waitForExistence(timeout: 7))
+            XCTAssertTrue(retryState.waitForNonExistence(timeout: 7))
             XCTAssertEqual(original.value as? String, "失败")
             XCTAssertFalse(retry.exists)
+            window.showJobHistory()
+            XCTAssertTrue(waitForState("已完成", in: retryState))
+            XCTAssertTrue(window.jobDock.staticTexts["Draft 2.txt"].waitForExistence(timeout: 7))
             XCTAssertEqual(try Data(contentsOf: fixture.directory.appending(path: "Archive/Draft 2.txt")), Data("new".utf8))
             capturePanel(app, "重试成功并保留原始失败记录", task: "T106")
         }

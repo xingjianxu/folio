@@ -9,7 +9,7 @@ final class JobMonitor {
     private(set) var resolving: Set<String> = []
     private(set) var source: LocalDirectorySource?
     let queue = JobQueue()
-    var activeOnly = true
+    var hidesCompleted = true
 
     private(set) var subscriptionGeneration = 0
     private var instance: String?
@@ -22,7 +22,7 @@ final class JobMonitor {
     }
 
     var visibleJobs: [FolioJobSnapshot] {
-        activeOnly ? panelJobs.filter(\.isActive) : panelJobs
+        hidesCompleted ? panelJobs.filter { $0.isActive || $0.needsAttention } : panelJobs
     }
 
     var canClearHistory: Bool {
