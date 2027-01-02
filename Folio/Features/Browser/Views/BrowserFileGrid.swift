@@ -38,9 +38,25 @@ struct BrowserFileGrid: View {
     @Environment(PaneLayout.self) private var layout: PaneLayout?
     @State private var input = BrowserViewport()
 
+    private struct MasonryContentID: Hashable {
+        let listingID: ObjectIdentifier
+        let snapshotRevision: UInt64
+        let windowID: UUID?
+        let sortSpec: SortSpec
+        let groupSpec: GroupSpec
+        let collapsedGroups: Set<GroupPath>
+        let filterQuery: String
+        let isQuickFind: Bool
+        let filterOptions: BrowserFilterOptions
+        let showsHidden: Bool
+        let tagFilterKeys: Set<String>?
+        let flatOptions: FlatOptions?
+        let total: Int
+    }
+
     var body: some View {
         let window = browser.directory?.window
-        let groups = snapshot?.visibleRows(collapsedPaths: browser.collapsedGroupPaths)
+        let groups = snapshot.map { browser.visibleGroupedRows(for: $0) }
         let ordered = groups?.compactMap { row -> BrowserItem? in
             if case .item(let item, _, _) = row { return item }
             return nil
@@ -70,7 +86,23 @@ struct BrowserFileGrid: View {
                         }
                         return ordered.firstIndex { $0.id == id }
                     }
+                    let contentID = MasonryContentID(
+                        listingID: ObjectIdentifier(browser.listing),
+                        snapshotRevision: window == nil ? browser.listing.snapshotRevision : 0,
+                        windowID: window?.id,
+                        sortSpec: browser.itemSortSpec,
+                        groupSpec: browser.groupSpec,
+                        collapsedGroups: browser.collapsedGroupPaths,
+                        filterQuery: browser.filterQuery,
+                        isQuickFind: browser.isQuickFind,
+                        filterOptions: browser.filterOptions,
+                        showsHidden: browser.showsHiddenItems,
+                        tagFilterKeys: browser.currentTagFilterKeys,
+                        flatOptions: browser.flatOptions,
+                        total: total
+                    )
                     BrowserMasonry(grid: grid, total: total, flat: browser.flatOptions != nil,
+                                   contentID: contentID,
                                    anchor: browser.arrangementAnchor.flatMap(position) ?? window?.initialRow,
                                    reveal: browser.revealID.flatMap(position),
                                    item: { window == nil ? ordered[$0] : window?[$0] }, report: report) { _, item, tile in

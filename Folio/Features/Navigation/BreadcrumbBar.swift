@@ -20,7 +20,7 @@ struct BreadcrumbBar: View {
                 Label("最近使用", systemImage: "clock")
                     .labelStyle(.titleAndIcon)
                     .accessibilityIdentifier("recentFilesLocation")
-            } else if let collection = browser.directory?.collection?.collection {
+            } else if let collection = browser.listing.collection?.collection {
                 Label(collection.name, systemImage: "square.stack")
                     .labelStyle(.titleAndIcon)
                     .lineLimit(1)
@@ -50,6 +50,13 @@ struct BreadcrumbBar: View {
         .onChange(of: edit != nil) { siblingTarget = nil }
     }
 
+    private enum ScrollMarker { case trailing }
+
+    private struct ScrollTarget: Equatable {
+        let path: String
+        let width: CGFloat
+    }
+
     private func breadcrumbs(_ path: BreadcrumbPath) -> some View {
         let home = browser.localFiles?.context.pathEnvironment?.home
         let homeIndex = home.flatMap { name in
@@ -57,47 +64,59 @@ struct BreadcrumbBar: View {
         }
         let places = path.components.dropFirst(homeIndex ?? 0)
         return GeometryReader { geometry in
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    ForEach(places) { place in
-                        if place.id != places.first?.id {
-                            separator(before: place)
+            let scrollTarget = ScrollTarget(path: path.text, width: geometry.size.width)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        ForEach(places) { place in
+                            if place.id != places.first?.id {
+                                separator(before: place)
+                            }
+                            component(place, path: path, home: homeIndex != nil && place.id == places.first?.id,
+                                      width: geometry.size.width)
                         }
-                        component(place, path: path, home: homeIndex != nil && place.id == places.first?.id,
-                                  width: geometry.size.width)
-                    }
-                    if browser.archive == nil {
-                        Button {
-                            guard let current = browser.currentLocation else { return }
-                            edit = PathEdit(browser: browser, current: current, spaces: spaces, tags: tags)
-                        } label: {
-                            Color.clear.frame(minWidth: 40, maxWidth: .infinity, minHeight: 28)
-                                .contentShape(Rectangle())
+                        if browser.archive == nil {
+                            Button {
+                                guard let current = browser.currentLocation else { return }
+                                edit = PathEdit(browser: browser, current: current, spaces: spaces, tags: tags)
+                            } label: {
+                                Color.clear.frame(minWidth: 40, maxWidth: .infinity, minHeight: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .help(SettingsStore.shared.active.hint("编辑路径", for: .window(.path)))
+                            .accessibilityLabel("编辑路径")
+                            .accessibilityIdentifier("editPath")
+                            .accessibilityValue(path.text)
+                            .id(ScrollMarker.trailing)
+                        } else {
+                            Spacer(minLength: 9)
+                                .id(ScrollMarker.trailing)
                         }
-                        .help(SettingsStore.shared.active.hint("编辑路径", for: .window(.path)))
-                        .accessibilityLabel("编辑路径")
-                        .accessibilityIdentifier("editPath")
-                        .accessibilityValue(path.text)
-                    } else {
-                        Spacer(minLength: 9)
                     }
+                    .padding(.leading, 9)
+                    .frame(minWidth: geometry.size.width, minHeight: 28)
                 }
-                .padding(.leading, 9)
-                .frame(minWidth: geometry.size.width, minHeight: 28)
-            }
-            .scrollIndicators(.hidden)
-            .defaultScrollAnchor(.trailing)
-            .id(path.components.last?.location)
-            // After a split or resize the trailing path and edit target must stay visible.
-            .id(geometry.size.width)
-            .clipShape(Capsule())
-            .overlayPreferenceValue(BreadcrumbBounds.self) { anchors in
-                GeometryReader { bar in
-                    BreadcrumbMenu(frames: anchors.mapValues { bar[$0] }) { location in
-                        guard let place = places.first(where: { $0.location == location }) else { return nil }
-                        return menu(for: place, path: path)
+                .scrollIndicators(.hidden)
+                .defaultScrollAnchor(.trailing)
+                // Keep the ScrollView and BreadcrumbMenu alive during resize so
+                // window dragging never tears down path controls or event monitors.
+                .onChange(of: scrollTarget) {
+                    proxy.scrollTo(ScrollMarker.trailing, anchor: .trailing)
+                }
+                .task(id: scrollTarget) {
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(ScrollMarker.trailing, anchor: .trailing)
+                }
+                .clipShape(Capsule())
+                .overlayPreferenceValue(BreadcrumbBounds.self) { anchors in
+                    GeometryReader { bar in
+                        BreadcrumbMenu(frames: anchors.mapValues { bar[$0] }) { location in
+                            guard let place = places.first(where: { $0.location == location }) else { return nil }
+                            return menu(for: place, path: path)
+                        }
+                        .accessibilityHidden(true)
                     }
-                    .accessibilityHidden(true)
                 }
             }
         }
@@ -160,7 +179,7 @@ struct BreadcrumbBar: View {
 
     private func component(_ place: BreadcrumbPath.Place, path: BreadcrumbPath, home: Bool, width: CGFloat) -> some View {
         let current = place.location == (browser.archive?.directory?.transferLocation ?? browser.currentLocation)
-        let title = current && browser.archive == nil ? browser.directory?.name ?? place.displayName : place.displayName
+        let title = current && browser.archive == nil ? browser.listing.name ?? place.displayName : place.displayName
         let index = archiveIndex(place)
         return Button { navigate(place) } label: {
             Group {

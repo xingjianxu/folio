@@ -214,7 +214,7 @@ struct SortKeySpec: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-struct SortSpec: Codable, Equatable, Sendable {
+struct SortSpec: Codable, Hashable, Equatable, Sendable {
     static let maxKeys = 16
 
     var directoryPlacement: DirectoryPlacement
@@ -276,62 +276,243 @@ struct SortSpec: Codable, Equatable, Sendable {
         manualOrder: (BrowserItem.ID) -> Int64? = { _ in nil }
     ) -> [BrowserItem] {
         guard items.count > 1 else { return items }
-        // Pre-compute pinyin folded keys once per item for O(N) collation work.
-        let pinyinCache = buildPinyinCache(for: items)
-        return items.sorted { lhs, rhs in
-            let dirOrder = compareDirectoryPlacement(directoryPlacement, lhs.kind, rhs.kind)
+        let prepared = keys.map { spec in
+            PreparedSortColumn(
+                spec: spec,
+                defaultNulls: nullPlacement,
+                items: items,
+                manualOrder: manualOrder
+            )
+        }
+        let breaksAccessTiesByName = primaryKey?.key == .accessed
+        var indices = Array(items.indices)
+        indices.sort { li, ri in
+            let dirOrder = compareDirectoryPlacement(directoryPlacement, items[li].kind, items[ri].kind)
             if dirOrder != .orderedSame { return dirOrder == .orderedAscending }
 
-            for spec in keys {
-                let nulls = spec.nulls ?? nullPlacement
-                let cmp = compareKey(
-                    spec.key,
-                    direction: spec.direction,
-                    nulls: nulls,
-                    lhs: lhs,
-                    rhs: rhs,
-                    manualOrder: manualOrder,
-                    pinyinCache: pinyinCache
-                )
+            for column in prepared {
+                let cmp = column.compare(li, ri, items: items)
                 if cmp != .orderedSame { return cmp == .orderedAscending }
             }
-            if primaryKey?.key == .accessed {
-                let name = SortCollation.naturalCompare(lhs.name, rhs.name)
+            if breaksAccessTiesByName {
+                let name = SortCollation.naturalCompare(items[li].name, items[ri].name)
                 if name != .orderedSame { return name == .orderedAscending }
             }
-            return lhs.id < rhs.id
+            return items[li].id < items[ri].id
+        }
+        return indices.map { items[$0] }
+    }
+}
+
+private struct PreparedSortColumn {
+    enum Storage {
+        case nameDirectNatural
+        case nameDirectLex
+        case nameSplitNatural(stems: [String], exts: [String?]?)
+        case nameSplitLex(stems: [String], exts: [String?]?)
+        case namePinyin(folded: [String], stems: [String], exts: [String?]?)
+        case fileExtension(exts: [String?], caseSensitive: Bool)
+        case kind(exts: [String?])
+        case size
+        case modified
+        case accessed([Int64?])
+        case created
+        case attribute(values: [SortAttributeValue?], folded: [String?]?, textMode: NameSortMode)
+        case archivePacked([UInt64?])
+        case archiveRatio([Double?])
+        case archiveEncrypted([UInt8?])
+        case manual([Int64?])
+        case random([UInt64])
+    }
+
+    let direction: SortDirection
+    let nulls: NullPlacement
+    let storage: Storage
+
+    init(
+        spec: SortKeySpec,
+        defaultNulls: NullPlacement,
+        items: [BrowserItem],
+        manualOrder: (BrowserItem.ID) -> Int64?
+    ) {
+        direction = spec.direction
+        nulls = spec.nulls ?? defaultNulls
+        switch spec.key {
+        case let .name(mode, extensionMode):
+            switch (mode, extensionMode) {
+            case (.natural, .include):
+                storage = .nameDirectNatural
+            case (.lexicographical, .include):
+                storage = .nameDirectLex
+            case (.natural, _):
+                var stems: [String] = []
+                stems.reserveCapacity(items.count)
+                var exts: [String?]? = extensionMode == .secondary ? [] : nil
+                exts?.reserveCapacity(items.count)
+                for item in items {
+                    let parts = SortCollation.splitName(for: item, mode: extensionMode)
+                    stems.append(parts.stem)
+                    exts?.append(parts.ext)
+                }
+                storage = .nameSplitNatural(stems: stems, exts: exts)
+            case (.lexicographical, _):
+                var stems: [String] = []
+                stems.reserveCapacity(items.count)
+                var exts: [String?]? = extensionMode == .secondary ? [] : nil
+                exts?.reserveCapacity(items.count)
+                for item in items {
+                    let parts = SortCollation.splitName(for: item, mode: extensionMode)
+                    stems.append(parts.stem)
+                    exts?.append(parts.ext)
+                }
+                storage = .nameSplitLex(stems: stems, exts: exts)
+            case (.pinyin, _):
+                var folded: [String] = []
+                var stems: [String] = []
+                folded.reserveCapacity(items.count)
+                stems.reserveCapacity(items.count)
+                var exts: [String?]? = extensionMode == .secondary ? [] : nil
+                exts?.reserveCapacity(items.count)
+                for item in items {
+                    let parts = SortCollation.splitName(for: item, mode: extensionMode)
+                    stems.append(parts.stem)
+                    folded.append(SortCollation.pinyinKey(for: parts.stem))
+                    exts?.append(parts.ext)
+                }
+                storage = .namePinyin(folded: folded, stems: stems, exts: exts)
+            }
+        case let .extension(caseSensitive):
+            storage = .fileExtension(exts: items.map(SortCollation.fileExtension), caseSensitive: caseSensitive)
+        case .kind:
+            storage = .kind(exts: items.map(SortCollation.fileExtension))
+        case .size:
+            storage = .size
+        case .modified:
+            storage = .modified
+        case .accessed:
+            storage = .accessed(items.map { $0.resource?.accessedUnixMillis })
+        case .created:
+            storage = .created
+        case let .attribute(id, _, textMode):
+            let values = items.map { $0.attributes[id] }
+            let folded: [String?]?
+            if textMode == .pinyin {
+                folded = values.map { value in
+                    switch value {
+                    case let .text(s): SortCollation.pinyinKey(for: s)
+                    case let .url(u): SortCollation.pinyinKey(for: u)
+                    default: nil
+                    }
+                }
+            } else {
+                folded = nil
+            }
+            storage = .attribute(values: values, folded: folded, textMode: textMode)
+        case let .archive(field):
+            switch field {
+            case .packed:
+                storage = .archivePacked(items.map { $0.resource?.archivePackedBytes })
+            case .ratio:
+                storage = .archiveRatio(items.map { $0.resource?.archiveCompressionRatio })
+            case .encrypted:
+                storage = .archiveEncrypted(items.map { $0.resource?.archiveEncrypted.map { $0 ? 1 : 0 } })
+            }
+        case .manual:
+            storage = .manual(items.map { manualOrder($0.id) })
+        case let .random(seed):
+            storage = .random(items.map { SortCollation.deterministicRandomRank(seed: seed, stableID: $0.id) })
         }
     }
 
-    private func buildPinyinCache(for items: [BrowserItem]) -> [BrowserItem.ID: [String: String]] {
-        let needsNamePinyin = keys.contains {
-            if case .name(mode: .pinyin, _) = $0.key { return true }
-            return false
-        }
-        let pinyinAttrs = keys.compactMap { entry -> String? in
-            if case let .attribute(id, _, textMode) = entry.key, textMode == .pinyin { return id }
-            return nil
-        }
-        guard needsNamePinyin || !pinyinAttrs.isEmpty else { return [:] }
-        var cache: [BrowserItem.ID: [String: String]] = [:]
-        for item in items {
-            var entry: [String: String] = [:]
-            if needsNamePinyin {
-                entry["__name__"] = SortCollation.pinyinKey(for: item.name)
-                if let stem = SortCollation.fileStem(for: item) {
-                    entry["__stem__"] = SortCollation.pinyinKey(for: stem)
-                }
+    func compare(_ li: Int, _ ri: Int, items: [BrowserItem]) -> ComparisonResult {
+        switch storage {
+        case .nameDirectNatural:
+            return direction.apply(SortCollation.naturalCompare(items[li].name, items[ri].name))
+        case .nameDirectLex:
+            let a = items[li].name
+            let b = items[ri].name
+            return direction.apply(a == b ? .orderedSame : (a < b ? .orderedAscending : .orderedDescending))
+        case let .nameSplitNatural(stems, exts):
+            let primary = SortCollation.naturalCompare(stems[li], stems[ri])
+            return direction.apply(primary != .orderedSame ? primary : compareOptionalExtension(exts, li, ri))
+        case let .nameSplitLex(stems, exts):
+            let a = stems[li]
+            let b = stems[ri]
+            let primary: ComparisonResult = a == b ? .orderedSame : (a < b ? .orderedAscending : .orderedDescending)
+            return direction.apply(primary != .orderedSame ? primary : compareOptionalExtension(exts, li, ri))
+        case let .namePinyin(folded, stems, exts):
+            let byPinyin = SortCollation.naturalCompare(folded[li], folded[ri])
+            let primary = byPinyin != .orderedSame ? byPinyin : SortCollation.naturalCompare(stems[li], stems[ri])
+            return direction.apply(primary != .orderedSame ? primary : compareOptionalExtension(exts, li, ri))
+        case let .fileExtension(exts, caseSensitive):
+            return compareOptional(exts[li], exts[ri], direction: direction, nulls: nulls) {
+                SortCollation.naturalCompare($0, $1, caseSensitive: caseSensitive)
             }
-            for attrID in pinyinAttrs {
-                if case let .text(s)? = item.attributes[attrID] {
-                    entry[attrID] = SortCollation.pinyinKey(for: s)
-                } else if case let .url(u)? = item.attributes[attrID] {
-                    entry[attrID] = SortCollation.pinyinKey(for: u)
-                }
+        case let .kind(exts):
+            let lr = items[li].kind == .directory ? 0 : 1
+            let rr = items[ri].kind == .directory ? 0 : 1
+            if lr != rr {
+                return direction.apply(lr < rr ? .orderedAscending : .orderedDescending)
             }
-            cache[item.id] = entry
+            return compareOptional(exts[li], exts[ri], direction: direction, nulls: nulls) {
+                SortCollation.naturalCompare($0, $1)
+            }
+        case .size:
+            return compareOptional(items[li].byteCount, items[ri].byteCount, direction: direction, nulls: nulls) {
+                $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
+            }
+        case .modified:
+            return compareOptional(items[li].modifiedAt, items[ri].modifiedAt, direction: direction, nulls: nulls) {
+                $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
+            }
+        case let .accessed(values):
+            return compareOptional(values[li], values[ri], direction: direction, nulls: nulls) {
+                $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
+            }
+        case .created:
+            return compareOptional(items[li].createdAt, items[ri].createdAt, direction: direction, nulls: nulls) {
+                $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
+            }
+        case let .attribute(values, folded, textMode):
+            return compareOptional(values[li], values[ri], direction: direction, nulls: nulls) { a, b in
+                compareAttributeValues(
+                    a, b,
+                    lhsFolded: folded?[li],
+                    rhsFolded: folded?[ri],
+                    textMode: textMode
+                )
+            }
+        case let .archivePacked(values):
+            return compareOptional(values[li], values[ri], direction: direction, nulls: nulls) {
+                $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
+            }
+        case let .archiveRatio(values):
+            return compareOptional(values[li], values[ri], direction: direction, nulls: nulls) {
+                $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
+            }
+        case let .archiveEncrypted(values):
+            return compareOptional(values[li], values[ri], direction: direction, nulls: nulls) {
+                $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
+            }
+        case let .manual(values):
+            return compareOptional(values[li], values[ri], direction: direction, nulls: nulls) {
+                $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
+            }
+        case let .random(ranks):
+            let lr = ranks[li]
+            let rr = ranks[ri]
+            return direction.apply(lr == rr ? .orderedSame : (lr < rr ? .orderedAscending : .orderedDescending))
         }
-        return cache
+    }
+
+    private func compareOptionalExtension(_ exts: [String?]?, _ li: Int, _ ri: Int) -> ComparisonResult {
+        guard let exts else { return .orderedSame }
+        switch (exts[li], exts[ri]) {
+        case (nil, nil): return .orderedSame
+        case (nil, _?): return .orderedAscending
+        case (_?, nil): return .orderedDescending
+        case let (a?, b?): return SortCollation.naturalCompare(a, b)
+        }
     }
 }
 
@@ -360,30 +541,63 @@ enum SortCollation {
         UInt64.random(in: 1...UInt64.max)
     }
 
+    /// Splits the final path component matching `NSString.pathExtension` and
+    /// `NSString.deletingPathExtension` without bridging to `NSString`.
+    private static func splitFileName(_ name: String) -> (stem: String, ext: String)? {
+        let utf8 = name.utf8
+        var end = utf8.endIndex
+        while end > utf8.startIndex {
+            let prev = utf8.index(before: end)
+            if utf8[prev] == 0x2F { end = prev } else { break }
+        }
+        var idx = end
+        while idx > utf8.startIndex {
+            idx = utf8.index(before: idx)
+            let byte = utf8[idx]
+            if byte == 0x20 || byte == 0x2F { return nil }
+            if byte == 0x2E {
+                let afterDot = utf8.index(after: idx)
+                guard afterDot < end else { return nil }
+                // Reject empty prefix, ".", and ".." components.
+                if idx == utf8.startIndex { return nil }
+                let prev1 = utf8.index(before: idx)
+                if utf8[prev1] == 0x2F { return nil }
+                if utf8[prev1] == 0x2E {
+                    if prev1 == utf8.startIndex { return nil }
+                    let prev2 = utf8.index(before: prev1)
+                    if utf8[prev2] == 0x2F { return nil }
+                    if utf8[prev2] == 0x2E {
+                        if prev2 == utf8.startIndex { return nil }
+                        let prev3 = utf8.index(before: prev2)
+                        if utf8[prev3] == 0x2F { return nil }
+                    }
+                }
+                let stem = String(decoding: utf8[..<idx], as: UTF8.self)
+                let ext = String(decoding: utf8[afterDot..<end], as: UTF8.self)
+                return (stem, ext)
+            }
+        }
+        return nil
+    }
+
     static func fileExtension(for item: BrowserItem) -> String? {
         guard item.kind != .directory else { return nil }
-        let raw = (item.name as NSString).pathExtension
-        return raw.isEmpty ? nil : raw
+        return splitFileName(item.name)?.ext
     }
 
     static func fileStem(for item: BrowserItem) -> String? {
-        guard item.kind != .directory else { return nil }
-        let ext = (item.name as NSString).pathExtension
-        guard !ext.isEmpty else { return nil }
-        let stemLen = item.name.count - ext.count - 1
-        guard stemLen > 0 else { return item.name }
-        return String(item.name.prefix(stemLen))
+        guard item.kind != .directory, let parts = splitFileName(item.name) else { return nil }
+        return parts.stem.isEmpty ? item.name : parts.stem
     }
 
     static func splitName(for item: BrowserItem, mode: ExtensionMode) -> (stem: String, ext: String?) {
-        guard mode != .include, let ext = fileExtension(for: item) else {
+        guard mode != .include, item.kind != .directory, let parts = splitFileName(item.name) else {
             return (item.name, nil)
         }
-        let stem = (item.name as NSString).deletingPathExtension
         switch mode {
         case .include: return (item.name, nil)
-        case .exclude: return (stem, nil)
-        case .secondary: return (stem, ext)
+        case .exclude: return (parts.stem, nil)
+        case .secondary: return (parts.stem, parts.ext)
         }
     }
 
@@ -399,21 +613,52 @@ enum SortCollation {
 
     /// Compares decimal runs numerically and optionally folds ASCII case, independent of locale.
     static func naturalCompare(_ lhs: String, _ rhs: String, caseSensitive: Bool = false) -> ComparisonResult {
-        let a = Array(lhs.utf8)
-        let b = Array(rhs.utf8)
+        if let result = lhs.utf8.withContiguousStorageIfAvailable({ a in
+            rhs.utf8.withContiguousStorageIfAvailable { b in
+                naturalCompareBytes(a, b, caseSensitive: caseSensitive)
+            }
+        }), let unwrapped = result {
+            return unwrapped
+        }
+        return naturalCompareUTF8(lhs.utf8, rhs.utf8, caseSensitive: caseSensitive)
+    }
+
+    private static func naturalCompareBytes(
+        _ a: UnsafeBufferPointer<UInt8>,
+        _ b: UnsafeBufferPointer<UInt8>,
+        caseSensitive: Bool
+    ) -> ComparisonResult {
+        let ac = a.count
+        let bc = b.count
         var i = 0
         var j = 0
-        while i < a.count && j < b.count {
+        while i < ac && j < bc {
             let x = a[i]
             let y = b[j]
             if isASCIIDigit(x) && isASCIIDigit(y) {
-                let left = takeDigits(from: a, index: &i)
-                let right = takeDigits(from: b, index: &j)
-                if left.count != right.count {
-                    return left.count < right.count ? .orderedAscending : .orderedDescending
+                let aStart = i
+                while i < ac && isASCIIDigit(a[i]) { i += 1 }
+                var aTrim = aStart
+                while aTrim < i && a[aTrim] == 0x30 { aTrim += 1 }
+
+                let bStart = j
+                while j < bc && isASCIIDigit(b[j]) { j += 1 }
+                var bTrim = bStart
+                while bTrim < j && b[bTrim] == 0x30 { bTrim += 1 }
+
+                let aLen = i - aTrim
+                let bLen = j - bTrim
+                if aLen != bLen {
+                    return aLen < bLen ? .orderedAscending : .orderedDescending
                 }
-                for (lx, rx) in zip(left, right) where lx != rx {
-                    return lx < rx ? .orderedAscending : .orderedDescending
+                var k = 0
+                while k < aLen {
+                    let lx = a[aTrim + k]
+                    let rx = b[bTrim + k]
+                    if lx != rx {
+                        return lx < rx ? .orderedAscending : .orderedDescending
+                    }
+                    k += 1
                 }
             } else {
                 let lx = caseSensitive ? x : asciiLower(x)
@@ -425,8 +670,63 @@ enum SortCollation {
                 j += 1
             }
         }
-        if a.count == b.count { return .orderedSame }
-        return a.count < b.count ? .orderedAscending : .orderedDescending
+        if ac == bc { return .orderedSame }
+        return ac < bc ? .orderedAscending : .orderedDescending
+    }
+
+    private static func naturalCompareUTF8(
+        _ a: String.UTF8View,
+        _ b: String.UTF8View,
+        caseSensitive: Bool
+    ) -> ComparisonResult {
+        var i = a.startIndex
+        var j = b.startIndex
+        let aEnd = a.endIndex
+        let bEnd = b.endIndex
+        while i < aEnd && j < bEnd {
+            let x = a[i]
+            let y = b[j]
+            if isASCIIDigit(x) && isASCIIDigit(y) {
+                let aStart = i
+                while i < aEnd && isASCIIDigit(a[i]) { i = a.index(after: i) }
+                var aTrim = aStart
+                while aTrim < i && a[aTrim] == 0x30 { aTrim = a.index(after: aTrim) }
+
+                let bStart = j
+                while j < bEnd && isASCIIDigit(b[j]) { j = b.index(after: j) }
+                var bTrim = bStart
+                while bTrim < j && b[bTrim] == 0x30 { bTrim = b.index(after: bTrim) }
+
+                let aLen = a.distance(from: aTrim, to: i)
+                let bLen = b.distance(from: bTrim, to: j)
+                if aLen != bLen {
+                    return aLen < bLen ? .orderedAscending : .orderedDescending
+                }
+                var li = aTrim
+                var ri = bTrim
+                while li < i {
+                    let lx = a[li]
+                    let rx = b[ri]
+                    if lx != rx {
+                        return lx < rx ? .orderedAscending : .orderedDescending
+                    }
+                    li = a.index(after: li)
+                    ri = b.index(after: ri)
+                }
+            } else {
+                let lx = caseSensitive ? x : asciiLower(x)
+                let ly = caseSensitive ? y : asciiLower(y)
+                if lx != ly {
+                    return lx < ly ? .orderedAscending : .orderedDescending
+                }
+                i = a.index(after: i)
+                j = b.index(after: j)
+            }
+        }
+        let ac = a.count
+        let bc = b.count
+        if ac == bc { return .orderedSame }
+        return ac < bc ? .orderedAscending : .orderedDescending
     }
 
     static func compareText(_ lhs: String, _ rhs: String, mode: NameSortMode, caseSensitive: Bool = false) -> ComparisonResult {
@@ -451,18 +751,6 @@ enum SortCollation {
 
     private static func asciiLower(_ byte: UInt8) -> UInt8 {
         (byte >= 0x41 && byte <= 0x5A) ? byte + 32 : byte
-    }
-
-    private static func takeDigits(from bytes: [UInt8], index: inout Int) -> ArraySlice<UInt8> {
-        let start = index
-        while index < bytes.count && isASCIIDigit(bytes[index]) {
-            index += 1
-        }
-        var trimmed = start
-        while trimmed < index && bytes[trimmed] == 0x30 {
-            trimmed += 1
-        }
-        return bytes[trimmed..<index]
     }
 }
 
@@ -503,127 +791,6 @@ private func compareOptional<T>(
     case (nil, _?): nullOrder(nulls, leftIsNull: true)
     case (_?, nil): nullOrder(nulls, leftIsNull: false)
     case let (a?, b?): direction.apply(compare(a, b))
-    }
-}
-
-private func compareKey(
-    _ key: SortKey,
-    direction: SortDirection,
-    nulls: NullPlacement,
-    lhs: BrowserItem,
-    rhs: BrowserItem,
-    manualOrder: (BrowserItem.ID) -> Int64?,
-    pinyinCache: [BrowserItem.ID: [String: String]]
-) -> ComparisonResult {
-    switch key {
-    case let .name(mode, extensionMode):
-        let (lStem, lExt) = SortCollation.splitName(for: lhs, mode: extensionMode)
-        let (rStem, rExt) = SortCollation.splitName(for: rhs, mode: extensionMode)
-        let primary: ComparisonResult
-        switch mode {
-        case .natural:
-            primary = SortCollation.naturalCompare(lStem, rStem)
-        case .lexicographical:
-            primary = lStem == rStem ? .orderedSame : (lStem < rStem ? .orderedAscending : .orderedDescending)
-        case .pinyin:
-            let lk = extensionMode == .include ? "__name__" : "__stem__"
-            let fa = pinyinCache[lhs.id]?[lk] ?? SortCollation.pinyinKey(for: lStem)
-            let fb = pinyinCache[rhs.id]?[lk] ?? SortCollation.pinyinKey(for: rStem)
-            let folded = SortCollation.naturalCompare(fa, fb)
-            primary = folded != .orderedSame ? folded : SortCollation.naturalCompare(lStem, rStem)
-        }
-        let combined: ComparisonResult
-        if primary != .orderedSame {
-            combined = primary
-        } else {
-            switch (lExt, rExt) {
-            case (nil, nil): combined = .orderedSame
-            case (nil, _?): combined = .orderedAscending
-            case (_?, nil): combined = .orderedDescending
-            case let (a?, b?): combined = SortCollation.naturalCompare(a, b)
-            }
-        }
-        return direction.apply(combined)
-
-    case let .extension(caseSensitive):
-        return compareOptional(
-            SortCollation.fileExtension(for: lhs),
-            SortCollation.fileExtension(for: rhs),
-            direction: direction,
-            nulls: nulls
-        ) { SortCollation.naturalCompare($0, $1, caseSensitive: caseSensitive) }
-
-    case .kind:
-        let lr = lhs.kind == .directory ? 0 : 1
-        let rr = rhs.kind == .directory ? 0 : 1
-        if lr != rr {
-            return direction.apply(lr < rr ? .orderedAscending : .orderedDescending)
-        }
-        return compareOptional(
-            SortCollation.fileExtension(for: lhs),
-            SortCollation.fileExtension(for: rhs),
-            direction: direction,
-            nulls: nulls
-        ) { SortCollation.naturalCompare($0, $1) }
-
-    case .size:
-        return compareOptional(lhs.byteCount, rhs.byteCount, direction: direction, nulls: nulls) {
-            $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
-        }
-
-    case .modified:
-        return compareOptional(lhs.modifiedAt, rhs.modifiedAt, direction: direction, nulls: nulls) {
-            $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
-        }
-
-    case .accessed:
-        return compareOptional(lhs.resource?.accessedUnixMillis, rhs.resource?.accessedUnixMillis,
-                               direction: direction, nulls: nulls) {
-            $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
-        }
-
-    case .created:
-        return compareOptional(lhs.createdAt, rhs.createdAt, direction: direction, nulls: nulls) {
-            $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
-        }
-
-    case let .attribute(id, _, textMode):
-        return compareOptional(
-            lhs.attributes[id],
-            rhs.attributes[id],
-            direction: direction,
-            nulls: nulls
-        ) { a, b in
-            compareAttributeValues(
-                a, b,
-                lhsFolded: pinyinCache[lhs.id]?[id],
-                rhsFolded: pinyinCache[rhs.id]?[id],
-                textMode: textMode
-            )
-        }
-
-    case let .archive(field):
-        func order<T: Comparable>(_ lhs: T?, _ rhs: T?) -> ComparisonResult {
-            compareOptional(lhs, rhs, direction: direction, nulls: nulls) {
-                $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
-            }
-        }
-        switch field {
-        case .packed: return order(lhs.resource?.archivePackedBytes, rhs.resource?.archivePackedBytes)
-        case .ratio: return order(lhs.resource?.archiveCompressionRatio, rhs.resource?.archiveCompressionRatio)
-        case .encrypted:
-            return order(lhs.resource?.archiveEncrypted.map { $0 ? 1 : 0 }, rhs.resource?.archiveEncrypted.map { $0 ? 1 : 0 })
-        }
-
-    case .manual:
-        return compareOptional(manualOrder(lhs.id), manualOrder(rhs.id), direction: direction, nulls: nulls) {
-            $0 == $1 ? .orderedSame : ($0 < $1 ? .orderedAscending : .orderedDescending)
-        }
-
-    case let .random(seed):
-        let lr = SortCollation.deterministicRandomRank(seed: seed, stableID: lhs.id)
-        let rr = SortCollation.deterministicRandomRank(seed: seed, stableID: rhs.id)
-        return direction.apply(lr == rr ? .orderedSame : (lr < rr ? .orderedAscending : .orderedDescending))
     }
 }
 
@@ -789,7 +956,7 @@ struct GroupKeySpec: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-struct GroupSpec: Codable, Equatable, Sendable {
+struct GroupSpec: Codable, Hashable, Equatable, Sendable {
     static let maxLevels = 8
 
     var nullPlacement: NullPlacement
@@ -1188,12 +1355,25 @@ struct GroupedSnapshot: Sendable {
             let value = extractGroupValue(for: spec.key, from: item)
             buckets[value, default: []].append(item)
         }
+        var pinyinByKey: [GroupKeyValue: String] = [:]
+        if case let .attribute(_, _, textMode) = spec.key, textMode == .pinyin {
+            pinyinByKey.reserveCapacity(buckets.count)
+            for key in buckets.keys {
+                switch key {
+                case let .text(s): pinyinByKey[key] = SortCollation.pinyinKey(for: s)
+                case let .url(u): pinyinByKey[key] = SortCollation.pinyinKey(for: u)
+                default: break
+                }
+            }
+        }
         let sortedKeys = buckets.keys.sorted { lhs, rhs in
             compareGroupKeyValue(
                 lhs, rhs,
                 key: spec.key,
                 direction: spec.direction,
-                nulls: nulls
+                nulls: nulls,
+                lhsFolded: pinyinByKey[lhs],
+                rhsFolded: pinyinByKey[rhs]
             ) == .orderedAscending
         }
         let isLeaf = levelIndex + 1 == levels.count
@@ -1281,9 +1461,7 @@ private func extractGroupValue(for key: GroupKey, from item: BrowserItem) -> Gro
 }
 
 private func timeBucketValue(for date: Date, bucket: TimeBucket) -> GroupKeyValue {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-    let parts = calendar.dateComponents([.year, .month, .day], from: date)
+    let parts = SortGroupFormatting.utcGregorian.dateComponents([.year, .month, .day], from: date)
     guard let year = parts.year else { return .null }
     switch bucket {
     case .year:
@@ -1302,7 +1480,9 @@ private func compareGroupKeyValue(
     _ rhs: GroupKeyValue,
     key: GroupKey,
     direction: SortDirection,
-    nulls: NullPlacement
+    nulls: NullPlacement,
+    lhsFolded: String? = nil,
+    rhsFolded: String? = nil
 ) -> ComparisonResult {
     switch (lhs, rhs) {
     case (.null, .null): return .orderedSame
@@ -1342,7 +1522,15 @@ private func compareGroupKeyValue(
     case let (.day(ay, am, ad), .day(by, bm, bd)):
         raw = (ay, am, ad) == (by, bm, bd) ? .orderedSame : ((ay, am, ad) < (by, bm, bd) ? .orderedAscending : .orderedDescending)
     case let (.text(a), .text(b)), let (.url(a), .url(b)):
-        let c = SortCollation.compareText(a, b, mode: textMode, caseSensitive: caseSensitive)
+        let c: ComparisonResult
+        if textMode == .pinyin {
+            let fa = lhsFolded ?? SortCollation.pinyinKey(for: a)
+            let fb = rhsFolded ?? SortCollation.pinyinKey(for: b)
+            let folded = SortCollation.naturalCompare(fa, fb)
+            c = folded != .orderedSame ? folded : SortCollation.naturalCompare(a, b)
+        } else {
+            c = SortCollation.compareText(a, b, mode: textMode, caseSensitive: caseSensitive)
+        }
         raw = c != .orderedSame ? c : (a == b ? .orderedSame : (a < b ? .orderedAscending : .orderedDescending))
     case let (.tag(a), .tag(b)):
         let c = SortCollation.naturalCompare(a, b)
@@ -1366,10 +1554,14 @@ private func compareGroupKeyValue(
 }
 
 enum SortGroupFormatting {
-    static func utcDateString(for date: Date) -> String {
+    static let utcGregorian: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return calendar
+    }()
+
+    static func utcDateString(for date: Date) -> String {
+        let parts = utcGregorian.dateComponents([.year, .month, .day], from: date)
         guard let y = parts.year, let m = parts.month, let d = parts.day else { return "" }
         return String(format: "%04d-%02d-%02d", y, m, d)
     }

@@ -7,8 +7,7 @@ struct MainToolbar: View {
     @Binding var savingLayout: Bool
     @Binding var removingLayout: LayoutPreset?
     let compact: Bool
-    let controls: [ToolbarEntry.Control]?
-    let mode: ToolbarLayout.Mode
+    let toolbar: ToolbarLayout?
     let edit: () -> Void
 
     private var browser: BrowserState { context.browser }
@@ -17,6 +16,9 @@ struct MainToolbar: View {
     }
 
     var body: some View {
+        let controls: [ToolbarEntry.Control]? = toolbar?.usesStandardMain == true ? nil :
+            toolbar?.titleBarEntries.map { $0.control(in: context) }
+        let mode = toolbar?.displayMode(profile: SettingsStore.shared.active) ?? .automatic
         HStack(spacing: 6) {
             viewMenu.frame(width: 28)
             if let controls {

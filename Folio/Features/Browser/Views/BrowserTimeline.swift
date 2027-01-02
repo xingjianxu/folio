@@ -29,6 +29,81 @@ struct TimelineConfiguration: Equatable, Codable {
 
 @MainActor
 struct BrowserTimeline {
+    @MainActor
+    final class Cache {
+        private struct Key: Equatable {
+            let field: BrowserDateField
+            let sessionID: ObjectIdentifier?
+            let sessionRevision: Int?
+            let project: AttributeScope?
+            let timeZone: TimeZone
+        }
+
+        private var lastKey: Key?
+        private var cachedItems: [BrowserItem] = []
+        private var cachedModel: BrowserTimeline?
+        private var cachedGroups: (axis: DateInterval, groups: [BrowserTimeline.Group])?
+        #if DEBUG
+        private(set) var buildCount = 0
+        private(set) var groupsBuildCount = 0
+        #endif
+
+        func model(
+            items: [BrowserItem],
+            field: BrowserDateField,
+            session: AttributeSession?,
+            project: AttributeScope?,
+            timeZone: TimeZone = .current
+        ) -> BrowserTimeline {
+            let key = Key(
+                field: field,
+                sessionID: session.map(ObjectIdentifier.init),
+                sessionRevision: session?.revision,
+                project: project,
+                timeZone: timeZone
+            )
+            if let cached = cachedModel, lastKey == key {
+                if BrowserState.hasSameArrayStorage(items, cachedItems) {
+                    return cached
+                }
+                if Self.itemsMatch(items, cachedItems) {
+                    cachedItems = items
+                    return cached
+                }
+            }
+            let built = BrowserTimeline(items: items, field: field, session: session,
+                                        project: project, timeZone: timeZone)
+            #if DEBUG
+            buildCount += 1
+            #endif
+            lastKey = key
+            cachedItems = items
+            cachedModel = built
+            cachedGroups = nil
+            return built
+        }
+
+        func groups(in axis: DateInterval, model: BrowserTimeline) -> [BrowserTimeline.Group] {
+            if let cached = cachedGroups, cached.axis == axis {
+                return cached.groups
+            }
+            let computed = model.groups(in: axis)
+            #if DEBUG
+            groupsBuildCount += 1
+            #endif
+            cachedGroups = (axis, computed)
+            return computed
+        }
+
+        private static func itemsMatch(_ lhs: [BrowserItem], _ rhs: [BrowserItem]) -> Bool {
+            guard lhs.count == rhs.count else { return false }
+            return zip(lhs, rhs).allSatisfy { a, b in
+                a.id == b.id && a.name == b.name && a.modifiedAt == b.modifiedAt
+                    && a.createdAt == b.createdAt && a.resource?.id == b.resource?.id
+            }
+        }
+    }
+
     struct Event: Identifiable {
         let item: BrowserItem
         let start: Date
@@ -58,24 +133,12 @@ struct BrowserTimeline {
     let calendar: Calendar
     let events: [Event]
     let missing: [BrowserItem]
-    private let date: DateFormatter
 
     init(items: [BrowserItem], field: BrowserDateField, session: AttributeSession?,
          project: AttributeScope?, timeZone: TimeZone = .current) {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         self.calendar = calendar
-        func formatter(_ format: String) -> DateFormatter {
-            let result = DateFormatter()
-            result.locale = Locale(identifier: "en_US_POSIX")
-            result.calendar = calendar
-            result.timeZone = timeZone
-            result.dateFormat = format
-            return result
-        }
-        let date = formatter("yyyy-MM-dd")
-        let clock = formatter("yyyy-MM-dd HH:mm:ss")
-        self.date = date
 
         var definitions = session?.definitions() ?? []
         if let project, let session { definitions += session.definitions(scope: project) }
@@ -96,8 +159,7 @@ struct BrowserTimeline {
             session?.fieldStateMap(itemKeys: AttributeSession.itemKeys(for: items), scope: $0.scope)
         }
         func day(_ text: String) -> Date? {
-            guard let value = date.date(from: text), date.string(from: value) == text else { return nil }
-            return calendar.startOfDay(for: value)
+            CivilDateFormatting.parseDay(text, in: calendar)
         }
         func instant(_ text: String) -> Date? {
             (try? Date(text, strategy: .iso8601)) ??
@@ -114,7 +176,8 @@ struct BrowserTimeline {
             }
             switch value {
             case let .dateTime(time):
-                return Event(item: item, start: time, end: time, label: clock.string(from: time))
+                return Event(item: item, start: time, end: time,
+                             label: CivilDateFormatting.formatDateTime(time, in: calendar))
             case let .date(text):
                 guard let start = day(text) else { return nil }
                 return Event(item: item, start: start, end: start, label: text)
@@ -126,7 +189,7 @@ struct BrowserTimeline {
                 }
                 guard let start = instant(lower), let end = instant(upper), start <= end else { return nil }
                 return Event(item: item, start: start, end: end,
-                             label: clock.string(from: start) + " 至 " + clock.string(from: end))
+                             label: CivilDateFormatting.formatDateTime(start, in: calendar) + " 至 " + CivilDateFormatting.formatDateTime(end, in: calendar))
             default: return nil
             }
         }
@@ -140,7 +203,7 @@ struct BrowserTimeline {
         self.missing = missing
     }
 
-    func label(_ day: Date) -> String { date.string(from: day) }
+    func label(_ day: Date) -> String { CivilDateFormatting.formatDay(day, in: calendar) }
 
     func axis(zoom: TimelineConfiguration.Zoom, anchor: Date?) -> DateInterval? {
         guard let first = events.first else { return nil }

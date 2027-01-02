@@ -99,4 +99,51 @@ struct BrowserMasonryTests {
             #expect(try Data(contentsOf: nested) == Data("invalid".utf8))
         }
     }
+
+    @Test func masonryLayoutCacheReusesLayoutDuringScrollAndRebuildsOnGridOrMeasurementChange() throws {
+        let grid = try #require(BrowserGridLayout(kind: .masonry, size: .small, width: 480))
+        let wider = try #require(BrowserGridLayout(kind: .masonry, size: .small, width: 720))
+        var items = (0..<20).map { BrowserItem(id: "m-\($0)", name: "Photo \($0).png", kind: .file, byteCount: Int64($0)) }
+        let cache = MasonryLayoutCache()
+        let m0 = MasonryLayout.Measurement(items[0], width: 200, height: 100)
+        var measurements: [Int: MasonryLayout.Measurement] = [0: m0]
+
+        var lookupCount = 0
+        let first = cache.layout(grid: grid, total: items.count, flat: false, contentID: "v1",
+                                 measurementRevision: 1, measurements: measurements) { index in
+            lookupCount += 1
+            return items[index]
+        }
+        #expect(cache.buildCount == 1)
+        #expect(lookupCount == 1)
+
+        // Repeated calls during scrolling hit the fast path without scanning measurements.
+        let scrollHit = cache.layout(grid: grid, total: items.count, flat: false, contentID: "v1",
+                                     measurementRevision: 1, measurements: measurements) { index in
+            lookupCount += 1
+            return items[index]
+        }
+        #expect(cache.buildCount == 1)
+        #expect(lookupCount == 1)
+        #expect(scrollHit.height == first.height)
+
+        // New measurement invalidates and rebuilds.
+        measurements[1] = MasonryLayout.Measurement(items[1], width: 100, height: 250)
+        let afterMeasure = cache.layout(grid: grid, total: items.count, flat: false, contentID: "v1",
+                                        measurementRevision: 2, measurements: measurements) { items[$0] }
+        #expect(cache.buildCount == 2)
+        #expect(afterMeasure[1].height > first[1].height)
+
+        // Resizing grid rebuilds.
+        _ = cache.layout(grid: wider, total: items.count, flat: false, contentID: "v1",
+                         measurementRevision: 2, measurements: measurements) { items[$0] }
+        #expect(cache.buildCount == 3)
+
+        // Content change with stale measurement invalidates the old ratio cleanly.
+        items[0].byteCount = 999
+        let afterReplace = cache.layout(grid: wider, total: items.count, flat: false, contentID: "v2",
+                                        measurementRevision: 2, measurements: measurements) { items[$0] }
+        #expect(cache.buildCount == 4)
+        #expect(afterReplace[0].height != afterMeasure[0].height)
+    }
 }

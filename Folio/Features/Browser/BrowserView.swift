@@ -46,7 +46,7 @@ struct BrowserView: View {
             .onChange(of: theme.listRows.rowHeight) { browser.rowZoom = 0 }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
-                if browser.directory != nil, browser.flatOptions == nil,
+                if browser.listing.hasDirectory, browser.flatOptions == nil,
                    browser.requestID != nil || browser.pendingSelection != nil {
                     ProgressView().controlSize(.small).padding(4)
                 }
@@ -131,7 +131,7 @@ struct BrowserView: View {
     @ViewBuilder private var content: some View {
         if let archive = browser.archive {
             ArchiveBrowser(browser: browser, session: archive).id(ObjectIdentifier(archive))
-        } else if browser.directory == nil {
+        } else if !browser.listing.hasDirectory {
             if browser.requestID != nil {
                 ProgressView("正在读取目录…")
             } else {
@@ -153,7 +153,7 @@ struct BrowserView: View {
                     BrowserViewBar(views: views)
                     Divider()
                 }
-                if let collection = browser.directory?.collection {
+                if let collection = browser.listing.collection {
                     CollectionBrowserBar(browser: browser, snapshot: collection)
                         .id(collection.collection.id)
                     Divider()
@@ -162,9 +162,9 @@ struct BrowserView: View {
                     FlatBrowserBar(browser: browser, options: options)
                     Divider()
                 }
-                if browser.failedLocation != nil || browser.directory?.warning != nil {
+                if browser.failedLocation != nil || browser.listing.warning != nil {
                     HStack {
-                        Label(browser.errorMessage ?? browser.directory?.warning ?? "无法读取目录",
+                        Label(browser.errorMessage ?? browser.listing.warning ?? "无法读取目录",
                               systemImage: "exclamationmark.triangle")
                         Spacer()
                         retryButton
@@ -180,70 +180,83 @@ struct BrowserView: View {
                     }
                     .padding(8)
                 }
-                let items = enrichItemsWithTagsIfNeeded(browser.visibleItems)
-                let placeholders = visibleCopyRows(among: items)
-                if let tags, tags.activeFilter != nil {
-                    TagNavigationBar(tags: tags, matchCount: items.count)
-                    Divider()
-                }
-                if browser.presentedKind == .graph {
-                    BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取关联…") { rows in
-                        BrowserGraphView(browser: browser, items: rows)
-                    }
-                    .id(browser.currentLocation)
-                } else if browser.presentedKind == .map {
-                    BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取位置…") { rows in
-                        BrowserMapView(browser: browser, items: rows)
-                    }
-                    .id(browser.currentLocation)
-                } else if browser.presentedKind == .canvas {
-                    BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取画布…") { rows in
-                        BrowserCanvasView(browser: browser, items: rows)
-                    }
-                    .id(browser.currentLocation)
-                } else if items.isEmpty && placeholders.isEmpty && browser.filterQuery.isEmpty && browser.directory?.warning == nil {
-                    if browser.presentedKind == .list && browser.requestID == nil && browser.errorMessage == nil {
-                        BrowserFileList(browser: browser, items: [])
-                            .overlay {
-                                emptyState
-                                    .padding(.top, 28)
-                                    .allowsHitTesting(browser.hiddenCount > 0 || tags?.activeFilter != nil)
-                            }
-                    } else {
-                        emptyState
-                            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                            .background { BrowserPointerInput(browser: browser) }
-                            .overlay { FileContextMenu(browser: browser) }
-                    }
-                } else if browser.presentedKind == .treemap {
-                    BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取空间占用…") { rows in
-                        BrowserTreemapView(browser: browser, items: rows)
-                    }
-                    .id(browser.currentLocation)
-                } else if browser.presentedKind == .board, let collectionID = browser.collectionID, !items.isEmpty {
-                    if let context = browser.localFiles?.context {
-                        let board = BrowserBoardView(browser: browser, items: items, collectionID: collectionID, context: context)
-                        board.id(board.selection)
-                    } else {
-                        ContentUnavailableView("当前目录没有项目状态信息", systemImage: "network.slash")
-                    }
+                // Short-circuit paged lists before reading visibleItems so block
+                // arrivals do not subscribe the whole BrowserView to listing.snapshot.
+                let isPagedList = browser.presentedKind == .list
+                    && browser.listing.version != nil
+                    && (browser.listing.total ?? 0) > 0
+                    && tags?.activeFilter == nil
+                    && !BrowserAttributeView.isNeeded(in: browser)
+                if isPagedList {
+                    let placeholders = copyRows.isEmpty ? [] : visibleCopyRows(among: browser.visibleItems)
+                    BrowserFileList(browser: browser, items: [], copyRows: placeholders)
+                        .id(pane.map(ObjectIdentifier.init) ?? ObjectIdentifier(browser))
                 } else {
-                    // A paged list looks up each row in its live block. Supplying
-                    // the flattened resident pages here would rebuild it on every arrival.
-                    let pagedList = browser.presentedKind == .list && browser.listing.version != nil
-                    let list = BrowserFileList(browser: browser, items: pagedList ? [] : items, copyRows: placeholders)
-                    if BrowserAttributeView.isNeeded(in: browser), !items.isEmpty {
-                        BrowserAttributeView(browser: browser, items: items)
-                            .id(browser.currentLocation)
-                    } else if browser.viewKind == .columns, browser.viewSource != nil {
-                        BrowserColumns(browser: browser, items: items, active: list)
-                            .id(ObjectIdentifier(browser))
+                    let items = browser.tagEnrichedVisibleItems(using: tags)
+                    let placeholders = copyRows.isEmpty ? [] : visibleCopyRows(among: items)
+                    if let tags, tags.activeFilter != nil {
+                        TagNavigationBar(tags: tags, matchCount: items.count)
+                        Divider()
+                    }
+                    if browser.presentedKind == .graph {
+                        BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取关联…") { rows in
+                            BrowserGraphView(browser: browser, items: rows)
+                        }
+                        .id(browser.currentLocation)
+                    } else if browser.presentedKind == .map {
+                        BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取位置…") { rows in
+                            BrowserMapView(browser: browser, items: rows)
+                        }
+                        .id(browser.currentLocation)
+                    } else if browser.presentedKind == .canvas {
+                        BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取画布…") { rows in
+                            BrowserCanvasView(browser: browser, items: rows)
+                        }
+                        .id(browser.currentLocation)
+                    } else if items.isEmpty && placeholders.isEmpty && browser.filterQuery.isEmpty && browser.listing.warning == nil {
+                        if browser.presentedKind == .list && browser.requestID == nil && browser.errorMessage == nil {
+                            BrowserFileList(browser: browser, items: [])
+                                .overlay {
+                                    emptyState
+                                        .padding(.top, 28)
+                                        .allowsHitTesting(browser.hiddenCount > 0 || tags?.activeFilter != nil)
+                                }
+                        } else {
+                            emptyState
+                                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                                .background { BrowserPointerInput(browser: browser) }
+                                .overlay { FileContextMenu(browser: browser) }
+                        }
+                    } else if browser.presentedKind == .treemap {
+                        BrowserResultPage(browser: browser, items: items, loadingTitle: "正在读取空间占用…") { rows in
+                            BrowserTreemapView(browser: browser, items: rows)
+                        }
+                        .id(browser.currentLocation)
+                    } else if browser.presentedKind == .board, let collectionID = browser.collectionID, !items.isEmpty {
+                        if let context = browser.localFiles?.context {
+                            let board = BrowserBoardView(browser: browser, items: items, collectionID: collectionID, context: context)
+                            board.id(board.selection)
+                        } else {
+                            ContentUnavailableView("当前目录没有项目状态信息", systemImage: "network.slash")
+                        }
                     } else {
-                        // A spring-loaded preview replaces the displayed browser
-                        // while the pane's native drag source is still in use.
-                        // Keep the layout change observer alive when switching between
-                        // a native list and a grid. The grid owns its tab-specific state.
-                        list.id(pane.map(ObjectIdentifier.init) ?? ObjectIdentifier(browser))
+                        // A paged list looks up each row in its live block. Supplying
+                        // the flattened resident pages here would rebuild it on every arrival.
+                        let pagedList = browser.presentedKind == .list && browser.listing.version != nil
+                        let list = BrowserFileList(browser: browser, items: pagedList ? [] : items, copyRows: placeholders)
+                        if BrowserAttributeView.isNeeded(in: browser), !items.isEmpty {
+                            BrowserAttributeView(browser: browser, items: items)
+                                .id(browser.currentLocation)
+                        } else if browser.viewKind == .columns, browser.viewSource != nil {
+                            BrowserColumns(browser: browser, items: items, active: list)
+                                .id(ObjectIdentifier(browser))
+                        } else {
+                            // A spring-loaded preview replaces the displayed browser
+                            // while the pane's native drag source is still in use.
+                            // Keep the layout change observer alive when switching between
+                            // a native list and a grid. The grid owns its tab-specific state.
+                            list.id(pane.map(ObjectIdentifier.init) ?? ObjectIdentifier(browser))
+                        }
                     }
                 }
             }
@@ -317,20 +330,6 @@ struct BrowserView: View {
             Label { Text(title) } icon: {
                 Image(directoryAt: browser.currentLocation).fileIconSize(64)
             }
-        }
-    }
-
-    private func enrichItemsWithTagsIfNeeded(_ items: [BrowserItem]) -> [BrowserItem] {
-        guard let tags, browser.groupSpec.levels.contains(where: {
-            if case .tag = $0.key { return true }
-            return false
-        }) else { return items }
-        return items.map { item in
-            guard item.tagIDs == nil else { return item }
-            var copy = item
-            let names = tags.tags(for: item).map(\.name)
-            copy.tagIDs = names.isEmpty ? nil : names
-            return copy
         }
     }
 

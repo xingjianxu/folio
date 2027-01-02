@@ -27,9 +27,8 @@ struct BrowserAttributeView: View {
                 BrowserFileList(browser: browser, items: rows,
                                 attributes: live, attributeSelection: selection)
             } else {
-                let model = BrowserCalendar(items: rows, field: browser.calendarField ?? .modified,
-                                            session: live, project: project)
-                CalendarMonth(browser: browser, model: model, selection: selection, loading: loading, retry: retry)
+                CalendarMonth(browser: browser, items: rows, field: browser.calendarField ?? .modified,
+                              session: live, project: project, selection: selection, loading: loading, retry: retry)
                     .id(selection)
             }
         }
@@ -100,12 +99,17 @@ struct LiveResultAttributes<Content: View>: View {
 
 private struct CalendarMonth: View {
     let browser: BrowserState
-    let model: BrowserCalendar
+    let items: [BrowserItem]
+    let field: BrowserDateField
+    let session: AttributeSession?
+    let project: AttributeScope?
     let selection: LiveInspectorAttributes.Selection?
     let loading: Bool
     let retry: () -> Void
 
     @Environment(PaneLayout.self) private var layout: PaneLayout?
+    @Environment(\.timeZone) private var zone
+    @State private var modelCache = BrowserCalendar.Cache()
     @State private var month: Date?
     @State private var saving = false
     @State private var error: String?
@@ -118,12 +122,16 @@ private struct CalendarMonth: View {
         let location: CGPoint
     }
 
-    private var calendar: Calendar { model.calendar }
-    private var date: Date { month ?? browser.focusedID.flatMap(model.day) ?? Date() }
+    private func displayedDate(in model: BrowserCalendar) -> Date {
+        month ?? browser.focusedID.flatMap(model.day) ?? Date()
+    }
 
     var body: some View {
+        let model = modelCache.model(items: items, field: field, session: session, project: project, timeZone: zone)
+        let calendar = model.calendar
+        let date = displayedDate(in: model)
         VStack(spacing: 0) {
-            header
+            header(model, date: date)
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.callout).padding(4)
@@ -152,7 +160,7 @@ private struct CalendarMonth: View {
                                 ForEach(0..<7, id: \.self) { col in
                                     if let day = grid.day(row: row, column: col) {
                                         let current = calendar.isDate(day, equalTo: date, toGranularity: .month)
-                                        cell(day, current: current, grid: grid)
+                                        cell(day, current: current, grid: grid, model: model)
                                             .frame(width: grid.width, height: grid.height)
                                             .background(.quaternary.opacity(current ? 0 : 0.55))
                                             .overlay { border(day, grid: grid) }
@@ -160,7 +168,7 @@ private struct CalendarMonth: View {
                                 }
                             }
                         }
-                        unscheduled(grid: grid)
+                        unscheduled(grid: grid, model: model)
                             .frame(width: grid.size.width, height: Grid.footer)
                             .overlay { border(nil, grid: grid) }
                     }
@@ -175,14 +183,15 @@ private struct CalendarMonth: View {
                 }
             }
         }
-        .onChange(of: model.field) {
+        .onChange(of: field) {
             month = nil
             error = nil
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 6) {
+    private func header(_ model: BrowserCalendar, date: Date) -> some View {
+        let calendar = model.calendar
+        return HStack(spacing: 6) {
             Menu {
                 Button("修改时间") { browser.calendarField = .modified }
                 Button("创建时间") { browser.calendarField = .created }
@@ -204,18 +213,18 @@ private struct CalendarMonth: View {
                     .accessibilityIdentifier("calendarReadOnly")
             }
             Spacer(minLength: 0)
-            Button("上个月", systemImage: "chevron.left") { changeMonth(-1) }
+            Button("上个月", systemImage: "chevron.left") { changeMonth(-1, from: date, in: calendar) }
                 .labelStyle(.iconOnly).accessibilityIdentifier("calendarPrevious")
             Text(date.formatted(.dateTime.year().month(.wide).locale(calendar.locale ?? .current))).fontWeight(.medium)
                 .fixedSize().accessibilityIdentifier("calendarMonth")
-            Button("下个月", systemImage: "chevron.right") { changeMonth(1) }
+            Button("下个月", systemImage: "chevron.right") { changeMonth(1, from: date, in: calendar) }
                 .labelStyle(.iconOnly).accessibilityIdentifier("calendarNext")
             Button("今天") { month = Date() }
         }
         .controlSize(.small).padding(6).background(.bar)
     }
 
-    private func changeMonth(_ amount: Int) {
+    private func changeMonth(_ amount: Int, from date: Date, in calendar: Calendar) {
         month = calendar.date(byAdding: .month, value: amount, to: date)
     }
 
@@ -245,7 +254,8 @@ private struct CalendarMonth: View {
             .allowsHitTesting(false)
     }
 
-    private func cell(_ day: Date, current: Bool, grid: Grid) -> some View {
+    private func cell(_ day: Date, current: Bool, grid: Grid, model: BrowserCalendar) -> some View {
+        let calendar = model.calendar
         let rows = model.scheduled[day] ?? []
         let label = current ? String(calendar.component(.day, from: day)) : day.formatted(.dateTime.month(.defaultDigits).day())
         return VStack(spacing: 0) {
@@ -264,28 +274,28 @@ private struct CalendarMonth: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(rows) { item in card(item, day: day, grid: grid) }
+                        ForEach(rows) { item in card(item, day: day, grid: grid, model: model) }
                     }.padding(.horizontal, 2)
                 }
             }
         }
     }
 
-    private func unscheduled(grid: Grid) -> some View {
+    private func unscheduled(grid: Grid, model: BrowserCalendar) -> some View {
         HStack(spacing: 6) {
             Text("未排期 \(model.unscheduled.count)").font(.callout).foregroundStyle(.secondary)
                 .accessibilityIdentifier("calendarUnscheduled")
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 4) {
                     ForEach(model.unscheduled) { item in
-                        card(item, day: nil, grid: grid).frame(maxWidth: 150)
+                        card(item, day: nil, grid: grid, model: model).frame(maxWidth: 150)
                     }
                 }
             }
         }.padding(.horizontal, 8)
     }
 
-    @ViewBuilder private func card(_ item: BrowserItem, day: Date?, grid: Grid) -> some View {
+    @ViewBuilder private func card(_ item: BrowserItem, day: Date?, grid: Grid, model: BrowserCalendar) -> some View {
         let selected = browser.isSelected(item.id)
         let text = Text(verbatim: item.name).renamable(item, in: browser)
             .font(.caption).lineLimit(1).truncationMode(.middle).padding(.horizontal, 3).padding(.vertical, 2)
@@ -306,7 +316,7 @@ private struct CalendarMonth: View {
                 }
                 .onEnded { value in
                     guard grid.contains(value.location) else { return }
-                    move(drag?.card ?? card, item: item, to: grid.day(at: value.location))
+                    move(drag?.card ?? card, item: item, to: grid.day(at: value.location), model: model)
                 })
         } else {
             text
@@ -318,7 +328,7 @@ private struct CalendarMonth: View {
         browser.focusRow(item.id)
     }
 
-    private func move(_ card: BrowserCalendar.Card, item: BrowserItem, to day: Date?) {
+    private func move(_ card: BrowserCalendar.Card, item: BrowserItem, to day: Date?, model: BrowserCalendar) {
         guard !saving, day != model.day(of: item.id), let selection, !loading,
               let context = browser.localFiles?.context,
               selection.contextID == ObjectIdentifier(context),
@@ -327,7 +337,7 @@ private struct CalendarMonth: View {
         let location = browser.currentLocation
         saving = true
         error = nil
-        month = date
+        month = displayedDate(in: model)
         select(item)
         Task {
             defer { saving = false }

@@ -116,4 +116,58 @@ struct BrowserTimelineTests {
         let saved = try JSONEncoder().encode(browser.viewConfiguration)
         #expect(try JSONDecoder().decode(FileViewConfiguration.self, from: saved).timeline == settings)
     }
+
+    @Test func timelineCacheReusesModelAndGroupsAndHandlesEmptyAndExtremeDates() throws {
+        let session = AttributeSession(repository: repository)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        let cache = BrowserTimeline.Cache()
+
+        let empty = cache.model(items: [], field: .modified, session: session, project: nil, timeZone: utc)
+        #expect(empty.events.isEmpty && empty.missing.isEmpty)
+        #expect(cache.buildCount == 1)
+
+        let items = [item("past", at: .distantPast), item("future", at: .distantFuture)]
+        let model = cache.model(items: items, field: .modified, session: session, project: nil, timeZone: utc)
+        #expect(cache.buildCount == 2)
+        #expect(model.events.count == 2)
+
+        // Same buffer and equal copy reuse model.
+        _ = cache.model(items: items, field: .modified, session: session, project: nil, timeZone: utc)
+        _ = cache.model(items: Array(items), field: .modified, session: session, project: nil, timeZone: utc)
+        #expect(cache.buildCount == 2)
+
+        // Grouping cache hits on same axis and rebuilds on new axis without rebuilding model.
+        let axisA = try #require(model.axis(zoom: .all, anchor: nil))
+        let groups1 = cache.groups(in: axisA, model: model)
+        #expect(cache.groupsBuildCount == 1)
+        let groups2 = cache.groups(in: axisA, model: model)
+        #expect(cache.groupsBuildCount == 1)
+        #expect(groups1.count == groups2.count)
+
+        let axisB = try #require(model.axis(zoom: .year, anchor: .distantFuture))
+        _ = cache.groups(in: axisB, model: model)
+        #expect(cache.buildCount == 2)
+        #expect(cache.groupsBuildCount == 2)
+
+        // Field, timeZone, item mutation, and session revision invalidate model.
+        _ = cache.model(items: items, field: .created, session: session, project: nil, timeZone: utc)
+        #expect(cache.buildCount == 3)
+        _ = cache.model(items: items, field: .created, session: session, project: nil, timeZone: zone)
+        #expect(cache.buildCount == 4)
+        var renamed = items
+        renamed[0] = BrowserItem(id: items[0].id, name: "Changed.jpg", kind: .file, modifiedAt: items[0].modifiedAt)
+        _ = cache.model(items: renamed, field: .created, session: session, project: nil, timeZone: zone)
+        #expect(cache.buildCount == 5)
+        session.refreshSnapshot()
+        _ = cache.model(items: renamed, field: .created, session: session, project: nil, timeZone: zone)
+        #expect(cache.buildCount == 6)
+
+        // Invalid range strings land in missing without crashing.
+        repository.define(.init(id: "period", fieldKey: "dates", label: "周期", valueType: .range))
+        repository.seed(itemKey: "bad1", fieldKey: "dates", value: .range(start: "2027-02-29", end: "2027-03-01"))
+        repository.seed(itemKey: "bad2", fieldKey: "dates", value: .range(start: "not-a-date", end: "2027-03-01"))
+        let badModel = cache.model(items: [item("bad1"), item("bad2")], field: .attribute("period"),
+                                   session: session, project: nil, timeZone: utc)
+        #expect(badModel.events.isEmpty && badModel.missing.count == 2)
+    }
 }

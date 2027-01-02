@@ -91,14 +91,22 @@ extension BrowserDirectory {
 final class DirectoryListing: Observable {
     private let changes = ObservationRegistrar()
     private var value: BrowserDirectory?
+    private(set) var snapshotRevision: UInt64 = 0
 
     init(_ directory: BrowserDirectory? = nil) {
         value = directory
     }
 
+    var hasDirectory: Bool { value != nil }
     var location: BrowserLocation? { value?.location }
     var name: String? { value?.name }
     var warning: String? { value?.warning }
+    var collection: CollectionContents? { value?.collection }
+    var resource: FolioResource? { value?.resource }
+    var hiddenCount: Int { value?.hiddenCount ?? 0 }
+    var windowID: UUID? { value?.window?.id }
+    var initialRow: Int? { value?.window?.initialRow }
+    var cursor: FolioEventCursor? { value?.cursor }
     var locatedID: BrowserItem.ID? { value?.locatedID }
     var version: UInt64? { value?.window?.version }
     var total: Int? { value?.window?.total }
@@ -145,7 +153,10 @@ final class DirectoryListing: Observable {
         directory.items = window.items
         let changed = previous.symmetricDifference(window.blocks.keys)
         for start in changed { changes.willSet(self, keyPath: \.[block: start]) }
-        changes.withMutation(of: self, keyPath: \.snapshot) { value = directory }
+        changes.withMutation(of: self, keyPath: \.snapshot) {
+            value = directory
+            snapshotRevision &+= 1
+        }
         for start in changed { changes.didSet(self, keyPath: \.[block: start]) }
     }
 }

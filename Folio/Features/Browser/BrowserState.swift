@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-struct BrowserFilterOptions: Equatable {
+struct BrowserFilterOptions: Hashable {
     var syntax: FolioNameQuery.Syntax = .fuzzy
     var caseSensitive = false
     var multipleTerms = false
@@ -80,8 +80,56 @@ final class BrowserState {
         set { replaceDirectory(newValue) }
     }
 
+    @ObservationIgnored private var sortedItemsCache: (key: SortedItemsCacheKey, items: [BrowserItem])?
+    @ObservationIgnored private var matchesCache: (sortedItems: [BrowserItem], filterQuery: String, filterOptions: BrowserFilterOptions, items: [BrowserItem])?
+    @ObservationIgnored var groupedSnapshotCache: GroupedSnapshotCache?
+    @ObservationIgnored var tagEnrichedItemsCache: (source: [BrowserItem], tagRevision: Int, items: [BrowserItem])?
+    @ObservationIgnored var recentFilesSnapshotCache: (listingID: ObjectIdentifier, source: [BrowserItem], dayStart: Date, timeZone: TimeZone, snapshot: GroupedSnapshot)?
+    #if DEBUG
+    @ObservationIgnored var sortedItemsComputeCount = 0
+    @ObservationIgnored var groupedSnapshotComputeCount = 0
+    #endif
+
+    private struct SortedItemsCacheKey: Equatable {
+        let listingID: ObjectIdentifier
+        let snapshotRevision: UInt64
+        let sortSpec: SortSpec
+        let showsHiddenItems: Bool
+        let tagFilterKeys: Set<String>?
+        let presentedKind: FileViewKind
+        let isArchiveListing: Bool
+        let sortsItemsLocally: Bool
+    }
+
+    struct GroupedSnapshotCache {
+        let listingID: ObjectIdentifier
+        let snapshotRevision: UInt64
+        let groupSpec: GroupSpec
+        let sortSpec: SortSpec
+        let sortsItemsLocally: Bool
+        let outlineActive: Bool
+        let sourceItems: [BrowserItem]
+        let snapshot: GroupedSnapshot
+        var visibleRowsCache: (collapsed: Set<GroupPath>, rows: [GroupedBrowserRow])?
+    }
+
+    /// Compares COW buffer identity. Only call while `rhs` is retained by a cache
+    /// to avoid address reuse (ABA).
+    static func hasSameArrayStorage(_ lhs: [BrowserItem], _ rhs: [BrowserItem]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        guard !lhs.isEmpty else { return true }
+        return lhs.withUnsafeBufferPointer { a in
+            rhs.withUnsafeBufferPointer { b in a.baseAddress == b.baseAddress }
+        }
+    }
+
     private func replaceDirectory(_ next: BrowserDirectory?, pins: [Int: BrowserItem] = [:]) {
         prefetchQueue.reset()
+        sortedItemsCache = nil
+        matchesCache = nil
+        groupedSnapshotCache = nil
+        tagEnrichedItemsCache = nil
+        recentFilesSnapshotCache = nil
         let previous = listing.location
         listing = DirectoryListing(next)
         if previous != next?.location {
@@ -202,6 +250,7 @@ final class BrowserState {
     }
     private(set) var filterError: String?
     private var tagFilterKeys: Set<String>?
+    var currentTagFilterKeys: Set<String>? { tagFilterKeys }
     var filterOptions = BrowserFilterOptions() {
         didSet {
             if isLive, !filterQuery.isEmpty, oldValue != filterOptions {
@@ -216,7 +265,7 @@ final class BrowserState {
 
     // Sidebar layout can precede the pane's initial applyVisibility and first read.
     func sidebarShowsHidden(using settings: VisibilitySettings) -> Bool {
-        if directory != nil { return showsHiddenItems }
+        if listing.hasDirectory { return showsHiddenItems }
         if restoring == nil, flatOptions == nil, visibility.showHidden != settings.showHidden {
             return settings.showHidden
         }
@@ -439,19 +488,65 @@ final class BrowserState {
     }
 
     var sortedItems: [BrowserItem] {
+        let currentListing = listing
+        let local = sortsItemsLocally
+        let spec = itemSortSpec
+        let hidden = showsHiddenItems
+        let tags = tagFilterKeys
+        let kind = presentedKind
+        let archive = isArchiveListing
         if isLive {
-            guard let directory else { return [] }
-            guard sortsItemsLocally else { return directory.items }
-            if isArchiveListing {
-                return itemSortSpec.apply(to: showsHiddenItems ? directory.items : directory.items.filter { !$0.isHidden })
+            guard let directory = currentListing.snapshot else { return [] }
+            guard local else { return directory.items }
+            let key = SortedItemsCacheKey(
+                listingID: ObjectIdentifier(currentListing),
+                snapshotRevision: currentListing.snapshotRevision,
+                sortSpec: spec,
+                showsHiddenItems: hidden,
+                tagFilterKeys: tags,
+                presentedKind: kind,
+                isArchiveListing: archive,
+                sortsItemsLocally: local
+            )
+            if let cached = sortedItemsCache, cached.key == key {
+                return cached.items
             }
-            return itemSortSpec.apply(to: directory.items, manualOrder: manualOrder)
+            let result: [BrowserItem]
+            if archive {
+                result = spec.apply(to: hidden ? directory.items : directory.items.filter { !$0.isHidden })
+            } else {
+                result = spec.apply(to: directory.items, manualOrder: manualOrder)
+            }
+            #if DEBUG
+            sortedItemsComputeCount += 1
+            #endif
+            sortedItemsCache = (key, result)
+            return result
         }
-        let items = directory?.items ?? []
-        let filtered = showsHiddenItems && tagFilterKeys == nil ? items : items.filter {
-            (showsHiddenItems || !$0.isHidden) && matchesTag($0)
+        guard let directory = currentListing.snapshot else { return [] }
+        let key = SortedItemsCacheKey(
+            listingID: ObjectIdentifier(currentListing),
+            snapshotRevision: currentListing.snapshotRevision,
+            sortSpec: spec,
+            showsHiddenItems: hidden,
+            tagFilterKeys: tags,
+            presentedKind: kind,
+            isArchiveListing: archive,
+            sortsItemsLocally: local
+        )
+        if let cached = sortedItemsCache, cached.key == key {
+            return cached.items
         }
-        return itemSortSpec.apply(to: filtered)
+        let items = directory.items
+        let filtered = hidden && tags == nil ? items : items.filter {
+            (hidden || !$0.isHidden) && matchesTag($0)
+        }
+        let result = spec.apply(to: filtered)
+        #if DEBUG
+        sortedItemsComputeCount += 1
+        #endif
+        sortedItemsCache = (key, result)
+        return result
     }
 
     // A collection's manual direction must not leak into the first directory page.
@@ -471,7 +566,7 @@ final class BrowserState {
 
     var hiddenCount: Int {
         if isArchiveListing { return directory?.items.count(where: \.isHidden) ?? 0 }
-        guard !isLive else { return directory?.hiddenCount ?? 0 }
+        guard !isLive else { return listing.hiddenCount }
         return directory?.items.filter {
             $0.isHidden && matchesTag($0) && (isQuickFind || matchRanges(for: $0) != nil)
         }.count ?? 0
@@ -520,7 +615,20 @@ final class BrowserState {
     }
 
     private var matches: [BrowserItem] {
-        sortedItems.filter { matchRanges(for: $0) != nil }
+        let sorted = sortedItems
+        let query = filterQuery
+        let options = filterOptions
+        if !isLive, let cached = matchesCache,
+           Self.hasSameArrayStorage(sorted, cached.sortedItems),
+           cached.filterQuery == query,
+           cached.filterOptions == options {
+            return cached.items
+        }
+        let result = sorted.filter { matchRanges(for: $0) != nil }
+        if !isLive {
+            matchesCache = (sorted, query, options, result)
+        }
+        return result
     }
 
     var matchCount: Int { listing.total ?? matches.count }
@@ -1486,7 +1594,7 @@ extension BrowserState {
     }
 
     var tabTitle: String? {
-        directory?.name ?? (restoring?.location ?? startingLocation).map {
+        listing.name ?? (restoring?.location ?? startingLocation).map {
             if $0.isRecentFiles { return "最近使用" }
             return BreadcrumbPath(location: $0).components.last?.displayName ?? "位置不可用"
         }
@@ -1571,7 +1679,7 @@ extension BrowserState {
 extension BrowserState {
     var canShowFlat: Bool {
         client is any FlatDirectoryClient && currentLocation?.fileLocation?.address.local.kind == .directory
-            && directory?.resource != nil && requestID == nil && failedRequest == nil
+            && listing.resource != nil && requestID == nil && failedRequest == nil
     }
 
     func showFlat(_ options: FlatOptions) {
