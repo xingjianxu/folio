@@ -50,7 +50,7 @@ final class JobStatusUITests: XCTestCase {
             capturePanel(app, "手动等待及高优先级", task: "T146")
             manual.click()
             XCTAssertTrue(app.staticTexts["queueRate." + id].waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertTrue(waitForState("执行中", in: phase))
+            XCTAssertTrue(waitForState("进行中", in: state))
             XCTAssertTrue(app.descendants(matching: .any)["queueCurve." + id].waitForExistence(timeout: 4))
             capturePanel(app, "任务限速及剩余时间", task: "T146")
             XCTAssertTrue(waitForState("已完成", in: state), app.debugDescription)
@@ -167,6 +167,25 @@ final class JobStatusUITests: XCTestCase {
             window.buttons["jobStatus"].click()
             XCTAssertEqual(window.jobDock.checkBoxes["jobsHideCompleted"].value as? Int, 0)
             XCTAssertFalse(state.exists)
+        }
+    }
+
+    func testRemovesAnEndedJobFromTheDockWithoutConfirmation() throws {
+        try withWaitingCopy { app, fixture, state in
+            let window = app.windows.firstMatch
+            let id = String(state.identifier.dropFirst("jobState.".count))
+            let remove = window.jobDock.buttons["removeJobHistory." + id]
+            XCTAssertFalse(remove.exists)
+            window.showJobHistory()
+            app.buttons["keepBoth.0"].click()
+            XCTAssertTrue(waitForState("已完成", in: state))
+            XCTAssertTrue(remove.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            remove.click()
+            XCTAssertTrue(state.waitForNonExistence(timeout: 5), window.jobDock.debugDescription)
+            XCTAssertTrue(window.jobDock.staticTexts["暂无后台任务"].exists)
+            XCTAssertTrue(FileManager.default.fileExists(
+                atPath: fixture.directory.appending(path: "Archive/Draft 2.txt").path
+            ))
         }
     }
 

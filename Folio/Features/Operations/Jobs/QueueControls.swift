@@ -120,69 +120,136 @@ struct JobScheduling: View {
     let row: FolioQueueEntry
     let paused: Bool
 
+    var compact = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Menu {
-                    Button("立即执行") { change(.priority(.immediate)) }
-                    Divider()
-                    Button("上移") { if let previous { change(.swap(previous)) } }
-                        .disabled(previous == nil)
-                    Button("下移") { if let next { change(.swap(next)) } }
-                        .disabled(next == nil)
-                    Divider()
-                    ForEach([FolioQueuePriority.high, .normal, .background], id: \.self) { level in
-                        Button(level.title) { change(.priority(level)) }
+        Group {
+            if compact {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) { priority; rate(showCurve: true) }
+                    HStack(spacing: 7) { priority; rate(showCurve: false) }
+                    HStack(spacing: 7) { priority; remainingTime }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        priority
+                        if !paused { phase }
                     }
-                    Divider()
-                    LimitMenu(title: "任务限速", limit: row.jobLimit) { change(.jobLimit($0)) }
-                } label: {
-                    Text(row.priority.title)
+                    rate(showCurve: true)
+                    limits
                 }
-                .fixedSize()
-                .menuStyle(.borderlessButton)
-                .accessibilityIdentifier("queueJob.\(row.jobID)")
-                .help("调整同级排队顺序、优先级和任务限速")
-                .disabled(queue.editing || queue.readError != nil)
-                if !paused {
-                    Text(row.phaseTitle)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("queuePhase.\(row.jobID)")
-                }
-            }
-            if row.jobLimit > 0 {
-                Text("任务限速 \(row.jobLimit.jobSize)/s").foregroundStyle(.secondary)
-            }
-            if !paused, row.phase == .executing, let values = queue.rates[row.jobID]?.values,
-               let speed = values.last, row.bytesDone > 0 {
-                HStack {
-                    Text("\(UInt64(min(speed, Double(Int64.max))).jobSize)/s")
-                        .monospacedDigit()
-                        .accessibilityIdentifier("queueRate.\(row.jobID)")
-                    if row.hasRemainingSeconds {
-                        Text("约剩 \(Duration.seconds(Double(row.remainingSeconds)).formatted(.time(pattern: .hourMinuteSecond)))")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if values.count > 1 {
-                    RateCurve(values: values)
-                        .stroke(Color.accentColor, lineWidth: 1.5)
-                        .frame(height: 26)
-                        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 4))
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("传输速率曲线")
-                        .accessibilityIdentifier("queueCurve.\(row.jobID)")
-                        .help("最近 \(values.count) 次采样，按实际执行时间计算")
-                }
-            }
-            if row.hasRemainingBytes && row.remainingBytes > 0 {
-                let available = row.hasAvailableBytes ? " · 可用约 \(row.availableBytes.jobSize)" : ""
-                Text("还需约 \(row.remainingBytes.jobSize)\(available)")
-                    .foregroundStyle(.secondary)
             }
         }
         .font(.footnote)
         .controlSize(.small)
+    }
+
+    private var priority: some View {
+        Menu {
+            Button("立即执行") { change(.priority(.immediate)) }
+            Divider()
+            Button("上移") { if let previous { change(.swap(previous)) } }
+                .disabled(previous == nil)
+            Button("下移") { if let next { change(.swap(next)) } }
+                .disabled(next == nil)
+            Divider()
+            ForEach([FolioQueuePriority.high, .normal, .background], id: \.self) { level in
+                Button(level.title) { change(.priority(level)) }
+            }
+            Divider()
+            LimitMenu(title: "任务限速", limit: row.jobLimit) { change(.jobLimit($0)) }
+        } label: {
+            Text(row.priority.title)
+        }
+        .fixedSize()
+        .menuStyle(.borderlessButton)
+        .accessibilityIdentifier("queueJob.\(row.jobID)")
+        .help("调整同级排队顺序、优先级和任务限速")
+        .disabled(queue.editing || queue.readError != nil)
+    }
+
+    var phase: some View {
+        Text(row.phaseTitle)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("queuePhase.\(row.jobID)")
+    }
+
+    @ViewBuilder var limits: some View {
+        if row.jobLimit > 0 {
+            Text("任务限速 \(row.jobLimit.jobSize)/s").foregroundStyle(.secondary)
+        }
+        if row.hasRemainingBytes && row.remainingBytes > 0 {
+            let available = row.hasAvailableBytes ? " · 可用约 \(row.availableBytes.jobSize)" : ""
+            Text("还需约 \(row.remainingBytes.jobSize)\(available)")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder var speedDetails: some View {
+        let values = rates
+        if let speed = values.last {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("传输速度 \(speedText(speed))").monospacedDigit()
+                if values.count > 1 {
+                    curve(values, height: 26)
+                        .accessibilityIdentifier("queueDetailsCurve.\(row.jobID)")
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private var rates: [Double] {
+        guard !paused, row.phase == .executing, row.bytesDone > 0 else { return [] }
+        return queue.rates[row.jobID]?.values ?? []
+    }
+
+    @ViewBuilder private var remainingTime: some View {
+        if !rates.isEmpty && row.hasRemainingSeconds {
+            Text("约剩 \(Duration.seconds(Double(row.remainingSeconds)).formatted(.time(pattern: .hourMinuteSecond)))")
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+    }
+
+    @ViewBuilder private func rate(showCurve: Bool) -> some View {
+        let values = rates
+        if let speed = values.last {
+            let labels = HStack(spacing: 7) {
+                Text(speedText(speed))
+                    .monospacedDigit()
+                    .accessibilityIdentifier("queueRate.\(row.jobID)")
+                if compact && showCurve && values.count > 1 {
+                    curve(values, height: 14).frame(width: 46)
+                        .accessibilityIdentifier("queueCurve.\(row.jobID)")
+                }
+                remainingTime
+            }
+            if compact {
+                labels.fixedSize()
+            } else {
+                labels
+                if values.count > 1 {
+                    curve(values, height: 26).accessibilityIdentifier("queueCurve.\(row.jobID)")
+                }
+            }
+        }
+    }
+
+    private func speedText(_ speed: Double) -> String {
+        "\(UInt64(min(speed, Double(Int64.max))).jobSize)/s"
+    }
+
+    private func curve(_ values: [Double], height: CGFloat) -> some View {
+        RateCurve(values: values)
+            .stroke(Color.accentColor, lineWidth: 1.5)
+            .frame(height: height)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 4))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("传输速率曲线")
+            .help("最近 \(values.count) 次采样，按实际执行时间计算")
     }
 
     private var neighbors: [String] {

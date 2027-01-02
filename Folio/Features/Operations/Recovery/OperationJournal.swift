@@ -109,6 +109,7 @@ struct OperationPreferences: Codable {
         let active: Set<String>
     }
     var clearedHistory: ClearedHistory?
+    var removedJobIDs: Set<String>?
     var policies: [String: UInt64] = [:]
     var suggestions: [String: FolioConflictChoice] = [:]
     var parallelism: UInt32 = 0

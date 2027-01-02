@@ -183,7 +183,14 @@ final class FileOperations {
     }
 
     func clearJobHistory() async throws {
-        let cleared = try await ready.clearJobHistory()
+        updateClearedHistory(try await ready.clearJobHistory())
+    }
+
+    func removeJobHistory(_ summary: FolioJobSummary) async throws {
+        updateClearedHistory(try await ready.removeJobHistory(summary))
+    }
+
+    private func updateClearedHistory(_ cleared: Set<String>) {
         // Concurrent windows can resume out of order. The cleared set only grows.
         if cleared.count >= (clearedJobIDs?.count ?? 0) { clearedJobIDs = cleared }
     }

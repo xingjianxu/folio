@@ -38,6 +38,19 @@ final class JobMonitor {
         }
     }
 
+    func removeHistory(_ job: FolioJobSnapshot) async {
+        let id = job.summary.jobID
+        guard !job.isActive, let source, !resolving.contains(id) else { return }
+        resolving.insert(id)
+        defer { if self.source === source { resolving.remove(id) } }
+        errorMessage = nil
+        do {
+            try await source.actions.removeJobHistory(job.summary)
+        } catch {
+            if self.source === source { errorMessage = error.localizedDescription }
+        }
+    }
+
     func disconnect() {
         subscriptionGeneration += 1
         queue.bind(nil)
@@ -146,9 +159,11 @@ final class JobMonitor {
         }
         jobs.insert(job, at: min(position, jobs.endIndex))
         if !job.isTracking && jobs.count > recentLimit {
+            let cleared = source?.actions.clearedJobIDs ?? []
             var finished = 0
             jobs.removeAll { job in
                 if job.isActive { return false }
+                if cleared.contains(job.summary.jobID) { return true }
                 finished += 1
                 return finished > recentLimit
             }
