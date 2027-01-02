@@ -275,7 +275,7 @@ private struct SidebarMountActionIcon: View {
                 .rotationEffect(.degrees(action.rotationDegrees))
             if action.showsSlash {
                 PlugSlashShape(inset: boxSize * 0.14)
-                    .stroke(style: StrokeStyle(lineWidth: 2.75, lineCap: .round))
+                    .stroke(.black, style: StrokeStyle(lineWidth: 2.75, lineCap: .round))
                     .blendMode(.destinationOut)
             }
         }
