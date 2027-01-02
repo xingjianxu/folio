@@ -109,7 +109,8 @@ final class NetworkMounts {
 
     private func checkEditable(_ spec: NetworkConnection) throws {
         refresh()
-        guard settings.active.id == spec.profile, !busy(spec.id), mounted[spec.id] == nil else { throw MountFailure.busy }
+        guard settings.active.id == spec.profile, !busy(spec.id) else { throw MountFailure.busy }
+        guard mounted[spec.id] == nil else { throw MountFailure("请先卸载网络卷，再修改或删除连接。") }
         if let old = catalog.records.first(where: { $0.id == spec.id })?.connection {
             guard old.profile == spec.profile else { throw MountFailure.offline }
             if old.kind == .ftp && FileManager.default.fileExists(atPath: FTPControl(old).directory) {
@@ -118,13 +119,22 @@ final class NetworkMounts {
         }
     }
 
+    private func checkName(_ spec: NetworkConnection) throws {
+        if spec.kind != .smb {
+            guard NetworkConnection.isMountName(spec.name), spec.name.range(of: ",", options: .literal) == nil
+            else { throw MountFailure("连接名不能作为挂载目录名称。请修改连接名。") }
+        }
+        let duplicate = catalog.records.contains {
+            $0.id != spec.id && $0.connection.name.caseInsensitiveCompare(spec.name) == .orderedSame
+        }
+        if duplicate { throw MountFailure("已有同名连接。请使用唯一的连接名。") }
+    }
+
     @discardableResult
     func save(_ draft: NetworkConnection, password: String?) async throws -> NetworkConnection {
         var spec = try draft.validated()
         try checkEditable(spec)
-        guard !connections.contains(where: { $0.id != spec.id && $0.name == spec.name }) else {
-            throw MountFailure("当前配置方案中已有同名连接。")
-        }
+        try checkName(spec)
         try settings.persistProfile()
         let previous = catalog.records.first { $0.id == spec.id }
         let old = previous?.connection
@@ -143,9 +153,7 @@ final class NetworkMounts {
         }
         do {
             guard settings.active.id == spec.profile else { throw MountFailure.offline }
-            guard !connections.contains(where: { $0.id != spec.id && $0.name == spec.name }) else {
-                throw MountFailure("当前配置方案中已有同名连接。")
-            }
+            try checkName(spec)
             try catalog.update(spec.id, to: .init(connection: spec))
             if let old, old.usesPassword, old.account != spec.account {
                 do { try await secrets.remove(old.account) }
@@ -207,12 +215,16 @@ final class NetworkMounts {
         tasks[spec.id] = Task { [weak target] in
             defer { tasks[spec.id] = nil }
             do {
+                try checkName(spec)
                 if spec.kind != .smb && provider is SystemMountProvider {
                     _ = try tools.executable(for: spec.kind)
                 }
                 let password = try await credentials(spec)
                 try Task.checkCancellation()
                 guard connections.contains(spec) else { throw CancellationError() }
+                if spec.kind != .smb && volumes()[spec.mountPath] != nil {
+                    throw MountFailure("此路径已有其他挂载。")
+                }
                 let paths = try await provider.mount(spec, password: password)
                 let current = volumes()
                 let receipts = paths.compactMap { current[$0] }.filter { volume in
@@ -301,16 +313,16 @@ final class NetworkMounts {
     func monitor() async {
         while !Task.isCancelled {
             if !catalog.records.isEmpty { refresh() }
-            for spec in catalog.records.map(\.connection) where spec.kind == .ftp && !busy(spec.id) {
+            for record in catalog.records where record.connection.kind == .ftp && !busy(record.id) {
+                let spec = record.connection
                 let ftp = FTPControl(spec)
                 guard mounted[spec.id] != nil || FileManager.default.fileExists(atPath: ftp.directory) else { continue }
                 if mounted[spec.id] == nil {
-                    guard volumes()[spec.mountPath] == nil else { continue }
                     saving.insert(spec.id)
                     let retired = await Task.detached { ftp.retireIfUnused() }.value
                     saving.remove(spec.id)
                     if retired {
-                        rmdir(spec.mountPath)
+                        if let receipt = record.receipt, volumes()[receipt.path] == nil { rmdir(receipt.path) }
                         queues[spec.id] = nil
                     } else { messages[spec.id] = MountFailure.pending.message }
                 } else {

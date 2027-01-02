@@ -157,7 +157,9 @@ struct CommandNavigationTests {
             let ctx = try context(browser)
             let space = try #require(ctx.window?.session.space.id)
             var folder = try #require(browser.directory?.resource)
-            let offline = NetworkConnection.mountRoot.appending(path: UUID().uuidString)
+            let connection = NetworkConnection(profile: UUID(), name: UUID().uuidString, kind: .sftp, host: "dev")
+            let offline = URL(filePath: connection.mountPath, directoryHint: .isDirectory)
+            NetworkVolumes.register(.init(connection: connection, volume: .init(path: offline.path, identity: "offline")))
             folder.address.local.path = LocalFiles.path(of: offline)
             browser.localFiles?.context.directoryHistory.record(folder, in: space)
             var called = false

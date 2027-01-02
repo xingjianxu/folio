@@ -8,14 +8,34 @@ struct VolumeReceipt: Codable, Equatable {
     let path: String
     let identity: String
     var valid: Bool {
-        if path.hasPrefix(NetworkConnection.mountRoot.path + "/") {
-            return UUID(uuidString: String(path.dropFirst(NetworkConnection.mountRoot.path.count + 1))) != nil
-        }
-        return path.hasPrefix("/Volumes/") && path.count > 9 &&
-            !path.dropFirst(9).contains("/") && ![".", ".."].contains(String(path.dropFirst(9)))
+        guard let root = Self.rootPrefix(for: path) else { return false }
+        return NetworkConnection.isMountName(String(decoding: path.utf8.dropFirst(root.utf8.count), as: UTF8.self))
     }
     var url: URL { URL(filePath: path, directoryHint: .isDirectory) }
-    func contains(_ candidate: String) -> Bool { candidate == path || candidate.hasPrefix(path + "/") }
+    func contains(_ candidate: String) -> Bool {
+        candidate == path || Self.relativePath(candidate, under: path) != nil
+    }
+
+    static func relativePath(_ candidate: String, under root: String) -> String? {
+        let separator = UInt8(ascii: "/")
+        let rootParts = root.utf8.split(separator: separator, omittingEmptySubsequences: false)
+        let parts = candidate.utf8.split(separator: separator, maxSplits: rootParts.count, omittingEmptySubsequences: false)
+        // Compare complete components as strings so equivalent Unicode spellings still refer to the same mount.
+        guard parts.count == rootParts.count + 1, let relative = parts.last,
+              zip(rootParts, parts).allSatisfy({ String(decoding: $0.0, as: UTF8.self) == String(decoding: $0.1, as: UTF8.self) })
+        else { return nil }
+        return String(decoding: relative, as: UTF8.self)
+    }
+
+    private static let folioPrefix = NetworkConnection.mountRoot.path + "/"
+    private static let systemPrefix = "/Volumes/"
+
+    static func rootPrefix(for path: String) -> String? {
+        // A name can start with a combining mark. Match the filesystem separator by byte.
+        if path.utf8.starts(with: folioPrefix.utf8) { return folioPrefix }
+        if path.utf8.starts(with: systemPrefix.utf8) { return systemPrefix }
+        return nil
+    }
 
     private static let boot: String = {
         var id = [CChar](repeating: 0, count: 64)
@@ -34,7 +54,7 @@ struct VolumeReceipt: Codable, Equatable {
             let path = withUnsafeBytes(of: &volume.f_mntonname) {
                 String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)
             }
-            guard path.hasPrefix("/Volumes/") || path.hasPrefix(NetworkConnection.mountRoot.path + "/") else { continue }
+            guard rootPrefix(for: path) != nil else { continue }
             let id = volume.f_fsid.val
             let kind = withUnsafeBytes(of: &volume.f_fstypename) {
                 String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)
@@ -82,13 +102,6 @@ enum NetworkVolumes {
         }
     }
 
-    static func reserved(_ url: URL) -> Bool {
-        let prefix = NetworkConnection.mountRoot.path + "/"
-        guard url.path.hasPrefix(prefix) else { return false }
-        let name = url.path.dropFirst(prefix.count).prefix(while: { $0 != "/" })
-        return UUID(uuidString: String(name)) != nil
-    }
-
     private static let mountPrefix = Data((NetworkConnection.mountRoot.path + "/").utf8)
 
     static func ftpVolume(for path: Data) -> VolumeReceipt? {
@@ -100,18 +113,15 @@ enum NetworkVolumes {
     static func known(_ url: URL) -> Entry? { known(url.path) }
 
     private static func known(_ path: String) -> Entry? {
-        let prefix = path.hasPrefix("/Volumes/") ? "/Volumes/" : NetworkConnection.mountRoot.path + "/"
-        guard path.hasPrefix(prefix) else { return nil }
-        let root = prefix + path.dropFirst(prefix.count).prefix(while: { $0 != "/" })
+        guard let prefix = VolumeReceipt.rootPrefix(for: path) else { return nil }
+        let name = path.utf8.dropFirst(prefix.utf8.count).prefix(while: { $0 != UInt8(ascii: "/") })
+        let root = prefix + String(decoding: name, as: UTF8.self)
         return entries.withLock { $0[root] }
     }
 
     @discardableResult
     static func check(_ url: URL, writing: Bool = false) throws -> Entry? {
-        guard let entry = known(url) else {
-            if reserved(url) { throw MountFailure.offline }
-            return nil
-        }
+        guard let entry = known(url) else { return nil }
         guard VolumeReceipt.current()[entry.volume.path] == entry.volume else { throw MountFailure.offline }
         if writing && entry.connection.readOnly { throw MountFailure("该网络卷以只读方式连接。") }
         return entry
