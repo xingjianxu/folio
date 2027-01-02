@@ -72,6 +72,50 @@ final class ArchiveReader {
     let encodingChoice: ArchiveEncoding
     private var index: UInt32 = 0
     private var compressedTar = false
+    private var hidesPackedSize: Bool { compressedTar || format == "ISO" || format == "UDF" }
+
+    private static func isUSTAR(_ fd: Int32, fileSize: UInt64) -> Bool {
+        guard fileSize >= 262 else { return false }
+        var magic = [UInt8](repeating: 0, count: 5)
+        return pread(fd, &magic, 5, 257) == 5 && magic == [0x75, 0x73, 0x74, 0x61, 0x72]
+    }
+
+    /// Scans the ECMA-119 / ECMA-167 Volume Recognition Sequence starting at 0x8000.
+    private static func detectDiscImage(_ fd: Int32, fileSize: UInt64) -> (iso: Bool, udf: Bool) {
+        let start: UInt64 = 0x8000
+        let sector: UInt64 = 2048
+        guard fileSize >= start + sector, !isUSTAR(fd, fileSize: fileSize) else { return (false, false) }
+        let cd001: [UInt8] = [0x43, 0x44, 0x30, 0x30, 0x31]
+        let bea01: [UInt8] = [0x42, 0x45, 0x41, 0x30, 0x31]
+        let nsr02: [UInt8] = [0x4E, 0x53, 0x52, 0x30, 0x32]
+        let nsr03: [UInt8] = [0x4E, 0x53, 0x52, 0x30, 0x33]
+        let tea01: [UInt8] = [0x54, 0x45, 0x41, 0x30, 0x31]
+        let boot2: [UInt8] = [0x42, 0x4F, 0x4F, 0x54, 0x32]
+        var hasISO = false
+        var hasUDF = false
+        var zeroRun = 0
+        var header = [UInt8](repeating: 0, count: 7)
+        for step in 0..<32 {
+            let offset = start + UInt64(step) * sector
+            guard offset + 7 <= fileSize, pread(fd, &header, 7, off_t(offset)) == 7 else { break }
+            let identifier = Array(header[1..<6])
+            if identifier == cd001 && (header[6] == 1 || header[6] == 2) {
+                hasISO = true
+                zeroRun = 0
+            } else if header[0] == 0 && header[6] == 1 && (identifier == bea01 || identifier == nsr02 || identifier == nsr03) {
+                hasUDF = true
+                zeroRun = 0
+            } else if header[0] == 0 && header[6] == 1 && (identifier == tea01 || identifier == boot2) {
+                zeroRun = 0
+            } else if (hasISO || hasUDF) && header.allSatisfy({ $0 == 0 }) && zeroRun < 2 {
+                zeroRun += 1
+            } else {
+                break
+            }
+            if hasISO && hasUDF { break }
+        }
+        return (hasISO, hasUDF)
+    }
 
     init(_ url: URL, password: String = "", encoding choice: ArchiveEncoding = .automatic,
          scratchLimit: UInt64 = .max) throws {
@@ -82,16 +126,14 @@ final class ArchiveReader {
         var signature = [UInt8](repeating: 0, count: 8)
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               pread(fd, &signature, 8, 0) == 8 else { throw Self.invalid }
-        let id: UInt8
+        let candidates: [(id: UInt8, name: String)]
         if signature.starts(with: [0x50, 0x4b, 3, 4]) || signature.starts(with: [0x50, 0x4b, 5, 6]) ||
-            signature.starts(with: [0x50, 0x4b, 7, 8]) { id = 1; format = "ZIP" }
-        else if signature.starts(with: [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]) { id = 7; format = "7z" }
+            signature.starts(with: [0x50, 0x4b, 7, 8]) { candidates = [(1, "ZIP")] }
+        else if signature.starts(with: [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]) { candidates = [(7, "7z")] }
         else if signature.starts(with: [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07]) {
-            id = signature[6] == 1 ? 0xcc : 3
-            format = id == 3 ? "RAR" : "RAR5"
+            let rarID: UInt8 = signature[6] == 1 ? 0xcc : 3
+            candidates = [(rarID, rarID == 3 ? "RAR" : "RAR5")]
         } else {
-            id = 0xee
-            format = "TAR"
             let filter: UInt8?
             if signature.starts(with: [0x1f, 0x8b]) { filter = 0xef }
             else if signature.starts(with: [0x42, 0x5a, 0x68]) { filter = 2 }
@@ -103,23 +145,62 @@ final class ArchiveReader {
                 let temp = try archiveScratch()
                 try Self.unwrap(input, filter: filter, into: temp, limit: scratchLimit)
                 input = temp
+                candidates = [(0xee, "TAR")]
+            } else {
+                let disc = Self.detectDiscImage(fd, fileSize: UInt64(max(0, info.st_size)))
+                if disc.udf && disc.iso {
+                    // Hybrid discs often store only a README stub in ISO 9660; prefer UDF and fall back to ISO.
+                    candidates = [(0xe0, "UDF"), (0xe7, "ISO")]
+                } else if disc.udf {
+                    candidates = [(0xe0, "UDF")]
+                } else if disc.iso {
+                    candidates = [(0xe7, "ISO")]
+                } else {
+                    candidates = [(0xee, "TAR")]
+                }
             }
         }
 
         file = input
-        var protected = false
-        guard let archive = fa_open(input.fileDescriptor, id, password, cancelled, &protected) else {
+        var opened: (handle: OpaquePointer, id: UInt8, name: String, protected: Bool)?
+        var requestedPassword = false
+        for candidate in candidates {
+            var protected = false
+            guard let archive = fa_open(input.fileDescriptor, candidate.id, password, cancelled, &protected) else {
+                try Task.checkCancellation()
+                if protected { requestedPassword = true }
+                continue
+            }
+            if candidate.id == 0xe0, candidates.count > 1, fa_count(archive) == 0 {
+                var fallbackProtected = false
+                if let fallback = fa_open(input.fileDescriptor, 0xe7, password, cancelled, &fallbackProtected) {
+                    if fa_count(fallback) > 0 {
+                        fa_close(archive)
+                        opened = (fallback, 0xe7, "ISO", fallbackProtected)
+                        break
+                    }
+                    fa_close(fallback)
+                } else if Task.isCancelled {
+                    fa_close(archive)
+                    throw CancellationError()
+                }
+            }
+            opened = (archive, candidate.id, candidate.name, protected)
+            break
+        }
+        guard let opened else {
             try Task.checkCancellation()
-            if protected { throw PasswordRequired() }
+            if requestedPassword { throw PasswordRequired() }
             throw Self.invalid
         }
-        handle = archive
-        headerEncrypted = protected
+        handle = opened.handle
+        format = opened.name
+        headerEncrypted = opened.protected
         encodingChoice = choice
         let automatic = choice == .automatic
         do {
-            encoding = try automatic && id == 1 ? Self.detect(archive) : (automatic ? .utf8 : choice)
-        } catch { fa_close(archive); throw error }
+            encoding = try automatic && opened.id == 1 ? Self.detect(opened.handle) : (automatic ? .utf8 : choice)
+        } catch { fa_close(opened.handle); throw error }
     }
 
     deinit { fa_close(handle) }
@@ -172,7 +253,7 @@ final class ArchiveReader {
                   !(path.utf8.dropFirst().first == 58 && path.first?.isASCII == true && path.first?.isLetter == true) else { throw Self.invalid }
             return Entry(index: current, path: path, directory: item.directory, readable: !item.directory && !item.unsafeType,
                          locked: item.encrypted, size: item.size,
-                         packed: compressedTar || item.packed == .max ? nil : item.packed,
+                         packed: hidesPackedSize || item.packed == .max ? nil : item.packed,
                          block: item.block == .max ? nil : item.block,
                          modifiedUnixMillis: item.modifiedUnixMillis == .min ? nil : item.modifiedUnixMillis)
         }

@@ -43,7 +43,7 @@ struct ArchiveMemberPreview: View {
         .task(id: item.id) {
             guard let member = item.resource, member.capabilities.read, !member.capabilities.list,
                   member.archiveEncrypted == false, member.hasSizeBytes, member.sizeBytes <= 3 << 20,
-                  member.archivePackedBytes != nil,
+                  member.archivePackedBytes != nil || session.root?.format == "ISO" || session.root?.format == "UDF",
                   gallery || item.supportsListThumbnail else { return }
             let content = try? await Self.slots.run(priority: tile?.nearby == true ? .nearby : .visible) {
                 let info = try await session.localFiles.actions.inspectArchive(member, preview: true)

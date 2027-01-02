@@ -9,7 +9,7 @@ extension FolioResource {
     }
 
     static let archiveSuffixes = ["tar.gz", "tar.bz2", "tar.xz", "tar.zst", "zip.001", "7z.001", "zip", "tar",
-                                  "tgz", "tbz2", "txz", "tzst", "7z", "rar"]
+                                  "tgz", "tbz2", "txz", "tzst", "7z", "rar", "iso"]
 
     var archiveSuffix: String? {
         Self.archiveSuffixes.first { displayName.lowercased().hasSuffix("." + $0) }
