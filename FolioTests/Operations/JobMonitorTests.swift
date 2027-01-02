@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 import UserNotifications
 @testable import Folio
@@ -184,6 +185,69 @@ struct JobMonitorTests {
             let inbox = JobInbox(source: reopened, badge: { _ in }, notify: { _ in })
             await inbox.refresh()
             #expect(inbox.page.messages.contains { $0.job == records[0].job.summary })
+        }
+    }
+
+    @Test func removesOnlyOneFinishedRecordAcrossWindowsAndRelaunch() async throws {
+        try await withFiles { source, directory, root in
+            let monitor = JobMonitor()
+            let other = JobMonitor()
+            await monitor.connect(source)
+            defer { monitor.disconnect(); other.disconnect() }
+            let pending = try await source.actions.submit(.createFile(name: "Draft.txt", in: directory.location))
+            monitor.submitted(pending)
+            let waiting = try await snapshot(monitor, in: .waiting)
+            let first = try await source.actions.submit(.createFile(name: "First.txt", in: directory.location))
+            let second = try await source.actions.submit(.createFile(name: "Second.txt", in: directory.location))
+            let removed = try await source.actions.watch(first.summary)
+            let kept = try await source.actions.watch(second.summary)
+            monitor.hidesCompleted = false
+            other.hidesCompleted = false
+            await monitor.refresh()
+            await other.connect(source)
+            await other.refresh()
+            try #require(other.visibleJobs.count == 3)
+
+            await #expect(throws: ActionFailure.self) {
+                try await source.actions.removeJobHistory(pending.summary)
+            }
+            let journal = source.context.dataDirectory.appending(path: "operations.sqlite3")
+            var db: OpaquePointer?
+            defer { sqlite3_close(db) }
+            try #require(sqlite3_open_v2(journal.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
+            try #require(sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
+            await monitor.removeHistory(removed)
+            #expect(monitor.errorMessage != nil)
+            #expect(monitor.visibleJobs.contains(removed))
+            #expect(other.visibleJobs.contains(removed))
+            try #require(sqlite3_exec(db, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+
+            await monitor.removeHistory(removed)
+            #expect(monitor.errorMessage == nil)
+            #expect(Set(monitor.visibleJobs.map(\.summary.jobID)) == [waiting.summary.jobID, kept.summary.jobID])
+            #expect(Set(other.visibleJobs.map(\.summary.jobID)) == [waiting.summary.jobID, kept.summary.jobID])
+            #expect(try await source.actions.history().contains { $0.job == removed })
+            #expect(FileManager.default.fileExists(atPath: root.appending(path: "First.txt").path))
+
+            monitor.disconnect()
+            other.disconnect()
+            try await source.actions.prepareToQuit()
+            let context = FolioContext(dataDirectory: source.context.dataDirectory, initialDirectory: root)
+            let reopened = LocalDirectorySource(context: context)
+            let restored = JobMonitor()
+            defer { restored.disconnect() }
+            restored.hidesCompleted = false
+            await restored.connect(reopened)
+            await restored.refresh()
+            _ = try await snapshot(restored, in: .waiting)
+            #expect(Set(restored.visibleJobs.map(\.summary.jobID)) == [waiting.summary.jobID, kept.summary.jobID])
+            let inbox = JobInbox(source: reopened, badge: { _ in }, notify: { _ in })
+            await inbox.refresh()
+            #expect(inbox.page.messages.contains { $0.job == removed.summary })
+            await restored.clearHistory()
+            #expect(restored.visibleJobs.map(\.summary.jobID) == [waiting.summary.jobID])
+            restored.disconnect()
+            try await reopened.actions.prepareToQuit()
         }
     }
 

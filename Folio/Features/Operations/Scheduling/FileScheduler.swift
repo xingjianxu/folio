@@ -206,15 +206,29 @@ actor FileScheduler {
     }
 
     var clearedJobIDs: Set<String> {
+        let removed = preferences.removedJobIDs ?? []
         guard let history = preferences.clearedHistory,
-              let end = order.lastIndex(of: history.through) else { return [] }
-        return Set(order[...end]).subtracting(history.active)
+              let end = order.lastIndex(of: history.through) else { return removed }
+        return removed.union(Set(order[...end]).subtracting(history.active))
+    }
+
+    func removeJobHistory(_ summary: FolioJobSummary) throws -> Set<String> {
+        let job = try current(summary)
+        guard !job.isActive else { throw ActionFailure.rejected("尚未结束的任务不能移除。") }
+        let id = job.summary.jobID
+        if clearedJobIDs.contains(id) { return clearedJobIDs }
+        var updated = preferences
+        updated.removedJobIDs = (updated.removedJobIDs ?? []).union([id])
+        try journal.save(updated)
+        preferences = updated
+        return clearedJobIDs
     }
 
     func clearJobHistory() throws -> Set<String> {
         guard let last = order.last else { return [] }
         var updated = preferences
         updated.clearedHistory = .init(through: last, active: Set(live))
+        updated.removedJobIDs = nil
         try journal.save(updated)
         preferences = updated
         return clearedJobIDs

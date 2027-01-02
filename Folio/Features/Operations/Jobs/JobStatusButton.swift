@@ -208,16 +208,16 @@ struct JobPanel: View {
             } else {
                 GeometryReader { geometry in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: collapse == nil ? 12 : 7) {
+                        LazyVStack(alignment: .leading, spacing: collapse == nil ? 12 : 0) {
                             ForEach(monitor.queue.ordered(jobs)) { row in
                                 JobRow(job: row.job, row: row.entry, monitor: monitor,
                                        dockWidth: collapse == nil ? nil : geometry.size.width) {
                                     review = row.job
                                 }
-                                Divider()
+                                Divider().padding(.leading, collapse == nil ? 0 : 42)
                             }
                         }
-                        .padding(collapse == nil ? 16 : 9)
+                        .padding(collapse == nil ? 16 : 6)
                     }
                 }
             }
@@ -245,94 +245,303 @@ private struct JobRow: View {
         row.map { [.manual, .capacity, .device, .network, .locked].contains($0.phase) } ?? false
     }
 
+    private var conflicts: [FolioJobItemResult] { job.recoveryPending ? [] : job.conflicts }
+    private var otherItems: [FolioJobItemResult] {
+        job.recoveryPending ? [] : job.items.filter { !$0.hasConflict && !$0.didFail }
+    }
+    private var transferring: Bool { job.summary.state == .running || job.summary.state == .paused }
+
+    private var scheduling: JobScheduling? {
+        guard job.isTracking, let row else { return nil }
+        return JobScheduling(queue: monitor.queue, row: row, paused: job.summary.state == .paused, compact: docked)
+    }
+
+    private var showsWaitingReason: Bool { waiting && job.summary.state != .paused }
+
     var body: some View {
-        let conflicts = job.recoveryPending ? [] : job.conflicts
-        let transferring = job.summary.state == .running || job.summary.state == .paused
-        let inlineProgress = transferring && (dockWidth ?? 0) >= 480
-        let stackControls = docked && (dockWidth ?? 0) < 300
-        VStack(alignment: .leading, spacing: docked ? 5 : FolioVisualStyle.Spacing.medium) {
+        if let dockWidth {
+            dockRow(width: dockWidth)
+        } else {
+            standardRow
+        }
+    }
+
+    private var standardRow: some View {
+        VStack(alignment: .leading, spacing: FolioVisualStyle.Spacing.medium) {
             HStack(spacing: 6) {
-                Text(job.operationName).fontWeight(.semibold).lineLimit(1)
-                    .layoutPriority(1)
-                if let first = job.items.first {
-                    Text(first.hasOutput ? first.output.displayName : first.displayTitle)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .foregroundStyle(.secondary)
+                Text(job.operationName).fontWeight(.semibold).lineLimit(1).layoutPriority(1)
+                if let name = itemName {
+                    Text(name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                if inlineProgress {
-                    VStack(spacing: 3) {
-                        progressBar
-                        progressText
-                    }
-                    .frame(width: 190)
-                    .padding(.horizontal, 8)
-                }
-                if !stackControls { stateAndControls }
+                state
             }
-            if stackControls {
-                HStack { stateAndControls }
-            }
+            attentionActions
             if job.recoveryPending {
-                HStack {
-                    Button("核对恢复项目", action: review)
-                        .accessibilityIdentifier("reviewRecovery")
-                        .disabled(monitor.source == nil || monitor.resolving.contains(job.summary.jobID))
-                    if !docked || !job.isTracking { control(.cancel, "取消任务", "jobCancel") }
-                }
-                .controlSize(.small)
-            } else if job.isTracking && !docked {
+                control(.cancel, "取消任务", "jobCancel").controlSize(.small)
+            } else if job.isTracking {
                 transport
-            } else if !job.isTracking && job.controls.contains(.retryFailed) {
-                control(.retryFailed, "仅重试失败项", "jobRetryFailed")
-                    .controlSize(.small)
-                    .help("新建任务，仅重试未输出结果的失败项")
             }
-            if job.summary.state == .waiting, !conflicts.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack { conflictActions(conflicts) }
-                    VStack(alignment: .leading) { conflictActions(conflicts) }
-                }
-                .controlSize(.small)
-                .disabled(!monitor.canResolve(job))
-            }
-            if !inlineProgress {
-                progressBar
-                progressText
-            }
-            if !job.recoveryPending && (!job.items.isEmpty || job.summary.selectedCount > 0) {
-                Text(job.itemCounts).foregroundStyle(.secondary).font(.footnote).monospacedDigit()
-            }
-            if job.isTracking, let row {
-                JobScheduling(queue: monitor.queue, row: row, paused: job.summary.state == .paused)
-            }
-            if job.hasFailure && !job.recoveryPending {
-                JobFailureText(message: job.failure)
-            }
-            if conflicts.count == 1, let item = conflicts.first {
-                JobItemDetails(item: item)
-            }
-            ForEach(job.items.filter { !$0.hasConflict && $0.didFail }, id: \.index) { item in
-                JobItemDetails(item: item)
-            }
-            let other = job.items.filter { !$0.hasConflict && !$0.didFail }
-            if !other.isEmpty && !job.recoveryPending {
-                if !expanded && other.contains(where: \.permissionsNotPreserved) { PermissionNotice() }
-                DisclosureGroup("查看分项结果（\(other.count)）", isExpanded: $expanded) {
-                    ForEach(other, id: \.index) { item in
-                        JobItemDetails(item: item)
-                    }
+            progressBar
+            progressText
+            if !job.recoveryPending { itemCounts }
+            scheduling
+            attentionDetails
+            if !otherItems.isEmpty {
+                DisclosureGroup("查看分项结果（\(otherItems.count)）", isExpanded: $expanded) {
+                    itemDetails
                 }
                 .font(.footnote)
             }
         }
     }
 
-    @ViewBuilder private var stateAndControls: some View {
+    private func dockRow(width: CGFloat) -> some View {
+        let wide = width >= 690
+        let stacksTitle = width < 300
+        return HStack(alignment: .top, spacing: 7) {
+            disclosure
+            Image(systemName: operationIcon)
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 20, height: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                if wide {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            title
+                            metadata
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 4) {
+                            if showsWaitingReason, let scheduling {
+                                scheduling.phase.font(.footnote)
+                            } else if transferring {
+                                byteBar
+                                progressText
+                            } else if actionsFitInColumn {
+                                attentionActions
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                            } else if showsWideByteText {
+                                progressText
+                            }
+                        }
+                        .frame(width: 178, alignment: .leading)
+                        dockState.frame(width: 80, alignment: .leading)
+                        dockActions
+                    }
+                    .frame(minHeight: 40)
+                } else {
+                    if stacksTitle { title }
+                    HStack(spacing: 5) {
+                        if !stacksTitle { title }
+                        Spacer(minLength: 0)
+                        dockState
+                        dockActions
+                    }
+                    .frame(minHeight: 24)
+                    HStack(spacing: 8) {
+                        metadata
+                        Spacer(minLength: 0)
+                        if showsWaitingReason, let scheduling {
+                            scheduling.phase.font(.footnote).fixedSize()
+                        } else if transferring {
+                            byteBar.frame(maxWidth: 135)
+                        }
+                    }
+                }
+                if !wide || !actionsFitInColumn { attentionActions }
+                if let scheduling {
+                    if !conflicts.isEmpty { scheduling }
+                    scheduling.limits.font(.footnote)
+                }
+                attentionDetails
+                if expanded {
+                    if !wide || !showsWideByteText { progressText }
+                    scheduling?.speedDetails
+                    itemDetails
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 7)
+        .background {
+            if job.recoveryPending || !conflicts.isEmpty {
+                RoundedRectangle(cornerRadius: 5).fill(Color.orange.opacity(0.08))
+            }
+        }
+    }
+
+    private var showsWideByteText: Bool {
+        !showsWaitingReason && (transferring || (!actionsFitInColumn && !job.isActive && conflicts.isEmpty))
+    }
+
+    private var actionsFitInColumn: Bool {
+        job.recoveryPending || conflicts.count > 1 || (!job.isActive && job.controls.contains(.retryFailed))
+    }
+
+    private var operationIcon: String {
+        switch job.summary.kind {
+        case .copy: "doc.on.doc"
+        case .move, .moveToNewDirectory: "folder"
+        case .createArchive, .addToArchive, .removeFromArchive, .renameArchiveMember: "doc.zipper"
+        case .trash, .permanentDelete: "trash"
+        default: "doc"
+        }
+    }
+
+    private var disclosure: some View {
+        Button {
+            expanded.toggle()
+        } label: {
+            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .help(expanded ? "收起任务详情" : "查看任务详情")
+        .accessibilityLabel(expanded ? "收起任务详情" : "查看任务详情")
+        .opacity(otherItems.isEmpty && job.byteProgress == nil ? 0 : 1)
+        .disabled(otherItems.isEmpty && job.byteProgress == nil)
+        .accessibilityHidden(otherItems.isEmpty && job.byteProgress == nil)
+        .frame(width: 10, height: 24)
+    }
+
+    private var itemName: String? {
+        guard let first = job.items.first else { return nil }
+        return first.hasOutput ? first.output.displayName : first.displayTitle
+    }
+
+    private var title: some View {
+        HStack(spacing: 6) {
+            Text(job.operationName)
+                .foregroundStyle(job.items.isEmpty ? .primary : .secondary)
+                .font(job.items.isEmpty ? .callout.weight(.semibold) : .footnote)
+                .lineLimit(1)
+            if let name = itemName {
+                Text(name)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(name)
+            }
+        }
+    }
+
+    @ViewBuilder private var itemCounts: some View {
+        if !job.itemCounts.isEmpty {
+            Text(job.itemCounts).foregroundStyle(.secondary).font(.footnote).monospacedDigit()
+        }
+    }
+
+    private var metadata: some View {
+        HStack(spacing: 6) {
+            if conflicts.count > 1 {
+                Text("目标位置已有 \(conflicts.count) 个同名项目")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if !job.recoveryPending {
+                itemCounts.lineLimit(1)
+                if !job.itemCounts.isEmpty && scheduling != nil {
+                    Text("·").foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+            }
+            if conflicts.isEmpty { scheduling }
+        }
+    }
+
+    private var state: some View {
         JobStateText(job: job, queued: waiting && job.summary.state == .running)
             .accessibilityIdentifier("jobState.\(job.summary.jobID)")
-        if docked && job.isTracking { transport }
+    }
+
+    private var dockState: some View {
+        let tone: Color = if job.needsAttention { .red }
+        else if job.recoveryPending || job.summary.state == .waiting { .orange }
+        else if job.summary.state == .succeeded { .green }
+        else if job.summary.state == .running && !waiting { .accentColor }
+        else { .secondary }
+        return HStack(spacing: 4) {
+            Circle().fill(tone).frame(width: 5, height: 5).accessibilityHidden(true)
+            state.foregroundStyle(tone)
+        }
+        .font(.footnote)
+        .fixedSize()
+    }
+
+    private var dockActions: some View {
+        HStack(spacing: 6) {
+            if job.isActive {
+                transport
+            } else {
+                Button("移除此条记录", systemImage: "xmark.circle.fill") {
+                    Task { await monitor.removeHistory(job) }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .font(.system(size: 15))
+                .help("移除此条记录")
+                .disabled(monitor.source == nil || monitor.resolving.contains(job.summary.jobID))
+                .accessibilityIdentifier("removeJobHistory.\(job.summary.jobID)")
+            }
+        }
+        .frame(width: 42, alignment: .trailing)
+    }
+
+    private var byteBar: some View {
+        HStack(spacing: 6) {
+            progressBar.controlSize(.small)
+                .tint(job.summary.state == .paused ? Color.secondary : Color.accentColor)
+            if job.summary.hasBytesTotal, job.summary.bytesTotal > 0 {
+                Text(Double(job.summary.bytesDone) / Double(job.summary.bytesTotal),
+                     format: .percent.precision(.fractionLength(0)))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(job.summary.state == .paused ? Color.secondary : Color.accentColor)
+                    .fixedSize()
+            }
+        }
+    }
+
+    @ViewBuilder private var attentionActions: some View {
+        if job.recoveryPending {
+            Button("核对恢复项目", action: review)
+                .accessibilityIdentifier("reviewRecovery")
+                .disabled(monitor.source == nil || monitor.resolving.contains(job.summary.jobID))
+                .controlSize(.small)
+        } else if job.summary.state == .waiting, !conflicts.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack { conflictActions(conflicts) }
+                VStack(alignment: .leading) { conflictActions(conflicts) }
+            }
+            .controlSize(.small)
+            .disabled(!monitor.canResolve(job))
+        } else if !job.isTracking && job.controls.contains(.retryFailed) {
+            control(.retryFailed, "仅重试失败项", "jobRetryFailed")
+                .controlSize(.small)
+                .help("新建任务，仅重试未输出结果的失败项")
+        }
+    }
+
+    @ViewBuilder private var attentionDetails: some View {
+        if job.hasFailure && !job.recoveryPending {
+            JobFailureText(message: job.failure)
+        }
+        if conflicts.count == 1, let item = conflicts.first {
+            JobItemDetails(item: item)
+        }
+        ForEach(job.itemFailures.filter { !$0.hasConflict }, id: \.index) { item in
+            JobItemDetails(item: item)
+        }
+        if !expanded && otherItems.contains(where: \.permissionsNotPreserved) { PermissionNotice() }
+    }
+
+    private var itemDetails: some View {
+        ForEach(otherItems, id: \.index) { item in
+            JobItemDetails(item: item)
+        }
     }
 
     @ViewBuilder private var progressBar: some View {
@@ -347,15 +556,7 @@ private struct JobRow: View {
 
     @ViewBuilder private var progressText: some View {
         if let progress = job.byteProgress {
-            HStack {
-                Text(progress)
-                if docked, job.summary.hasBytesTotal, job.summary.bytesTotal > 0 {
-                    Text(Double(job.summary.bytesDone) / Double(job.summary.bytesTotal),
-                         format: .percent.precision(.fractionLength(0)))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .monospacedDigit().font(.footnote)
+            Text(progress).monospacedDigit().font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -378,7 +579,7 @@ private struct JobRow: View {
     }
 
     private var transport: some View {
-        HStack {
+        HStack(spacing: 6) {
             if !job.recoveryPending {
                 if job.summary.state == .paused {
                     control(.resume, "继续", "jobResume", icon: "play.circle")
@@ -419,7 +620,7 @@ struct JobStateText: View {
     var body: some View {
         Text(queued ? "排队中" : job.stateDescription)
             .fontWeight(.medium)
-            .foregroundStyle(job.needsAttention ? Color.red : .primary)
+            .foregroundStyle(job.needsAttention ? AnyShapeStyle(Color.red) : AnyShapeStyle(.foreground))
             .fixedSize()
     }
 }
