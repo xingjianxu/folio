@@ -13,7 +13,7 @@ extension FolioRecoveryEntry.State {
     var guidance: String {
         switch self {
         case .waitingForSource: "来源或目标位置不可用。重新连接存储设备后，请再次核对。"
-        case .canResume: "已核对来源、临时副本和目标位置。确认后只续传这一项。"
+        case .canResume: "已核对来源和目标位置。确认后重新复制这一项。"
         case .redoArchive: "压缩包操作无法从中断位置继续。请核对已有结果，跳过此项后重新发起操作。"
         case .conflict: "原冲突决定已失效。请核对双方，跳过此项后重新发起操作并选择冲突处理方式。"
         case .overwrite: "替换授权已失效。请核对当前目标，跳过此项后重新发起并确认替换。"
@@ -97,7 +97,7 @@ struct RecoveryPanel: View {
                         if entry.state == .canResume && job.summary.kind == .move {
                             Text("复制完成后会保留原件，删除原件仍需确认。")
                         }
-                        Text("跳过仅结束此项，保留现有文件和临时副本。")
+                        Text("跳过仅结束此项，保留现有文件。")
                             .foregroundStyle(.secondary).font(.footnote)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

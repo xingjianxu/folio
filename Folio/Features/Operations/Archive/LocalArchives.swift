@@ -246,12 +246,11 @@ actor LocalArchives {
                 let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
                 defer { try? output.close() }
                 if !directory {
-                    var entryStage = try FileTransfer.StagingEntry(temp, handle: output)
+                    let entryStage = try FileTransfer.StagingEntry(temp)
                     var handedOff = false
                     defer { if !handedOff { entryStage.cleanUp() } }
                     try reader.stream(entry) { try output.write(contentsOf: $0) }
                     try output.synchronize()
-                    try entryStage.detach()
                     staging = entryStage
                     handedOff = true
                 } else {
@@ -264,6 +263,7 @@ actor LocalArchives {
         guard directory || found else { throw ArchiveReader.invalid }
         try catalog.verify()
         try FileTransfer.publish(temp, to: destination)
+        staging?.disarm()
     }
 
     func editingTarget(_ input: FolioActionSource) throws -> URL {
@@ -288,7 +288,7 @@ actor LocalArchives {
             }
             let temp = FileTransfer.staging(at: target)
             let writer = try ArchiveWriter(temp, options: action.archiveOptions, password: password)
-            var stage = try FileTransfer.StagingEntry(temp, handle: writer.stagingHandle)
+            var stage = try FileTransfer.StagingEntry(temp)
             defer { stage.cleanUp() }
             for input in sources {
                 let url = try LocalFiles.resolve(input)
@@ -298,7 +298,6 @@ actor LocalArchives {
                 try writer.append(url, path: url.lastPathComponent)
             }
             try writer.closeAndVerify(temp, password: password)
-            try stage.detach()
             try writer.closeStaging()
             if quick {
                 var number = 1
@@ -306,6 +305,7 @@ actor LocalArchives {
                     let name = WindowsZIPNames.numbered(target.lastPathComponent, number)
                     let output = destination.appending(component: name, directoryHint: .notDirectory)
                     if try FileTransfer.publishIfVacant(temp, to: output) {
+                        stage.disarm()
                         return (output, writer.adjustedNames)
                     }
                     number += 1
@@ -313,7 +313,10 @@ actor LocalArchives {
             }
             if action.archiveOptions.volumeBytes > 0 {
                 try Self.split(temp, into: target, volumeBytes: action.archiveOptions.volumeBytes)
-            } else { try FileTransfer.publish(temp, to: target) }
+            } else {
+                try FileTransfer.publish(temp, to: target)
+                stage.disarm()
+            }
             return (target, false)
         }
 
@@ -329,7 +332,7 @@ actor LocalArchives {
         }
         let temp = FileTransfer.staging(at: catalog.input)
         let writer = try ArchiveWriter(temp, options: .init(), password: "")
-        var stage = try FileTransfer.StagingEntry(temp, handle: writer.stagingHandle)
+        var stage = try FileTransfer.StagingEntry(temp)
         defer { stage.cleanUp() }
         let reader = try catalog.reader()
         while let entry = try reader.next() {
@@ -350,9 +353,9 @@ actor LocalArchives {
             try writer.append(input, path: name)
         }
         try writer.closeAndVerify(temp, password: "")
-        try stage.detach()
         try writer.closeStaging()
         try FileTransfer.publish(temp, to: catalog.input, replacing: version)
+        stage.disarm()
         catalogs[catalog.id] = nil
         return (catalog.input, false)
     }
