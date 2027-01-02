@@ -29,28 +29,102 @@ enum FileTransfer {
 
     /// Keep the identity of a private staging entry. After an interrupted
     /// replacement this name may belong to the displaced file instead.
+    /// When bound to an open descriptor, track the live vnode across filesystems
+    /// such as exFAT whose synthesized inode changes on first cluster allocation.
     struct StagingEntry {
         private let url: URL
-        private let stamp: DeleteStamp
+        private var stamp: DeleteStamp
+        private let device: dev_t
+        private let persistentIdentity: Bool
+        private var handle: FileHandle?
 
-        init(_ url: URL) throws {
+        init(_ url: URL, handle: FileHandle? = nil) throws {
             self.url = url
-            stamp = try DeleteStamp(LocalFiles.metadata(url), path: LocalFiles.path(of: url))
+            self.handle = handle
+            let path = LocalFiles.path(of: url)
+            if let handle {
+                var info = stat()
+                guard fstat(handle.fileDescriptor, &info) == 0 else { throw LocalFiles.error() }
+                let observed = try LocalFiles.metadata(url)
+                guard FileTransfer.sameOpenObject(info, observed, path: path) else { throw FileTransfer.changed }
+                stamp = DeleteStamp(info, path: path)
+                device = info.st_dev
+                persistentIdentity = LocalFiles.supportsPersistentObjectIDs(for: handle.fileDescriptor)
+            } else {
+                let info = try LocalFiles.metadata(url)
+                stamp = DeleteStamp(info, path: path)
+                device = info.st_dev
+                persistentIdentity = LocalFiles.supportsPersistentObjectIDs(at: url)
+            }
+        }
+
+        @discardableResult
+        mutating func verifyAndRefresh() throws -> stat {
+            let path = LocalFiles.path(of: url)
+            let observed = try LocalFiles.metadata(url)
+            guard let handle else {
+                guard DeleteStamp(observed, path: path).identity == stamp.identity else { throw FileTransfer.changed }
+                return observed
+            }
+            var live = stat()
+            guard fstat(handle.fileDescriptor, &live) == 0 else { throw LocalFiles.error() }
+            if persistentIdentity {
+                guard DeleteStamp(live, path: path).identity == stamp.identity else { throw FileTransfer.changed }
+            } else {
+                guard live.st_dev == device,
+                      (live.st_mode & S_IFMT == S_IFDIR) == stamp.isDirectory else { throw FileTransfer.changed }
+            }
+            guard FileTransfer.sameOpenObject(live, observed, path: path) else { throw FileTransfer.changed }
+            stamp = DeleteStamp(live, path: path)
+            return observed
+        }
+
+        /// Snapshot the live descriptor identity before closing it so cleanUp()
+        /// can still recognize the staged entry if publish subsequently fails.
+        mutating func detach() throws {
+            _ = try verifyAndRefresh()
+            handle = nil
         }
 
         func cleanUp() {
-            guard let current = try? DeleteStamp(LocalFiles.metadata(url), path: LocalFiles.path(of: url)),
-                  current.identity == stamp.identity else { return }
+            let path = LocalFiles.path(of: url)
+            guard let observed = try? LocalFiles.metadata(url) else { return }
+            if let handle {
+                var live = stat()
+                guard fstat(handle.fileDescriptor, &live) == 0,
+                      live.st_dev == device,
+                      (!persistentIdentity || DeleteStamp(live, path: path).identity == stamp.identity),
+                      FileTransfer.sameOpenObject(live, observed, path: path) else { return }
+            } else {
+                guard DeleteStamp(observed, path: path).identity == stamp.identity else { return }
+            }
             if stamp.isDirectory { try? FileManager.default.removeItem(at: url) }
             else { unlink(url.path) }
         }
     }
 
-    private static func matches(_ file: URL, _ expected: stat) -> Bool {
+    private static func sameOpenObject(_ live: stat, _ observed: stat, path: Data) -> Bool {
+        DeleteStamp(live, path: path).identity == DeleteStamp(observed, path: path).identity &&
+            live.st_size == observed.st_size && live.st_mode == observed.st_mode &&
+            live.st_mtimespec.tv_sec == observed.st_mtimespec.tv_sec &&
+            live.st_mtimespec.tv_nsec == observed.st_mtimespec.tv_nsec
+    }
+
+    private static func matches(_ file: URL, _ expected: stat, persistentIdentity: Bool = true) -> Bool {
         guard let observed = try? LocalFiles.metadata(file) else { return false }
         // A rename changes ctime, but leaves the object, mtime and size intact.
+        // On filesystems without persistent object IDs (e.g. exFAT), renaming a
+        // 0-byte file can also change its synthesized st_ino.
         let path = LocalFiles.path(of: file)
-        return DeleteStamp(observed, path: path).identity == DeleteStamp(expected, path: path).identity &&
+        let sameIdentity: Bool
+        if persistentIdentity || expected.st_size > 0 || expected.st_mode & S_IFMT == S_IFDIR {
+            sameIdentity = DeleteStamp(observed, path: path).identity == DeleteStamp(expected, path: path).identity
+        } else {
+            sameIdentity = observed.st_dev == expected.st_dev &&
+                observed.st_birthtimespec.tv_sec == expected.st_birthtimespec.tv_sec &&
+                observed.st_birthtimespec.tv_nsec == expected.st_birthtimespec.tv_nsec
+        }
+        return sameIdentity &&
             observed.st_size == expected.st_size && observed.st_mode == expected.st_mode &&
             observed.st_mtimespec.tv_sec == expected.st_mtimespec.tv_sec &&
             observed.st_mtimespec.tv_nsec == expected.st_mtimespec.tv_nsec
@@ -80,14 +154,51 @@ enum FileTransfer {
             try NetworkFileSafety.publish(work, to: target, expected: nil, volume: entry)
         } else if renamex_np(work.path, target.path, UInt32(RENAME_EXCL)) != 0 {
             if errno == EEXIST { return false }
-            throw LocalFiles.error()
+            guard [ENOTSUP, EINVAL, ENOSYS].contains(errno) else { throw LocalFiles.error() }
+            return try publishWithoutExclusiveRename(work, to: target)
         }
         return true
     }
 
+    /// Local filesystems such as exFAT and FAT do not implement RENAME_EXCL.
+    /// Confirm the target name is absent (or refers to the same entry in a
+    /// case-only rename on a case-insensitive volume) before renaming.
+    private static func publishWithoutExclusiveRename(_ work: URL, to target: URL) throws -> Bool {
+        let incoming = try LocalFiles.metadata(work)
+        var existing = stat()
+        if lstat(target.path, &existing) == 0 {
+            guard isCaseOnlyRename(work, to: target, incoming: incoming, existing: existing) else { return false }
+        } else if errno != ENOENT {
+            throw LocalFiles.error()
+        }
+        let persistent = LocalFiles.supportsPersistentObjectIDs(at: work)
+        guard rename(work.path, target.path) == 0 else { throw LocalFiles.error() }
+        guard matches(target, incoming, persistentIdentity: persistent) else { throw changed }
+        return true
+    }
+
+    private static func isCaseOnlyRename(_ work: URL, to target: URL, incoming: stat, existing: stat) -> Bool {
+        let workPath = LocalFiles.path(of: work)
+        let targetPath = LocalFiles.path(of: target)
+        guard workPath != targetPath,
+              LocalFiles.path(of: work.deletingLastPathComponent()) == LocalFiles.path(of: target.deletingLastPathComponent()),
+              work.lastPathComponent.caseInsensitiveCompare(target.lastPathComponent) == .orderedSame else {
+            return false
+        }
+        return sameOpenObject(incoming, existing, path: targetPath)
+    }
+
     static func exchange(_ work: URL, with target: URL, incoming: stat, previous: stat) throws {
         let swap = UInt32(RENAME_SWAP)
-        guard renamex_np(work.path, target.path, swap) == 0 else { throw LocalFiles.error() }
+        if renamex_np(work.path, target.path, swap) != 0 {
+            guard [ENOTSUP, EINVAL, ENOSYS].contains(errno) else { throw LocalFiles.error() }
+            let persistent = LocalFiles.supportsPersistentObjectIDs(at: target)
+            guard matches(work, incoming, persistentIdentity: persistent),
+                  try LocalFiles.version(at: target) == LocalFiles.version(previous) else { throw changed }
+            guard rename(work.path, target.path) == 0 else { throw LocalFiles.error() }
+            guard matches(target, incoming, persistentIdentity: persistent) else { throw changed }
+            return
+        }
         // A concurrent rename can win between the preflight and swap.
         // Preserve unexpected entries and reverse the swap if possible.
         guard matches(target, incoming), matches(work, previous) else {
@@ -105,17 +216,21 @@ enum FileTransfer {
         guard fd >= 0 else { throw LocalFiles.error() }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
-        let staged = try StagingEntry(temporary)
+        var staged = try StagingEntry(temporary, handle: file)
         defer { staged.cleanUp() }
         try file.write(contentsOf: data)
         var preserved = true
         if expected != nil {
             let permissions = try LocalFiles.metadata(target).st_mode & 0o777
-            if fchmod(fd, permissions) != 0 && remote == nil { throw LocalFiles.error() }
+            let modeResult = fchmod(fd, permissions)
+            if modeResult != 0 && remote == nil && ![ENOTSUP, EINVAL, EPERM].contains(errno) {
+                throw LocalFiles.error()
+            }
             var written = stat()
-            preserved = fstat(fd, &written) == 0 && written.st_mode & 0o777 == permissions
+            preserved = modeResult == 0 && fstat(fd, &written) == 0 && written.st_mode & 0o777 == permissions
         }
         try file.synchronize()
+        try staged.detach()
         try file.close()
         try publish(temporary, to: target, replacing: expected)
         return preserved
@@ -186,17 +301,16 @@ enum FileTransfer {
         guard out >= 0 else { throw LocalFiles.error() }
         let writer = FileHandle(fileDescriptor: out, closeOnDealloc: true)
         defer { try? writer.close() }
-        let temporaryID = try LocalFiles.resource(at: temporary, source: source).id
+        var staged = try StagingEntry(temporary, handle: writer)
         var keep = false
-        defer {
-            if !keep, (try? LocalFiles.resource(at: temporary, source: source).id) == temporaryID {
-                unlink(temporary.path)
-            }
-        }
+        defer { if !keep { staged.cleanUp() } }
         var total = UInt64(0)
         var hash = SHA256()
         if let offset {
-            guard offset.temporaryID == temporaryID else { throw changed }
+            let resumed = try staged.verifyAndRefresh()
+            guard LocalFiles.identity(resumed, path: LocalFiles.path(of: temporary)) == offset.temporaryID.objectID else {
+                throw changed
+            }
             while total < offset.count {
                 guard let prefix = try reader.read(upToCount: Int(min(1 << 20, offset.count - total))),
                       !prefix.isEmpty else { throw changed }
@@ -218,7 +332,12 @@ enum FileTransfer {
                 let now = ProcessInfo.processInfo.systemUptime
                 if total < UInt64(info.st_size), total - checkpoint >= 8 << 20 || now - last >= 0.15 {
                     try writer.synchronize()
-                    let offset = CopyOffset(temporary: temporary, temporaryID: temporaryID, parentID: parentID,
+                    let current = try staged.verifyAndRefresh()
+                    let currentID = FolioResourceID.with {
+                        $0.source = source
+                        $0.objectID = LocalFiles.identity(current, path: LocalFiles.path(of: temporary))
+                    }
+                    let offset = CopyOffset(temporary: temporary, temporaryID: currentID, parentID: parentID,
                                             sourceVersion: originalVersion, count: total, digest: Data(hash.finalize()))
                     try await scheduler.progress(job.id, index: index, offset: offset)
                     checkpoint = total
@@ -234,8 +353,8 @@ enum FileTransfer {
             let preserved = fchmod(out, permissions) == 0 && fstat(out, &written) == 0 && written.st_mode & 0o777 == permissions
             _ = try await scheduler.allowance(job.id, maximum: 0)
             guard try LocalFiles.version(at: input) == originalVersion,
-                  try LocalFiles.resource(at: parent, source: source).id == parentID,
-                  try LocalFiles.resource(at: temporary, source: source).id == temporaryID else { throw changed }
+                  try LocalFiles.resource(at: parent, source: source).id == parentID else { throw changed }
+            try staged.detach()
             try writer.close()
             try publish(temporary, to: target, replacing: job.choices[index] == .replace ? job.existing[index] : nil)
             return preserved

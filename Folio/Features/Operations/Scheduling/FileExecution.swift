@@ -242,7 +242,7 @@ extension FileScheduler {
             try files.copyItem(at: url, to: staged)
             let stage = try FileTransfer.StagingEntry(staged)
             defer { stage.cleanUp() }
-            try Self.verifyTree(url, staged)
+            preserved = try Self.verifyTree(url, staged, requirePermissions: false)
             try verify(job, at: index)
             try FileTransfer.publish(staged, to: target)
         }
@@ -250,7 +250,7 @@ extension FileScheduler {
             do {
                 try verify(job, at: index)
                 guard preserved else { throw ActionFailure.rejected("副本权限不一致，已保留源文件。") }
-                try Self.verifyTree(url, target)
+                _ = try Self.verifyTree(url, target)
                 try NetworkVolumes.check(target)?.ftp?.verify(target)
                 try Task.checkCancellation()
                 try removeReviewed(url, review: removal)
@@ -262,7 +262,8 @@ extension FileScheduler {
         return Output(url: target, preserved: preserved)
     }
 
-    static func verifyTree(_ from: URL, _ to: URL) throws {
+    @discardableResult
+    static func verifyTree(_ from: URL, _ to: URL, requirePermissions: Bool = true) throws -> Bool {
         try Task.checkCancellation()
         let lhs = try LocalFiles.metadata(from)
         let rhs = try LocalFiles.metadata(to)
@@ -272,13 +273,23 @@ extension FileScheduler {
         case S_IFDIR:
             let names = try LocalFiles.names(in: from)
             guard try Set(names) == Set(LocalFiles.names(in: to)) else { throw FileTransfer.changed }
-            for name in names { try verifyTree(from.appending(path: name), to.appending(path: name)) }
+            var preserved = true
+            for name in names {
+                if try !verifyTree(from.appending(path: name), to.appending(path: name),
+                                   requirePermissions: requirePermissions) {
+                    preserved = false
+                }
+            }
+            return preserved
         case S_IFREG:
-            guard lhs.st_mode & 0o777 == rhs.st_mode & 0o777,
+            let samePermissions = lhs.st_mode & 0o777 == rhs.st_mode & 0o777
+            guard !requirePermissions || samePermissions,
                   try FileTransfer.digest(from) == FileTransfer.digest(to) else { throw FileTransfer.changed }
+            return samePermissions
         case S_IFLNK:
             guard try files.destinationOfSymbolicLink(atPath: from.path) == files.destinationOfSymbolicLink(atPath: to.path)
             else { throw FileTransfer.changed }
+            return true
         default: throw DirectoryFailure(.unsupported)
         }
     }

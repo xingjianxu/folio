@@ -245,9 +245,19 @@ actor LocalArchives {
                 guard descriptor >= 0 else { throw LocalFiles.error() }
                 let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
                 defer { try? output.close() }
-                if !directory { staging = try FileTransfer.StagingEntry(temp) }
-                try reader.stream(entry) { try output.write(contentsOf: $0) }
-                try output.synchronize()
+                if !directory {
+                    var entryStage = try FileTransfer.StagingEntry(temp, handle: output)
+                    var handedOff = false
+                    defer { if !handedOff { entryStage.cleanUp() } }
+                    try reader.stream(entry) { try output.write(contentsOf: $0) }
+                    try output.synchronize()
+                    try entryStage.detach()
+                    staging = entryStage
+                    handedOff = true
+                } else {
+                    try reader.stream(entry) { try output.write(contentsOf: $0) }
+                    try output.synchronize()
+                }
             }
             found = true
         }
@@ -278,7 +288,7 @@ actor LocalArchives {
             }
             let temp = FileTransfer.staging(at: target)
             let writer = try ArchiveWriter(temp, options: action.archiveOptions, password: password)
-            let stage = try FileTransfer.StagingEntry(temp)
+            var stage = try FileTransfer.StagingEntry(temp, handle: writer.stagingHandle)
             defer { stage.cleanUp() }
             for input in sources {
                 let url = try LocalFiles.resolve(input)
@@ -288,6 +298,8 @@ actor LocalArchives {
                 try writer.append(url, path: url.lastPathComponent)
             }
             try writer.closeAndVerify(temp, password: password)
+            try stage.detach()
+            try writer.closeStaging()
             if quick {
                 var number = 1
                 while true {
@@ -317,7 +329,7 @@ actor LocalArchives {
         }
         let temp = FileTransfer.staging(at: catalog.input)
         let writer = try ArchiveWriter(temp, options: .init(), password: "")
-        let stage = try FileTransfer.StagingEntry(temp)
+        var stage = try FileTransfer.StagingEntry(temp, handle: writer.stagingHandle)
         defer { stage.cleanUp() }
         let reader = try catalog.reader()
         while let entry = try reader.next() {
@@ -338,6 +350,8 @@ actor LocalArchives {
             try writer.append(input, path: name)
         }
         try writer.closeAndVerify(temp, password: "")
+        try stage.detach()
+        try writer.closeStaging()
         try FileTransfer.publish(temp, to: catalog.input, replacing: version)
         catalogs[catalog.id] = nil
         return (catalog.input, false)

@@ -21,7 +21,7 @@ final class ArchiveWriter {
     }
 
     private let handle: OpaquePointer
-    private let file: FileHandle
+    let stagingHandle: FileHandle
     private let options: FolioArchiveOptions
     private var layout = ArchiveLayout()
     private var names = WindowsZIPNames()
@@ -35,7 +35,7 @@ final class ArchiveWriter {
               let writer = fa_writer() else { throw ArchiveReader.invalid }
         let fd = open(url.path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { fa_free(writer); throw LocalFiles.error() }
-        self.file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        self.stagingHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         self.handle = writer
         self.options = options
     }
@@ -114,9 +114,11 @@ final class ArchiveWriter {
         guard ok else { throw ArchiveReader.invalid }
     }
 
+    func closeStaging() throws { try stagingHandle.close() }
+
     func closeAndVerify(_ url: URL, password: String) throws {
         if options.format == .tar || options.format.supportsEncryption {
-            try write(handle, to: file, format: options.format, password: password)
+            try write(handle, to: stagingHandle, format: options.format, password: password)
         } else {
             let intermediate = try archiveScratch()
             try write(handle, to: intermediate, format: .tar, password: "")
@@ -126,14 +128,14 @@ final class ArchiveWriter {
             guard let compressor = fa_writer() else { throw ArchiveReader.invalid }
             defer { fa_free(compressor) }
             guard fa_add(compressor, "Archive.tar", false, size, .max) else { throw ArchiveReader.invalid }
-            try write(compressor, to: file, format: options.format, password: "")
+            try write(compressor, to: stagingHandle, format: options.format, password: "")
             tar = nil
         }
         for case let source? in sources {
             try Task.checkCancellation()
             guard try LocalFiles.version(at: source.url) == source.version else { throw FileTransfer.changed }
         }
-        try file.synchronize()
+        try stagingHandle.synchronize()
         let reader = try ArchiveReader(url, password: password, encoding: original?.encodingChoice ?? .automatic)
         guard reader.headerEncrypted == (options.hideNames == true) else { throw ArchiveReader.invalid }
         var checked = ArchiveLayout()
