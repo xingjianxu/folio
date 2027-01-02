@@ -66,12 +66,13 @@ struct FolioDensityLabel<Title: View, Icon: View>: View {
 struct FolioRowIcon: View {
     let image: Image
     let isFile: Bool
+    var dimmed: Bool = false
 
     @Environment(\.folioRowMetrics) private var metrics
 
     var body: some View {
         image.fileIconSize(isFile ? metrics.fileIconSize : metrics.iconSize)
-            .foregroundStyle(isFile ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+            .foregroundStyle(isFile || dimmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
     }
 }
 
@@ -80,7 +81,10 @@ extension FolioDensityLabel where Icon == FolioRowIcon {
         self.init(title: title) { FolioRowIcon(image: fileIcon, isFile: true) }
     }
 
-    init(title: String, systemImage: String) where Title == Text {
-        self.init(title: Text(title)) { FolioRowIcon(image: Image(systemName: systemImage), isFile: false) }
+    init(title: String, systemImage: String, dimmed: Bool = false) where Title == Text {
+        let label = dimmed ? Text(title).foregroundStyle(.secondary) : Text(title)
+        self.init(title: label) {
+            FolioRowIcon(image: Image(systemName: systemImage), isFile: false, dimmed: dimmed)
+        }
     }
 }
