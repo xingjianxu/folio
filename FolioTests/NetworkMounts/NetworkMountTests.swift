@@ -73,6 +73,13 @@ struct NetworkMountTests {
         let child = receipt.url.appending(path: "doc")
         #expect(receipt.valid && receipt.contains(child.path))
         #expect(NetworkVolumes.known(child)?.volume == receipt)
+        let composed = NetworkConnection.mountRoot.path + "/Caf\u{e9}"
+        let decomposed = NetworkConnection.mountRoot.path + "/Cafe\u{0301}"
+        let relative = "\u{0301}child/folder"
+        let equivalent = VolumeReceipt(path: composed, identity: "fixture")
+        #expect(equivalent.contains(decomposed + "/" + relative))
+        #expect(VolumeReceipt.relativePath(decomposed + "/" + relative, under: composed) == relative)
+        #expect(!equivalent.contains(decomposed + "-other/" + relative))
         let unused = NetworkConnection.mountRoot.appending(path: UUID().uuidString)
         #expect(try NetworkVolumes.check(unused) == nil)
     }

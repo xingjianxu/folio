@@ -13,7 +13,18 @@ struct VolumeReceipt: Codable, Equatable {
     }
     var url: URL { URL(filePath: path, directoryHint: .isDirectory) }
     func contains(_ candidate: String) -> Bool {
-        candidate == path || candidate.utf8.starts(with: (path + "/").utf8)
+        candidate == path || Self.relativePath(candidate, under: path) != nil
+    }
+
+    static func relativePath(_ candidate: String, under root: String) -> String? {
+        let separator = UInt8(ascii: "/")
+        let rootParts = root.utf8.split(separator: separator, omittingEmptySubsequences: false)
+        let parts = candidate.utf8.split(separator: separator, maxSplits: rootParts.count, omittingEmptySubsequences: false)
+        // Compare complete components as strings so equivalent Unicode spellings still refer to the same mount.
+        guard parts.count == rootParts.count + 1, let relative = parts.last,
+              zip(rootParts, parts).allSatisfy({ String(decoding: $0.0, as: UTF8.self) == String(decoding: $0.1, as: UTF8.self) })
+        else { return nil }
+        return String(decoding: relative, as: UTF8.self)
     }
 
     private static let folioPrefix = NetworkConnection.mountRoot.path + "/"
