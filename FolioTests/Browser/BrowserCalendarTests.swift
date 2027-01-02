@@ -138,4 +138,59 @@ struct BrowserCalendarTests {
         #expect(browser.calendarField == .attribute("due"))
         #expect(browser.selectedIDs == ["cover"])
     }
+
+    @Test func calendarCacheReusesModelAndHandlesEmptyAndExtremeDates() {
+        let session = AttributeSession(repository: repository)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        let cache = BrowserCalendar.Cache()
+
+        // Empty items and extreme dates never crash.
+        let empty = cache.model(items: [], field: .modified, session: session, project: nil, timeZone: utc)
+        #expect(empty.scheduled.isEmpty && empty.unscheduled.isEmpty)
+        #expect(cache.buildCount == 1)
+
+        var past = file("past")
+        past.modifiedAt = Date.distantPast
+        var future = file("future")
+        future.modifiedAt = Date.distantFuture
+        let items = [past, future]
+        let first = cache.model(items: items, field: .modified, session: session, project: nil, timeZone: utc)
+        #expect(cache.buildCount == 2)
+        #expect(first.scheduled.count == 2)
+
+        // Same buffer and equal copy both hit cache.
+        _ = cache.model(items: items, field: .modified, session: session, project: nil, timeZone: utc)
+        let copied = Array(items)
+        _ = cache.model(items: copied, field: .modified, session: session, project: nil, timeZone: utc)
+        #expect(cache.buildCount == 2)
+
+        // Field, timeZone, item mutation, and session revision invalidate cache.
+        _ = cache.model(items: items, field: .created, session: session, project: nil, timeZone: utc)
+        #expect(cache.buildCount == 3)
+        _ = cache.model(items: items, field: .created, session: session, project: nil,
+                        timeZone: TimeZone(secondsFromGMT: 3600)!)
+        #expect(cache.buildCount == 4)
+        var modified = items
+        modified[0] = BrowserItem(id: items[0].id, name: "Renamed.jpg", kind: .file,
+                                  modifiedAt: items[0].modifiedAt, resource: items[0].resource)
+        _ = cache.model(items: modified, field: .created, session: session, project: nil,
+                        timeZone: TimeZone(secondsFromGMT: 3600)!)
+        #expect(cache.buildCount == 5)
+        session.refreshSnapshot()
+        _ = cache.model(items: modified, field: .created, session: session, project: nil,
+                        timeZone: TimeZone(secondsFromGMT: 3600)!)
+        #expect(cache.buildCount == 6)
+
+        // Invalid civil date strings land in unscheduled without crashing.
+        repository.define(.init(id: "due", fieldKey: "due", label: "截止", valueType: .date))
+        let badInputs = ["2027-02-29", "not-a-date", "", "2026-13-40"]
+        let badItems = badInputs.enumerated().map { idx, text -> BrowserItem in
+            let row = file("bad-\(idx)")
+            repository.seed(itemKey: AttributeSession.itemKey(for: row), fieldKey: "due", value: .date(text))
+            return row
+        }
+        let badModel = cache.model(items: badItems, field: .attribute("due"), session: session, project: nil, timeZone: utc)
+        #expect(badModel.scheduled.isEmpty)
+        #expect(badModel.unscheduled.count == badInputs.count)
+    }
 }

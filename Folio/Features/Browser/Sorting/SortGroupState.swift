@@ -230,8 +230,98 @@ extension BrowserState {
 
     /// Filtering and tag enrichment preserve the order of locally sorted rows.
     func groupedSnapshot(forVisibleItems items: [BrowserItem]) -> GroupedSnapshot {
-        guard sortsItemsLocally, !outlineActive else { return groupedSnapshot(for: items) }
-        return GroupedSnapshot.build(orderedItems: items, groupSpec: groupSpec, sortSpec: itemSortSpec)
+        let currentListing = listing
+        let local = sortsItemsLocally
+        let outline = outlineActive
+        let group = groupSpec
+        let sort = itemSortSpec
+        let listingID = ObjectIdentifier(currentListing)
+        let revision = currentListing.snapshotRevision
+        if let cached = groupedSnapshotCache,
+           cached.listingID == listingID,
+           cached.snapshotRevision == revision,
+           cached.groupSpec == group,
+           cached.sortSpec == sort,
+           cached.sortsItemsLocally == local,
+           cached.outlineActive == outline,
+           BrowserState.hasSameArrayStorage(items, cached.sourceItems) {
+            return cached.snapshot
+        }
+        let snapshot = local && !outline
+            ? GroupedSnapshot.build(orderedItems: items, groupSpec: group, sortSpec: sort)
+            : groupedSnapshot(for: items)
+        #if DEBUG
+        groupedSnapshotComputeCount += 1
+        #endif
+        groupedSnapshotCache = GroupedSnapshotCache(
+            listingID: listingID,
+            snapshotRevision: revision,
+            groupSpec: group,
+            sortSpec: sort,
+            sortsItemsLocally: local,
+            outlineActive: outline,
+            sourceItems: items,
+            snapshot: snapshot,
+            visibleRowsCache: nil
+        )
+        return snapshot
+    }
+
+    func visibleGroupedRows(for snapshot: GroupedSnapshot) -> [GroupedBrowserRow] {
+        let collapsed = collapsedGroupPaths
+        if let cached = groupedSnapshotCache,
+           cached.groupSpec == snapshot.groupSpec,
+           cached.sortSpec == snapshot.sortSpec,
+           BrowserState.hasSameArrayStorage(snapshot.orderedItems, cached.snapshot.orderedItems) {
+            if let rowsCache = cached.visibleRowsCache, rowsCache.collapsed == collapsed {
+                return rowsCache.rows
+            }
+            let rows = snapshot.visibleRows(collapsedPaths: collapsed)
+            groupedSnapshotCache?.visibleRowsCache = (collapsed, rows)
+            return rows
+        }
+        return snapshot.visibleRows(collapsedPaths: collapsed)
+    }
+
+    @MainActor
+    func tagEnrichedVisibleItems(using tags: TagSession?) -> [BrowserItem] {
+        let items = visibleItems
+        guard let tags, groupSpec.levels.contains(where: {
+            if case .tag = $0.key { return true }
+            return false
+        }) else { return items }
+        let revision = tags.revision
+        if let cached = tagEnrichedItemsCache,
+           cached.tagRevision == revision,
+           BrowserState.hasSameArrayStorage(items, cached.source) {
+            return cached.items
+        }
+        let enriched = items.map { item in
+            guard item.tagIDs == nil else { return item }
+            var copy = item
+            let names = tags.tags(for: item).map(\.name)
+            copy.tagIDs = names.isEmpty ? nil : names
+            return copy
+        }
+        tagEnrichedItemsCache = (items, revision, enriched)
+        return enriched
+    }
+
+    func recentFilesGroupedSnapshot(items: [BrowserItem], now: Date) -> GroupedSnapshot {
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: now)
+        let zone = calendar.timeZone
+        let id = ObjectIdentifier(listing)
+        if let cached = recentFilesSnapshotCache,
+           cached.listingID == id,
+           cached.dayStart == dayStart,
+           cached.timeZone == zone,
+           BrowserState.hasSameArrayStorage(items, cached.source) {
+            return cached.snapshot
+        }
+        let snapshot = GroupedSnapshot.recentFiles(items, now: now, calendar: calendar)
+        recentFilesSnapshotCache = (id, items, dayStart, zone, snapshot)
+        return snapshot
     }
 
     func groupedSnapshot(for items: [BrowserItem]) -> GroupedSnapshot {

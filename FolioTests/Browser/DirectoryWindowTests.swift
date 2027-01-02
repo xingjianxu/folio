@@ -115,6 +115,33 @@ struct DirectoryWindowTests {
         #expect(client.requests.count == before)
         #expect(listing.snapshot?.items.count == loaded && loaded < client.total)
     }
+
+    @Test func nativeTableSyncsVirtualSelectionWhenNewPagedBlockArrives() async throws {
+        let client = Client()
+        let state = BrowserState(client: client)
+        await state.loadPending()
+        let listing = state.listing
+        let enabled = state.viewConfiguration.listColumns
+        let plan = BrowserListLayout(width: 720, columns: enabled, split: false, automatic: true)
+        let columns = FileTableLayout(browser: state, plan: plan, enabled: enabled)
+        let table = BrowserOutline()
+        table.configure(multiple: true)
+        defer {
+            table.delegate = nil
+            table.dataSource = nil
+        }
+        BrowserCommand.selectAll.perform(in: CommandContext(browser: state))
+        let display = NativeFileTable(browser: state, viewport: BrowserViewport(), listing: listing,
+                                      items: [], groups: nil, outline: nil, label: "分页",
+                                      metrics: .init(rowHeight: 20, spacing: 0), columns: columns) { _ in AnyView(EmptyView()) }
+        table.update(display)
+        #expect(table.selectedRowIndexes.contains(0))
+        #expect(!table.selectedRowIndexes.contains(500_000))
+
+        state.showRows(500_000..<500_020, now: 1)
+        await state.prefetch()
+        try await wait { table.selectedRowIndexes.contains(500_000) }
+    }
     #endif
 
     @Test func pageArrivalAndEvictionInvalidateOnlyAffectedBlocks() async throws {
@@ -157,6 +184,47 @@ struct DirectoryWindowTests {
         await state.loadPending()
         #expect(changes.withLock { $0.contains("structure") })
         #expect(listing !== state.listing)
+    }
+
+    @Test func pagedBlockArrivalDoesNotInvalidateListingMetadataOrShellChromeObservations() async throws {
+        let state = BrowserState(client: Client())
+        await state.loadPending()
+        let listing = state.listing
+        let changed = OSAllocatedUnfairLock(initialState: Set<String>())
+        func track(_ key: String, _ read: () -> Void) {
+            withObservationTracking(read) { changed.withLock { _ = $0.insert(key) } }
+        }
+        track("listing.hasDirectory") { _ = state.listing.hasDirectory }
+        track("listing.name") { _ = state.listing.name }
+        track("listing.warning") { _ = state.listing.warning }
+        track("listing.collection") { _ = state.listing.collection }
+        track("listing.resource") { _ = state.listing.resource }
+        track("listing.hiddenCount") { _ = state.listing.hiddenCount }
+        track("context.hasDirectory") { _ = CommandContext(browser: state).hasDirectory }
+        track("adaptationRequest") { _ = state.adaptationRequest(.shared) }
+        track("tabTitle") { _ = state.tabTitle }
+        track("canShowFlat") { _ = state.canShowFlat }
+        track("sidebarShowsHidden") { _ = state.sidebarShowsHidden(using: .init()) }
+        track("hiddenCount") { _ = state.hiddenCount }
+
+        state.showRows(500_000..<500_010, now: 1)
+        await state.prefetch()
+        #expect(listing === state.listing)
+        #expect(state.item(at: 500_000)?.name == "Item 500000")
+        #expect(changed.withLock { $0 }.isEmpty)
+
+        // Replacing the directory does invalidate metadata observations.
+        state.reverseSortOrder()
+        await state.loadPending()
+        #expect(listing !== state.listing)
+        let afterReplace = changed.withLock { $0 }
+        #expect(afterReplace.contains("listing.hasDirectory"))
+        #expect(afterReplace.contains("listing.name"))
+        #expect(afterReplace.contains("context.hasDirectory"))
+        #expect(afterReplace.contains("tabTitle"))
+        #expect(afterReplace.contains("listing.resource"))
+        // `Client` does not conform to `FlatDirectoryClient`, so `canShowFlat`
+        // short-circuits before reading `listing.resource` (verified above).
     }
 
     @Test func galleryRetainsEvictedLeadButDropsItWhenTheResultChanges() async throws {

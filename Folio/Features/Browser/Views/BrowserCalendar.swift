@@ -6,8 +6,117 @@ enum BrowserDateField: Hashable, Codable {
     case modified, created, attribute(String)
 }
 
+enum CivilDateFormatting {
+    static func parseDay(_ text: String, in calendar: Calendar) -> Date? {
+        let utf8 = text.utf8
+        guard utf8.count == 10 else { return nil }
+        var index = utf8.startIndex
+        func takeByte() -> UInt8 {
+            let byte = utf8[index]
+            index = utf8.index(after: index)
+            return byte
+        }
+        func takeDigits(_ count: Int) -> Int? {
+            var value = 0
+            for _ in 0..<count {
+                let byte = takeByte()
+                guard byte >= 0x30 && byte <= 0x39 else { return nil }
+                value = value * 10 + Int(byte - 0x30)
+            }
+            return value
+        }
+        guard let year = takeDigits(4), year >= 1,
+              takeByte() == 0x2D,
+              let month = takeDigits(2), (1...12).contains(month),
+              takeByte() == 0x2D,
+              let day = takeDigits(2), (1...31).contains(day) else { return nil }
+        guard let value = calendar.date(from: DateComponents(year: year, month: month, day: day)) else {
+            return nil
+        }
+        let check = calendar.dateComponents([.year, .month, .day], from: value)
+        guard check.year == year, check.month == month, check.day == day else { return nil }
+        return calendar.startOfDay(for: value)
+    }
+
+    static func formatDay(_ date: Date, in calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        guard let y = parts.year, let m = parts.month, let d = parts.day else { return "" }
+        return String(format: "%04d-%02d-%02d", y, m, d)
+    }
+
+    static func formatDateTime(_ date: Date, in calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        guard let y = parts.year, let m = parts.month, let d = parts.day,
+              let h = parts.hour, let min = parts.minute, let s = parts.second else { return "" }
+        return String(format: "%04d-%02d-%02d %02d:%02d:%02d", y, m, d, h, min, s)
+    }
+}
+
 @MainActor
 struct BrowserCalendar {
+    @MainActor
+    final class Cache {
+        private struct Key: Equatable {
+            let field: BrowserDateField
+            let sessionID: ObjectIdentifier?
+            let sessionRevision: Int?
+            let project: AttributeScope?
+            let timeZone: TimeZone
+            let firstWeekday: Int
+        }
+
+        private var lastKey: Key?
+        private var cachedItems: [BrowserItem] = []
+        private var cachedModel: BrowserCalendar?
+        #if DEBUG
+        private(set) var buildCount = 0
+        #endif
+
+        func model(
+            items: [BrowserItem],
+            field: BrowserDateField,
+            session: AttributeSession?,
+            project: AttributeScope?,
+            timeZone: TimeZone = .current
+        ) -> BrowserCalendar {
+            let key = Key(
+                field: field,
+                sessionID: session.map(ObjectIdentifier.init),
+                sessionRevision: session?.revision,
+                project: project,
+                timeZone: timeZone,
+                firstWeekday: Calendar.current.firstWeekday
+            )
+            if let cached = cachedModel, lastKey == key {
+                if BrowserState.hasSameArrayStorage(items, cachedItems) {
+                    return cached
+                }
+                if Self.itemsMatch(items, cachedItems) {
+                    cachedItems = items
+                    return cached
+                }
+            }
+            let built = BrowserCalendar(items: items, field: field, session: session,
+                                        project: project, timeZone: timeZone)
+            #if DEBUG
+            buildCount += 1
+            #endif
+            lastKey = key
+            cachedItems = items
+            cachedModel = built
+            return built
+        }
+
+        private static func itemsMatch(_ lhs: [BrowserItem], _ rhs: [BrowserItem]) -> Bool {
+            guard lhs.count == rhs.count else { return false }
+            return zip(lhs, rhs).allSatisfy { a, b in
+                a.id == b.id && a.name == b.name && a.modifiedAt == b.modifiedAt
+                    && a.createdAt == b.createdAt && a.resource?.id == b.resource?.id
+                    && a.resource?.capabilities.write == b.resource?.capabilities.write
+            }
+        }
+    }
+
     struct Card: Equatable {
         let itemID: BrowserItem.ID
         let fieldID: String
@@ -22,7 +131,6 @@ struct BrowserCalendar {
     let title: String
     let column: BrowserAttributeColumn?
     private let session: AttributeSession?
-    private let formatter: DateFormatter
     private var cards: [BrowserItem.ID: Card] = [:]
     private var days: [BrowserItem.ID: Date] = [:]
     private(set) var scheduled: [Date: [BrowserItem]] = [:]
@@ -37,11 +145,6 @@ struct BrowserCalendar {
         self.calendar = calendar
         // A date-only value represents the same civil day in every time zone.
         // Date-time values, including file times, represent an instant.
-        formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = calendar
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd"
         self.session = session
         self.field = field
         var definitions = session?.definitions() ?? []
@@ -72,7 +175,7 @@ struct BrowserCalendar {
                 guard let definition else { continue }
                 let state = states?[AttributeSession.itemKey(for: item)]?[definition.fieldKey]
                 switch state?.value {
-                case let .date(text): instant = formatter.date(from: text)
+                case let .date(text): instant = CivilDateFormatting.parseDay(text, in: calendar)
                 case let .dateTime(date): instant = date
                 default: instant = nil
                 }
@@ -104,7 +207,7 @@ struct BrowserCalendar {
 
     func day(of id: BrowserItem.ID) -> Date? { days[id] }
     func card(for item: BrowserItem) -> Card? { cards[item.id] }
-    func label(for day: Date) -> String { formatter.string(from: day) }
+    func label(for day: Date) -> String { CivilDateFormatting.formatDay(day, in: calendar) }
 
     /// Always include drop targets from both neighbouring months, even when
     /// the first of the month is also the first day of the week.

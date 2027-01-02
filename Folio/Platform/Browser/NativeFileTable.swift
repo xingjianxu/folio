@@ -538,7 +538,8 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
     }
 
     // One observation per result, independent of the number of rows and
-    // columns. An arrival or eviction only touches existing text cells.
+    // columns. An arrival or eviction updates visible text cells and syncs
+    // virtual or focus-separated selection indices without rebuilding the view.
     private func observePages(_ listing: DirectoryListing) {
         let id = ObjectIdentifier(listing)
         let blocks = listing.residentBlocks
@@ -546,7 +547,8 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
             _ = listing.snapshot
         } onChange: { [weak self] in
             Task { @MainActor in
-                guard let self, let listing = self.source?.listing, ObjectIdentifier(listing) == id else { return }
+                guard let self, let source = self.source, ObjectIdentifier(source.listing) == id else { return }
+                let listing = source.listing
                 self.observePages(listing)
                 let changed = blocks.symmetricDifference(listing.residentBlocks)
                 self.enumerateAvailableRowViews { row, index in
@@ -557,6 +559,15 @@ final class BrowserOutline: NSOutlineView, NSOutlineViewDataSource, NSOutlineVie
                         guard let cell = row.view(atColumn: column) as? FileTextCell,
                               let field = (self.tableColumns[column] as? FileColumn)?.field else { continue }
                         self.updateText(cell, field: field, index: index)
+                    }
+                }
+                if source.browser.resultSelection != nil || source.browser.selectionMode.separatesFocus {
+                    let selection = source.selection
+                    if self.selectedRowIndexes != selection {
+                        let previousApplying = self.applying
+                        self.applying = true
+                        defer { self.applying = previousApplying }
+                        self.selectRowIndexes(selection, byExtendingSelection: false)
                     }
                 }
             }

@@ -92,10 +92,72 @@ struct MasonryTile {
     let measure: (MasonryLayout.Measurement) -> Void
 }
 
+@MainActor
+final class MasonryLayoutCache {
+    private var lastGrid: BrowserGridLayout?
+    private var lastTotal = -1
+    private var lastFlat = false
+    private var lastContentID: AnyHashable?
+    private var lastMeasurementRevision: UInt64 = 0
+    private var lastRatios: [Int: CGFloat] = [:]
+    private var lastLayout: MasonryLayout?
+    #if DEBUG
+    private(set) var buildCount = 0
+    #endif
+
+    func layout(
+        grid: BrowserGridLayout,
+        total: Int,
+        flat: Bool,
+        contentID: AnyHashable?,
+        measurementRevision: UInt64,
+        measurements: [Int: MasonryLayout.Measurement],
+        item: (Int) -> BrowserItem?
+    ) -> MasonryLayout {
+        if let cached = lastLayout,
+           lastGrid == grid,
+           lastTotal == total,
+           lastFlat == flat,
+           lastMeasurementRevision == measurementRevision,
+           let contentID,
+           lastContentID == contentID {
+            return cached
+        }
+        var ratios: [Int: CGFloat] = [:]
+        ratios.reserveCapacity(measurements.count)
+        for (index, measurement) in measurements where index < total {
+            if let current = item(index), !measurement.matches(current) { continue }
+            ratios[index] = measurement.ratio
+        }
+        if let cached = lastLayout,
+           lastGrid == grid,
+           lastTotal == total,
+           lastFlat == flat,
+           lastRatios == ratios {
+            lastContentID = contentID
+            lastMeasurementRevision = measurementRevision
+            return cached
+        }
+        let built = MasonryLayout(grid: grid, total: total, flat: flat, ratios: ratios)
+        #if DEBUG
+        buildCount += 1
+        #endif
+        lastGrid = grid
+        lastTotal = total
+        lastFlat = flat
+        lastContentID = contentID
+        lastMeasurementRevision = measurementRevision
+        lastRatios = ratios
+        lastLayout = built
+        return built
+    }
+}
+
 struct BrowserMasonry<Cell: View>: View {
     let grid: BrowserGridLayout
     let total: Int
     var flat = false
+    var contentID: AnyHashable? = nil
     var anchor: Int?
     var reveal: Int?
     let item: (Int) -> BrowserItem?
@@ -103,22 +165,23 @@ struct BrowserMasonry<Cell: View>: View {
     @ViewBuilder let cell: (Int, BrowserItem, MasonryTile) -> Cell
 
     @State private var measurements: [Int: MasonryLayout.Measurement] = [:]
+    @State private var measurementRevision: UInt64 = 0
+    @State private var layoutCache = MasonryLayoutCache()
     @State private var visible = 0..<0
     @State private var target: Int?
 
     private enum Marker { case anchor }
 
-    private var layout: MasonryLayout {
-        var ratios = [Int: CGFloat]()
-        for (index, measurement) in measurements where index < total {
-            if let current = item(index), !measurement.matches(current) { continue }
-            ratios[index] = measurement.ratio
-        }
-        return MasonryLayout(grid: grid, total: total, flat: flat, ratios: ratios)
-    }
-
     var body: some View {
-        let plan = layout
+        let plan = layoutCache.layout(
+            grid: grid,
+            total: total,
+            flat: flat,
+            contentID: contentID,
+            measurementRevision: measurementRevision,
+            measurements: measurements,
+            item: item
+        )
         let range = visible.clamped(to: 0..<total)
         let nearby = max(0, range.lowerBound - grid.count)..<min(total, range.upperBound + grid.count)
         GeometryReader { bounds in
@@ -143,7 +206,10 @@ struct BrowserMasonry<Cell: View>: View {
                                     let tile = MasonryTile(height: rect.height, imageHeight: rect.height - plan.caption,
                                                            nearby: !range.contains(index)) { size in
                                         let value = size.ratio == 1 ? nil : size
-                                        if measurements[index] != value { measurements[index] = value }
+                                        if measurements[index] != value {
+                                            measurements[index] = value
+                                            measurementRevision &+= 1
+                                        }
                                     }
                                     cell(index, current, tile)
                                 } else {

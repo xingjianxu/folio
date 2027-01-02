@@ -26,6 +26,12 @@ struct BrowserViewAdaptation {
 }
 
 extension BrowserState {
+    private var adaptableLocation: BrowserLocation? {
+        guard case .location(let location) = viewSource, location.collectionID == nil,
+              listing.hasDirectory, listing.collection == nil else { return nil }
+        return listing.location
+    }
+
     var adaptableDirectory: BrowserDirectory? {
         guard case .location(let location) = viewSource, location.collectionID == nil,
               directory?.collection == nil else { return nil }
@@ -45,7 +51,7 @@ extension BrowserState {
     /// The browser observes this request even in a second window or a restored tab.
     @MainActor
     func adaptationRequest(_ settings: ViewAdaptationSettings, templates: ViewTemplateStore = .shared) -> AdaptationRequest? {
-        guard let location = adaptableDirectory?.location, namedViewID == nil, requestID == nil,
+        guard let location = adaptableLocation, namedViewID == nil, requestID == nil,
               failedLocation == nil, canSaveView else { return nil }
         // A local opt-out also suppresses explicit and inherited templates.
         let bound = settings.preferences.directories[location] != false && templates.boundTemplate(for: location) != nil

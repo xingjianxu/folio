@@ -185,7 +185,7 @@ struct CommandContext {
     }
 
     var hasDirectory: Bool {
-        guard browser.directory != nil, browser.requestID == nil, browser.errorMessage == nil,
+        guard browser.listing.hasDirectory, browser.requestID == nil, browser.errorMessage == nil,
               browser.failedLocation == nil else { return false }
         guard let localFiles = browser.localFiles else { return true }
         return localFiles.context.source == browser.currentLocation?.fileLocation?.source

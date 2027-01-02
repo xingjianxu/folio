@@ -54,7 +54,7 @@ struct BrowserFileList: View {
             let plan = listLayout(width: geometry.size.width)
             let grid = BrowserGridLayout(kind: browser.presentedKind,
                                          size: browser.iconSize, width: geometry.size.width)
-            let groups = grid == nil ? groupedSnapshot?.visibleRows(collapsedPaths: browser.collapsedGroupPaths) : nil
+            let groups = grid == nil ? groupedSnapshot.map { browser.visibleGroupedRows(for: $0) } : nil
             VStack(spacing: 0) {
                 if customHeader {
                     Group {
@@ -503,7 +503,7 @@ struct BrowserFileList: View {
     }
 
     private var snapshot: GroupedSnapshot? {
-        if browser.showsRecentFiles { return .recentFiles(items, now: groupDate) }
+        if browser.showsRecentFiles { return browser.recentFilesGroupedSnapshot(items: items, now: groupDate) }
         guard browser.groupSpec.isGrouped && browser.canSortAndGroupLocally else { return nil }
         return browser.groupedSnapshot(forVisibleItems: items)
     }

@@ -31,11 +31,12 @@ struct BrowserTimelineView: View {
 
     @Environment(PaneLayout.self) private var layout: PaneLayout?
     @Environment(\.timeZone) private var zone
+    @State private var modelCache = BrowserTimeline.Cache()
     @State private var anchor: Date?
 
     var body: some View {
-        let model = BrowserTimeline(items: items, field: configuration.field, session: session, project: project,
-                                    timeZone: zone)
+        let model = modelCache.model(items: items, field: configuration.field, session: session, project: project,
+                                     timeZone: zone)
         let focused = locate == nil ? browser.arrangementAnchor : nil
         let selectedDate = model.events.first { $0.id == focused }?.start
         let axis = model.axis(zoom: configuration.zoom, anchor: anchor ?? selectedDate)
@@ -53,7 +54,7 @@ struct BrowserTimelineView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         if let axis {
-                            let groups = model.groups(in: axis)
+                            let groups = modelCache.groups(in: axis, model: model)
                             if groups.isEmpty {
                                 Text("此时段没有事件").foregroundStyle(.secondary).padding(8)
                             }

@@ -1,6 +1,6 @@
 import Foundation
 
-struct FlatOptions: Equatable {
+struct FlatOptions: Hashable {
     enum Mode: String, CaseIterable {
         case files = "仅文件"
         case grouped = "按目录分组"

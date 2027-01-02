@@ -231,9 +231,7 @@ struct MainWindowShell: View {
                         isInspectorPresented: inspector,
                         savingLayout: $savingLayout, removingLayout: $removingLayout,
                         compact: layout.width.floatsSidebar,
-                        controls: toolbar?.usesStandardMain == true ? nil :
-                            toolbar?.titleBarEntries.map { $0.control(in: toolbarContext) },
-                        mode: toolbar?.displayMode(profile: SettingsStore.shared.active) ?? .automatic,
+                        toolbar: toolbar,
                         edit: { editingToolbar = true }
                     )
                     .frame(maxWidth: max(180, toolbarWidth - minimumBookmarks))
@@ -255,7 +253,7 @@ struct MainWindowShell: View {
             .environment(commands.shelf)
             .environment(commands)
             .focusedSceneValue(commands)
-            .navigationTitle(browser.directory?.name ?? (browser.isLive ? "Folio" : "示例文件"))
+            .modifier(WindowNavigationTitle(browser: browser))
             .onChange(of: ObjectIdentifier(browser)) {
                 if pathEdit?.browser !== browser { pathEdit = nil }
             }
@@ -403,6 +401,14 @@ struct MainWindowShell: View {
             Divider()
             BrowserStatusBar(context: tools.context, jobs: session.jobs, panel: session.bottomPanel)
         }
+    }
+}
+
+private struct WindowNavigationTitle: ViewModifier {
+    let browser: BrowserState
+
+    func body(content: Content) -> some View {
+        content.navigationTitle(browser.listing.name ?? (browser.isLive ? "Folio" : "示例文件"))
     }
 }
 
