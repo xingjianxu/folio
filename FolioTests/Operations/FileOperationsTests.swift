@@ -1617,7 +1617,7 @@ extension FileOperationsTests {
 
     @Test func copyWithVerifySupportsPauseResumeAndCancelDuringVerification() async throws {
         try await withFiles { source, directory, root in
-            let payload = Data(repeating: 0xAB, count: 1_024 * 1024)
+            let payload = Data(repeating: 0xAB, count: 512 * 1024)
             let firstURL = root.appending(path: "pause-verify.bin")
             let secondURL = root.appending(path: "cancel-verify.bin")
             try payload.write(to: firstURL)
@@ -1627,12 +1627,16 @@ extension FileOperationsTests {
             let second = try #require(list.items.first { $0.name == "cancel-verify.bin" })
             let out = try #require(directory.items.first { $0.name == "out" }?.destination)
 
-            let queue = try await source.actions.queue()
-            _ = try await source.actions.queue(.with {
-                $0.instanceID = queue.instanceID
-                $0.version = queue.version
-                $0.edit = .globalLimit(1_500_000)
-            })
+            func setLimit(_ bytesPerSecond: UInt64) async throws {
+                let queue = try await source.actions.queue()
+                _ = try await source.actions.queue(.with {
+                    $0.instanceID = queue.instanceID
+                    $0.version = queue.version
+                    $0.edit = .globalLimit(bytesPerSecond)
+                })
+            }
+
+            try await setLimit(200_000)
 
             // 1. Pause during verification, observe paused state preserving verification progress, then resume.
             let submitted = try await source.actions.submit(.copy([first], to: out, verify: true))
@@ -1642,6 +1646,7 @@ extension FileOperationsTests {
             #expect(paused.summary.state == .paused)
             #expect(paused.summary.verification != nil)
             #expect(paused.stateDescription == "已暂停")
+            try await setLimit(0)
             let resumed = try await source.actions.control(.resume, in: paused)
             let finished = try await source.actions.watch(resumed.summary)
             #expect(finished.summary.state == .succeeded)
@@ -1649,6 +1654,7 @@ extension FileOperationsTests {
             #expect(try Data(contentsOf: root.appending(path: "out/pause-verify.bin")) == payload)
 
             // 2. Cancel during verification and confirm staging is cleaned up without publishing.
+            try await setLimit(200_000)
             let submittedCancel = try await source.actions.submit(.copy([second], to: out, verify: true))
             let enteredCancel = try await source.actions.watch(submittedCancel.summary) { !$0.isVerifying }
             try #require(enteredCancel.isVerifying)
