@@ -27,9 +27,14 @@ struct CopyPlaceholderVisit {
                     if let previous = failures[target.url], case .failed(let otherDate, _) = previous.target.status,
                        otherDate > date { continue }
                     failures[target.url] = (job.summary.jobID, target)
-                case .waiting, .copying:
+                case .waiting, .copying, .verifying:
                     if let existing = active[target.url] {
-                        guard case .waiting = existing.status, case .copying = target.status else { continue }
+                        let incomingActive: Bool
+                        switch target.status {
+                        case .copying, .verifying: incomingActive = true
+                        default: incomingActive = false
+                        }
+                        guard case .waiting = existing.status, incomingActive else { continue }
                     }
                     active[target.url] = target
                 }
@@ -85,6 +90,7 @@ struct CopyPlaceholderCell: View {
         switch target.status {
         case .waiting: "等待复制"
         case .copying: "正在复制"
+        case .verifying: "校验中"
         case .failed: "复制失败"
         }
     }
@@ -100,7 +106,7 @@ struct CopyPlaceholderCell: View {
                 .accessibilityLabel(statusLabel)
         case .waiting:
             ring(nil).frame(width: diameter, height: diameter).accessibilityLabel(statusLabel)
-        case .copying(let fraction):
+        case .copying(let fraction), .verifying(let fraction):
             Group {
                 if let fraction {
                     ring(fraction)

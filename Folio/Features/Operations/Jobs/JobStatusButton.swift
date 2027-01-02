@@ -7,11 +7,12 @@ struct JobStatusButton: View {
     private var status: (title: String, symbol: String) {
         if monitor.source == nil { return ("任务离线", "bolt.slash") }
         if monitor.errorMessage != nil { return ("任务异常", "exclamationmark.triangle") }
-        var pending = 0, waiting = 0, paused = 0, queued = 0, active = 0
+        var pending = 0, waiting = 0, paused = 0, queued = 0, active = 0, verifying = 0
         let jobs = monitor.panelJobs
         for job in jobs {
             if job.recoveryPending { pending += 1 }
             if job.isTracking { active += 1 }
+            if job.isVerifying { verifying += 1 }
             switch job.summary.state {
             case .waiting: waiting += 1
             case .paused: paused += 1
@@ -23,6 +24,7 @@ struct JobStatusButton: View {
         if waiting > 0 { return ("等待决定 \(waiting)", "exclamationmark.circle") }
         if paused > 0 { return ("已暂停 \(paused)", "pause.circle") }
         if active > 0, queued == active { return ("排队中 \(queued)", "list.number") }
+        if active > 0, verifying == active { return ("校验中 \(verifying)", "checkmark.shield") }
         if active > 0 { return ("进行中 \(active)", "arrow.triangle.2.circlepath") }
         if jobs.contains(where: \.needsAttention) { return ("任务异常", "exclamationmark.triangle") }
         if jobs.contains(where: \.hasPermissionWarning) { return ("权限提醒", "exclamationmark.triangle") }
@@ -253,7 +255,8 @@ private struct JobRow: View {
 
     private var scheduling: JobScheduling? {
         guard job.isTracking, let row else { return nil }
-        return JobScheduling(queue: monitor.queue, row: row, paused: job.summary.state == .paused, compact: docked)
+        return JobScheduling(queue: monitor.queue, row: row, paused: job.summary.state == .paused,
+                             verifying: job.summary.verification != nil, compact: docked)
     }
 
     private var showsWaitingReason: Bool { waiting && job.summary.state != .paused }
@@ -492,12 +495,18 @@ private struct JobRow: View {
     }
 
     private var byteBar: some View {
-        HStack(spacing: 6) {
+        let fraction: Double? = if let verification = job.summary.verification {
+            verification.bytesTotal > 0 ? min(1, Double(verification.bytesDone) / Double(verification.bytesTotal)) : nil
+        } else if job.summary.hasBytesTotal, job.summary.bytesTotal > 0 {
+            min(1, Double(job.summary.bytesDone) / Double(job.summary.bytesTotal))
+        } else {
+            nil
+        }
+        return HStack(spacing: 6) {
             progressBar.controlSize(.small)
                 .tint(job.summary.state == .paused ? Color.secondary : Color.accentColor)
-            if job.summary.hasBytesTotal, job.summary.bytesTotal > 0 {
-                Text(Double(job.summary.bytesDone) / Double(job.summary.bytesTotal),
-                     format: .percent.precision(.fractionLength(0)))
+            if let fraction {
+                Text(fraction, format: .percent.precision(.fractionLength(0)))
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(job.summary.state == .paused ? Color.secondary : Color.accentColor)
                     .fixedSize()
@@ -546,8 +555,16 @@ private struct JobRow: View {
 
     @ViewBuilder private var progressBar: some View {
         if job.summary.state == .running || job.summary.state == .paused {
-            if job.summary.hasBytesTotal, job.summary.bytesTotal > 0 {
-                ProgressView(value: Double(job.summary.bytesDone), total: Double(job.summary.bytesTotal))
+            if let verification = job.summary.verification {
+                if verification.bytesTotal > 0 {
+                    ProgressView(value: Double(min(verification.bytesDone, verification.bytesTotal)),
+                                 total: Double(verification.bytesTotal))
+                } else if job.summary.state == .running && !waiting {
+                    ProgressView().progressViewStyle(.linear)
+                }
+            } else if job.summary.hasBytesTotal, job.summary.bytesTotal > 0 {
+                ProgressView(value: Double(min(job.summary.bytesDone, job.summary.bytesTotal)),
+                             total: Double(job.summary.bytesTotal))
             } else if job.summary.state == .running && !waiting {
                 ProgressView().progressViewStyle(.linear)
             }
@@ -659,7 +676,7 @@ struct JobItemDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: FolioVisualStyle.Spacing.small) {
             if !item.hasConflict {
-                Text("\(item.state.statusText) · \(item.displayTitle)").fontWeight(.medium)
+                Text("\(item.displayStatusText) · \(item.displayTitle)").fontWeight(.medium)
                     .lineLimit(1).truncationMode(.middle)
             }
             if let path = item.sourcePath {

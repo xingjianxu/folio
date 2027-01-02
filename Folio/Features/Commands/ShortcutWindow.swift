@@ -167,7 +167,8 @@ struct ShortcutWindow {
             guard let shelf = context.presentation?.shelf, shelf.transfer == nil else { return false }
             return ShelfTransfer.unavailableReason(in: shelf) == nil
         case .clipboardCopy: return context.hasDirectory && browser.isLive && !browser.selectedIDs.isEmpty && browser.selectionIsCurrent
-        case .paste, .moveHere: return context.hasDirectory && browser.directory?.resource?.capabilities.write == true
+        case .paste, .pasteAndVerify, .moveHere, .moveHereAndVerify:
+            return context.hasDirectory && browser.directory?.resource?.capabilities.write == true
         case .chooseApplication: return BrowserOpen.isAvailable(in: browser)
         case .copyFolder: return browser.currentLocation?.nativeDirectoryPath != nil
         case .trash, .jobs, .inbox: return browser.isLive
@@ -293,7 +294,7 @@ struct ShortcutWindow {
         case .promoteTab: layout.promotePeek(in: pane, to: .tab)
         case .promotePane: layout.promotePeek(in: pane, to: .pane)
         #if os(macOS)
-        case .clipboardCopy, .paste, .moveHere: action.sendClipboardAction()
+        case .clipboardCopy, .paste, .pasteAndVerify, .moveHere, .moveHereAndVerify: action.sendClipboardAction()
         case .chooseApplication: BrowserOpen.shared.begin(in: browser, method: .chooseApplication)
         case .copyFolder:
             if let path = browser.currentLocation?.nativeDirectoryPath { PathClipboard.copy(path) }

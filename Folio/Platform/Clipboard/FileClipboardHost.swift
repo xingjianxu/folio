@@ -33,7 +33,7 @@ struct FileClipboardHost: NSViewRepresentable {
 
         var browser: BrowserState? {
             guard let content, !content.presentation.showsCenter, let window, window.isKeyWindow,
-                  window.attachedSheet == nil, !(window.firstResponder is NSText) else { return nil }
+                  window.attachedSheet == nil, !ShortcutInput.protectsInput(in: window) else { return nil }
             let context = CommandContext(layout: content.workspace.layout,
                                          presentation: content.presentation, focus: content.focus ?? .browser)
             guard context.acceptsCommands, context.hasDirectory, !PaneTransfer.unavailable(context.browser)
@@ -73,10 +73,18 @@ private final class ClipboardResponder: NSResponder, NSUserInterfaceValidations 
         } catch { show(error) }
     }
 
-    @objc func paste(_ sender: Any?) { pasteFiles(.copy) }
-    @objc func moveHere(_ sender: Any?) { pasteFiles(.move) }
+    @objc func paste(_ sender: Any?) {
+        let shiftMenuClick = sender is NSMenuItem && NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+        pasteFiles(.copy, verify: shiftMenuClick)
+    }
+    @objc func pasteAndVerify(_ sender: Any?) { pasteFiles(.copy, verify: true) }
+    @objc func moveHere(_ sender: Any?) {
+        let shiftMenuClick = sender is NSMenuItem && NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+        pasteFiles(.move, verify: shiftMenuClick)
+    }
+    @objc func moveHereAndVerify(_ sender: Any?) { pasteFiles(.move, verify: true) }
 
-    private func pasteFiles(_ kind: TransferKind) {
+    private func pasteFiles(_ kind: TransferKind, verify: Bool = false) {
         guard canPaste, let browser = host?.browser, let localFiles = browser.localFiles,
               let target = browser.directory?.resource else { return }
         let source = localFiles.context.source
@@ -88,7 +96,7 @@ private final class ClipboardResponder: NSResponder, NSUserInterfaceValidations 
             Task {
                 defer { busy = false }
                 do {
-                    let action = try await files.action(kind, to: target, in: source, page: localFiles.page)
+                    let action = try await files.action(kind, to: target, in: source, verify: verify, page: localFiles.page)
                     guard host?.browser === browser, browser.directory?.resource?.id == target.id,
                           browser.currentLocation == target.transferLocation,
                           localFiles.context.source == source, board.changeCount == change else {
@@ -116,7 +124,9 @@ extension WindowAction {
         switch self {
         case .clipboardCopy: selector = #selector(ClipboardResponder.copy(_:))
         case .paste: selector = #selector(ClipboardResponder.paste(_:))
+        case .pasteAndVerify: selector = #selector(ClipboardResponder.pasteAndVerify(_:))
         case .moveHere: selector = #selector(ClipboardResponder.moveHere(_:))
+        case .moveHereAndVerify: selector = #selector(ClipboardResponder.moveHereAndVerify(_:))
         default: return false
         }
         guard let responder = NSApp.target(forAction: selector) as? ClipboardResponder else { return false }
@@ -125,18 +135,96 @@ extension WindowAction {
 }
 
 struct FileClipboardCommands: Commands {
-    @FocusedValue(PaneLayout.self) private var layout
-    @FocusedValue(\.browserCommandFocus) private var focus
+    static let pasteVerifyTitle = "粘贴并校验"
+    static let moveHereTitle = "将项目移到这里"
+    static let moveHereVerifyTitle = "将项目移到这里并校验"
 
     var body: some Commands {
         CommandGroup(after: .pasteboard) {
-            Button("将项目移到这里") {
+            Button(Self.pasteVerifyTitle) {
+                NSApp.sendAction(#selector(ClipboardResponder.pasteAndVerify(_:)), to: nil, from: nil)
+            }
+            .keyboardShortcut("v", modifiers: [.shift, .command])
+
+            Button(Self.moveHereTitle) {
                 NSApp.sendAction(#selector(ClipboardResponder.moveHere(_:)), to: nil, from: nil)
             }
             .keyboardShortcut("v", modifiers: [.option, .command])
-            .disabled((focus ?? .browser) != .browser ||
-                      layout?.activePane.browser.directory?.resource?.capabilities.write != true)
+
+            Button(Self.moveHereVerifyTitle) {
+                NSApp.sendAction(#selector(ClipboardResponder.moveHereAndVerify(_:)), to: nil, from: nil)
+            }
+            .keyboardShortcut("v", modifiers: [.option, .shift, .command])
         }
+    }
+
+    @MainActor
+    static func prepareClipboardItems(in menu: NSMenu, requireMainSubmenu: Bool = true) {
+        if menu === NSApp.mainMenu {
+            for item in menu.items {
+                if let submenu = item.submenu {
+                    prepareClipboardItems(in: submenu, requireMainSubmenu: requireMainSubmenu)
+                }
+            }
+            return
+        }
+        if requireMainSubmenu {
+            guard menu.supermenu === NSApp.mainMenu else { return }
+        }
+        bindResponderAction(in: menu, title: pasteVerifyTitle, selector: #selector(ClipboardResponder.pasteAndVerify(_:)))
+        bindResponderAction(in: menu, title: moveHereTitle, selector: #selector(ClipboardResponder.moveHere(_:)))
+        bindResponderAction(in: menu, title: moveHereVerifyTitle, selector: #selector(ClipboardResponder.moveHereAndVerify(_:)))
+        pairShiftAlternate(
+            in: menu,
+            normal: {
+                !$0.isAlternate && $0.keyEquivalent.lowercased() == "v" &&
+                    $0.keyEquivalentModifierMask == .command
+            },
+            alternateTitle: pasteVerifyTitle,
+            alternateMask: [.command, .shift]
+        )
+        pairShiftAlternate(
+            in: menu,
+            normal: { !$0.isAlternate && $0.title == moveHereTitle },
+            alternateTitle: moveHereVerifyTitle,
+            alternateMask: [.option, .command, .shift]
+        )
+    }
+
+    /// Route clipboard menu items directly through AppKit's responder chain so
+    /// `ClipboardResponder.validateUserInterfaceItem` disables them automatically
+    /// in text editors, sheets, inline renames, or when the pasteboard has no files.
+    @MainActor
+    private static func bindResponderAction(in menu: NSMenu, title: String, selector: Selector) {
+        guard let item = menu.items.first(where: { $0.title == title }) else { return }
+        if item.target != nil { item.target = nil }
+        if item.action != selector { item.action = selector }
+    }
+
+    @MainActor
+    private static func pairShiftAlternate(
+        in menu: NSMenu,
+        normal matchesNormal: (NSMenuItem) -> Bool,
+        alternateTitle: String,
+        alternateMask: NSEvent.ModifierFlags
+    ) {
+        guard let normalIndex = menu.items.firstIndex(where: matchesNormal),
+              let alternateIndex = menu.items.firstIndex(where: { $0.title == alternateTitle }),
+              normalIndex != alternateIndex else { return }
+        let alternate = menu.items[alternateIndex]
+        if alternateIndex != normalIndex + 1 {
+            menu.removeItem(at: alternateIndex)
+            guard let updatedNormalIndex = menu.items.firstIndex(where: matchesNormal) else {
+                menu.addItem(alternate)
+                return
+            }
+            menu.insertItem(alternate, at: updatedNormalIndex + 1)
+        }
+        if alternate.keyEquivalent != "v" { alternate.keyEquivalent = "v" }
+        if alternate.keyEquivalentModifierMask != alternateMask {
+            alternate.keyEquivalentModifierMask = alternateMask
+        }
+        if !alternate.isAlternate { alternate.isAlternate = true }
     }
 }
 #endif

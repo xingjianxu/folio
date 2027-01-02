@@ -3,7 +3,8 @@ import SwiftUI
 enum ShortcutPreset {
     // Standard Edit and Settings menu items keep their AppKit responder-chain semantics.
     static let native: [ShortcutBinding] = [
-        (.clipboardCopy, "⌘C"), (.paste, "⌘V"), (.moveHere, "⌥⌘V"), (.settings, "⌘,")
+        (.clipboardCopy, "⌘C"), (.paste, "⌘V"), (.pasteAndVerify, "⇧⌘V"),
+        (.moveHere, "⌥⌘V"), (.moveHereAndVerify, "⌥⇧⌘V"), (.settings, "⌘,")
     ].map { (action: WindowAction, key: String) in
         ShortcutBinding(.window(action), ShortcutNotation.parse(key)!, scope: .system)
     }
@@ -74,7 +75,7 @@ extension ShortcutBinding {
             if SpaceConfiguration.shortcuts.contains(title) { return "“\(title)”用于切换工作空间，请在工作空间中分配。" }
             switch title {
             case "⌘Space", "⌥⌘Space", "⌘⇥", "⇧⌘⇥", "⌃Space", "⌃⌥Space", "⇧⌘3", "⇧⌘4", "⇧⌘5",
-                 "⌘H", "⌥⌘H", "⌘M", "⌘,", "⌘Z", "⇧⌘Z", "⌘X", "⌘C", "⌘V", "⌥⌘V":
+                 "⌘H", "⌥⌘H", "⌘M", "⌘,", "⌘Z", "⇧⌘Z", "⌘X", "⌘C", "⌘V", "⇧⌘V", "⌥⌘V", "⌥⇧⌘V":
                 return "“\(title)”已由系统或应用菜单占用，请换一个键位。"
             default: break
             }

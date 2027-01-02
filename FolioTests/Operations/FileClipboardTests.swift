@@ -163,5 +163,73 @@ struct FileClipboardTests {
             }
         }
     }
+
+    @Test(arguments: [TransferKind.copy, .move])
+    func verifyFlagDefaultsToFalseAndPropagatesWhenRequested(_ kind: TransferKind) async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let target = resource("/out", directory: true)
+        let file = resource("/in/draft.txt")
+        let items = page("/in", [file]).entries.map(LocalDirectorySource.item)
+        try FileClipboard.write(items, from: target.id.source, to: board)
+        let files = try FileClipboard.read(board)
+
+        let defaultAction = try await files.action(kind, to: target, in: target.id.source) { request in
+            request.location.address == target.address ? page("/out") : page("/in", [file])
+        }
+        let defaultPlan = try defaultAction.request(in: "fixture")
+        #expect(defaultPlan.verifyContent == nil)
+
+        let verifiedAction = try await files.action(kind, to: target, in: target.id.source, verify: true) { request in
+            request.location.address == target.address ? page("/out") : page("/in", [file])
+        }
+        let verifiedPlan = try verifiedAction.request(in: "fixture")
+        #expect(verifiedPlan.verifyContent == true)
+    }
+
+    @Test(arguments: [("编辑", "拷贝", "粘贴", "删除"), ("Edit", "Copy", "Paste", "Delete")])
+    func prepareClipboardItemsConfiguresShiftAlternatesInEditMenu(
+        _ titles: (menu: String, copy: String, paste: String, delete: String)
+    ) throws {
+        let edit = NSMenu(title: titles.menu)
+        let dummyTarget = NSObject()
+        let copy = NSMenuItem(title: titles.copy, action: nil, keyEquivalent: "c")
+        copy.keyEquivalentModifierMask = .command
+        let paste = NSMenuItem(title: titles.paste, action: nil, keyEquivalent: "v")
+        paste.keyEquivalentModifierMask = .command
+        let delete = NSMenuItem(title: titles.delete, action: nil, keyEquivalent: "")
+        let verifyPaste = NSMenuItem(title: FileClipboardCommands.pasteVerifyTitle, action: nil, keyEquivalent: "v")
+        verifyPaste.target = dummyTarget
+        verifyPaste.keyEquivalentModifierMask = [.shift, .command]
+        let moveHere = NSMenuItem(title: FileClipboardCommands.moveHereTitle, action: nil, keyEquivalent: "v")
+        moveHere.target = dummyTarget
+        moveHere.keyEquivalentModifierMask = [.option, .command]
+        let verifyMove = NSMenuItem(title: FileClipboardCommands.moveHereVerifyTitle, action: nil, keyEquivalent: "v")
+        verifyMove.target = dummyTarget
+        verifyMove.keyEquivalentModifierMask = [.option, .shift, .command]
+        for item in [copy, paste, delete, verifyPaste, moveHere, verifyMove] { edit.addItem(item) }
+
+        // Running twice verifies re-entrant menu notification idempotence.
+        FileClipboardCommands.prepareClipboardItems(in: edit, requireMainSubmenu: false)
+        FileClipboardCommands.prepareClipboardItems(in: edit, requireMainSubmenu: false)
+
+        let pasteIdx = try #require(edit.items.firstIndex(of: paste))
+        #expect(edit.items[pasteIdx + 1] === verifyPaste)
+        #expect(verifyPaste.isAlternate)
+        #expect(verifyPaste.target == nil)
+        #expect(verifyPaste.action == NSSelectorFromString("pasteAndVerify:"))
+        #expect(verifyPaste.keyEquivalent == "v")
+        #expect(verifyPaste.keyEquivalentModifierMask == [.command, .shift])
+
+        let moveIdx = try #require(edit.items.firstIndex(of: moveHere))
+        #expect(moveHere.target == nil)
+        #expect(moveHere.action == NSSelectorFromString("moveHere:"))
+        #expect(edit.items[moveIdx + 1] === verifyMove)
+        #expect(verifyMove.isAlternate)
+        #expect(verifyMove.target == nil)
+        #expect(verifyMove.action == NSSelectorFromString("moveHereAndVerify:"))
+        #expect(verifyMove.keyEquivalent == "v")
+        #expect(verifyMove.keyEquivalentModifierMask == [.option, .command, .shift])
+    }
 }
 #endif

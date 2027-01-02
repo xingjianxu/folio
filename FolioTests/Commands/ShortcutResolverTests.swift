@@ -237,6 +237,15 @@ extension ShortcutResolverTests {
         #expect(try event(255, .command, "j").shortcut == nil)
     }
 
+    @Test func shiftPasteShortcutsAreReservedAndResolveAsNativeBindings() throws {
+        let pasteVerify = try #require(try event(kVK_ANSI_V, [.shift, .command], "V").shortcut)
+        let moveVerify = try #require(try event(kVK_ANSI_V, [.option, .shift, .command], "V").shortcut)
+        #expect(ShortcutPreset.native.first { $0.keys == [pasteVerify] }?.command == .window(.pasteAndVerify))
+        #expect(ShortcutPreset.native.first { $0.keys == [moveVerify] }?.command == .window(.moveHereAndVerify))
+        #expect(ShortcutBinding.reserved([pasteVerify]) != nil)
+        #expect(ShortcutBinding.reserved([moveVerify]) != nil)
+    }
+
     @Test func unhandledCloseKeysCannotFallThroughToAppKitOnAnotherLayout() throws {
         let logicalW = try event(kVK_ANSI_Z, .command, "w")
         #expect(logicalW.shortcut == KeyboardShortcut("z"))

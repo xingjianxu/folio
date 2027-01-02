@@ -26,6 +26,73 @@ struct JobMonitorTests {
         #expect(job.itemFailures.count == 1)
     }
 
+    @Test func verificationStatePresentationFormatsStatusCountsAndByteProgress() throws {
+        var job = FolioJobSnapshot()
+        job.summary.kind = .copy
+        job.summary.state = .running
+        job.summary.bytesTotal = 4_096
+        job.summary.bytesDone = 4_096
+        job.summary.verification = VerifyProgress(bytesDone: 1_024, bytesTotal: 4_096)
+        var item = FolioJobItemResult()
+        item.index = 0
+        item.state = .running
+        item.verifying = true
+        job.items = [item]
+
+        #expect(job.isVerifying)
+        #expect(job.stateDescription == "校验中")
+        #expect(job.itemCounts == "校验中 1")
+        #expect(job.byteProgress == "已校验 \(UInt64(1_024).jobSize) / \(UInt64(4_096).jobSize)")
+        #expect(job.items[0].displayStatusText == "校验中")
+
+        // Pausing preserves verification progress while showing paused state.
+        job.summary.state = .paused
+        #expect(!job.isVerifying)
+        #expect(job.stateDescription == "已暂停")
+        #expect(job.itemCounts == "已暂停 1")
+        #expect(job.byteProgress == "已校验 \(UInt64(1_024).jobSize) / \(UInt64(4_096).jobSize)")
+
+        // Zero-byte verification shows generic verifying label.
+        job.summary.state = .running
+        job.summary.verification = VerifyProgress(bytesDone: 0, bytesTotal: 0)
+        #expect(job.byteProgress == "正在校验")
+
+        // Persisted plist round-trip keeps verification optional and decodable.
+        let decoded = try PropertyListDecoder().decode(FolioJobSnapshot.self, from: PropertyListEncoder().encode(job))
+        #expect(decoded.summary.verification == job.summary.verification)
+        #expect(decoded.items[0].verifying == true)
+
+        // Menu bar snapshot formats verifying state and progress without stale transfer speed.
+        var summary = FolioJobSummary()
+        summary.instanceID = "inst"
+        summary.jobID = "job-1"
+        summary.requestID = "req-1"
+        summary.kind = .copy
+        summary.state = .running
+        summary.bytesTotal = 4_096
+        summary.bytesDone = 4_096
+        summary.verification = VerifyProgress(bytesDone: 2_048, bytesTotal: 4_096)
+        var queue = FolioQueueSnapshot()
+        queue.instanceID = "inst"
+        let menuBar = try MenuBarSnapshot(instance: "inst", jobs: [summary], queue: queue,
+                                          page: FolioMessagePage(), previous: nil)
+        #expect(menuBar.detail(summary) == "校验中 · 已校验 \(UInt64(2_048).jobSize) / \(UInt64(4_096).jobSize)")
+        summary.state = .paused
+        #expect(menuBar.detail(summary) == "已暂停 · 已校验 \(UInt64(2_048).jobSize) / \(UInt64(4_096).jobSize)")
+
+        // Backward-compatibility: legacy plist payloads missing new optional keys decode cleanly.
+        let legacyPlanData = try PropertyListEncoder().encode(FileActionPlan())
+        var legacyPlanDict = try #require(try PropertyListSerialization.propertyList(from: legacyPlanData, format: nil) as? [String: Any])
+        legacyPlanDict.removeValue(forKey: "verifyContent")
+        let strippedPlan = try PropertyListSerialization.data(fromPropertyList: legacyPlanDict, format: .binary, options: 0)
+        let decodedPlan = try PropertyListDecoder().decode(FileActionPlan.self, from: strippedPlan)
+        #expect(decodedPlan.verifyContent == nil)
+
+        let legacySnapData = try PropertyListEncoder().encode(FolioJobSnapshot())
+        let decodedLegacySnap = try PropertyListDecoder().decode(FolioJobSnapshot.self, from: legacySnapData)
+        #expect(decodedLegacySnap.summary.verification == nil)
+    }
+
     @Test func compactHistoryRetainsMatchingJobWithNoOrdinaryRows() {
         var record = FolioHistoryRecord()
         record.job.summary.kind = .copy

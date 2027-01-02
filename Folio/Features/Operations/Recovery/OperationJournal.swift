@@ -48,8 +48,15 @@ struct ScheduledFileJob: Codable {
                     guard job.isActive else { return nil }
                     status = .waiting
                 case .running where job.isActive:
-                    let progress = item.bytesTotal > 0 ? min(1, Double(item.bytesDone) / Double(item.bytesTotal)) : nil
-                    status = state == .running ? .copying(progress) : .waiting
+                    if item.verifying == true {
+                        let progress = job.summary.verification.flatMap {
+                            $0.bytesTotal > 0 ? min(1, Double($0.bytesDone) / Double($0.bytesTotal)) : nil
+                        }
+                        status = state == .running ? .verifying(progress) : .waiting
+                    } else {
+                        let progress = item.bytesTotal > 0 ? min(1, Double(item.bytesDone) / Double(item.bytesTotal)) : nil
+                        status = state == .running ? .copying(progress) : .waiting
+                    }
                 default:
                     return nil
                 }
@@ -74,6 +81,12 @@ struct ScheduledFileJob: Codable {
     mutating func transition(_ state: FolioJobState) {
         record.job.summary.state = state
         record.job.recoveryPending = state == .interrupted
+        if state != .running && state != .paused {
+            record.job.summary.verification = nil
+            for index in record.job.items.indices {
+                record.job.items[index].verifying = nil
+            }
+        }
         switch state {
         case .running, .queued:
             record.job.controls = [.pause, .cancel]
