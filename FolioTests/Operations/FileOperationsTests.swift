@@ -1662,20 +1662,30 @@ extension FileOperationsTests {
         }
     }
 
-    @Test func copyAndMoveWithVerifyRejectCorruptedStagingAndPreserveSource() async throws {
+    @Test func copyWithVerifyRejectsCorruptedStagingAndPreservesSourceAndExistingTarget() async throws {
         try await withFiles { source, directory, root in
             let payload = Data("original-verified-content".utf8)
             let fileURL = root.appending(path: "corrupt-test.txt")
+            let emptyURL = root.appending(path: "zero-verified.txt")
             try payload.write(to: fileURL)
+            try Data().write(to: emptyURL)
             let list = try await source.list(.init(location: nil, ascending: true, text: "", locate: false))
             let file = try #require(list.items.first { $0.name == "corrupt-test.txt" })
+            let empty = try #require(list.items.first { $0.name == "zero-verified.txt" })
             let out = try #require(directory.items.first { $0.name == "out" }?.destination)
 
+            // 1. Zero-byte file copy with verify succeeds cleanly without buffer allocation issues.
+            let emptyDone = try await source.actions.watch(
+                try await source.actions.submit(.copy([empty], to: out, verify: true)).summary
+            )
+            #expect(emptyDone.summary.state == .succeeded)
+            #expect(try Data(contentsOf: root.appending(path: "out/zero-verified.txt")).isEmpty)
+
+            // 2. Corrupted staging on fresh copy fails without publishing and cleans up staging.
             let hookKey = fileURL.standardizedFileURL.path
             defer { FileTransfer.beforeVerifyForTesting.withLock { _ = $0.removeValue(forKey: hookKey) } }
             FileTransfer.beforeVerifyForTesting.withLock {
                 $0[hookKey] = { _, staged in
-                    // Flip a byte in the staged file before verification begins.
                     let handle = try FileHandle(forUpdating: staged)
                     defer { try? handle.close() }
                     try handle.seek(toOffset: 0)
@@ -1692,6 +1702,22 @@ extension FileOperationsTests {
             #expect(!FileManager.default.fileExists(atPath: root.appending(path: "out/corrupt-test.txt").path))
             #expect(try stagingFiles(in: root.appending(path: "out")).isEmpty)
             #expect(try Data(contentsOf: fileURL) == payload)
+
+            // 3. Corrupted staging on replace conflict preserves the existing target untouched.
+            let existingTarget = root.appending(path: "out/corrupt-test.txt")
+            let oldContent = Data("keep-existing-target".utf8)
+            try oldContent.write(to: existingTarget)
+            let replaceJob = try await source.actions.submit(.copy([file], to: out, verify: true))
+            let waiting = try await source.actions.watch(replaceJob.summary) { $0.summary.state != .waiting }
+            let conflict = try #require(waiting.conflicts.first?.conflict)
+            var decision = FolioConflictDecision()
+            decision.query = waiting.summary.conflictQuery(conflict)
+            decision.choice = .replace
+            let decided = try await source.actions.decide(decision, in: waiting.summary)
+            let replaceFailed = try await source.actions.watch(decided.summary)
+            #expect(replaceFailed.summary.state == .failed)
+            #expect(try Data(contentsOf: existingTarget) == oldContent)
+            #expect(try stagingFiles(in: root.appending(path: "out")).isEmpty)
         }
     }
 

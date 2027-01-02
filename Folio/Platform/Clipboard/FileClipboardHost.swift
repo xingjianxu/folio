@@ -33,7 +33,7 @@ struct FileClipboardHost: NSViewRepresentable {
 
         var browser: BrowserState? {
             guard let content, !content.presentation.showsCenter, let window, window.isKeyWindow,
-                  window.attachedSheet == nil, !(window.firstResponder is NSText) else { return nil }
+                  window.attachedSheet == nil, !ShortcutInput.protectsInput(in: window) else { return nil }
             let context = CommandContext(layout: content.workspace.layout,
                                          presentation: content.presentation, focus: content.focus ?? .browser)
             guard context.acceptsCommands, context.hasDirectory, !PaneTransfer.unavailable(context.browser)
@@ -139,33 +139,22 @@ struct FileClipboardCommands: Commands {
     static let moveHereTitle = "将项目移到这里"
     static let moveHereVerifyTitle = "将项目移到这里并校验"
 
-    @FocusedValue(PaneLayout.self) private var layout
-    @FocusedValue(\.browserCommandFocus) private var focus
-
-    private var pasteDisabled: Bool {
-        (focus ?? .browser) != .browser ||
-            layout?.activePane.browser.directory?.resource?.capabilities.write != true
-    }
-
     var body: some Commands {
         CommandGroup(after: .pasteboard) {
             Button(Self.pasteVerifyTitle) {
                 NSApp.sendAction(#selector(ClipboardResponder.pasteAndVerify(_:)), to: nil, from: nil)
             }
             .keyboardShortcut("v", modifiers: [.shift, .command])
-            .disabled(pasteDisabled)
 
             Button(Self.moveHereTitle) {
                 NSApp.sendAction(#selector(ClipboardResponder.moveHere(_:)), to: nil, from: nil)
             }
             .keyboardShortcut("v", modifiers: [.option, .command])
-            .disabled(pasteDisabled)
 
             Button(Self.moveHereVerifyTitle) {
                 NSApp.sendAction(#selector(ClipboardResponder.moveHereAndVerify(_:)), to: nil, from: nil)
             }
             .keyboardShortcut("v", modifiers: [.option, .shift, .command])
-            .disabled(pasteDisabled)
         }
     }
 
@@ -182,6 +171,9 @@ struct FileClipboardCommands: Commands {
         if requireMainSubmenu {
             guard menu.supermenu === NSApp.mainMenu else { return }
         }
+        bindResponderAction(in: menu, title: pasteVerifyTitle, selector: #selector(ClipboardResponder.pasteAndVerify(_:)))
+        bindResponderAction(in: menu, title: moveHereTitle, selector: #selector(ClipboardResponder.moveHere(_:)))
+        bindResponderAction(in: menu, title: moveHereVerifyTitle, selector: #selector(ClipboardResponder.moveHereAndVerify(_:)))
         pairShiftAlternate(
             in: menu,
             normal: {
@@ -197,6 +189,16 @@ struct FileClipboardCommands: Commands {
             alternateTitle: moveHereVerifyTitle,
             alternateMask: [.option, .command, .shift]
         )
+    }
+
+    /// Route clipboard menu items directly through AppKit's responder chain so
+    /// `ClipboardResponder.validateUserInterfaceItem` disables them automatically
+    /// in text editors, sheets, inline renames, or when the pasteboard has no files.
+    @MainActor
+    private static func bindResponderAction(in menu: NSMenu, title: String, selector: Selector) {
+        guard let item = menu.items.first(where: { $0.title == title }) else { return }
+        if item.target != nil { item.target = nil }
+        if item.action != selector { item.action = selector }
     }
 
     @MainActor

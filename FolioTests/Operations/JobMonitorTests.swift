@@ -61,6 +61,36 @@ struct JobMonitorTests {
         let decoded = try PropertyListDecoder().decode(FolioJobSnapshot.self, from: PropertyListEncoder().encode(job))
         #expect(decoded.summary.verification == job.summary.verification)
         #expect(decoded.items[0].verifying == true)
+
+        // Menu bar snapshot formats verifying state and progress without stale transfer speed.
+        var summary = FolioJobSummary()
+        summary.instanceID = "inst"
+        summary.jobID = "job-1"
+        summary.requestID = "req-1"
+        summary.kind = .copy
+        summary.state = .running
+        summary.bytesTotal = 4_096
+        summary.bytesDone = 4_096
+        summary.verification = VerifyProgress(bytesDone: 2_048, bytesTotal: 4_096)
+        var queue = FolioQueueSnapshot()
+        queue.instanceID = "inst"
+        let menuBar = try MenuBarSnapshot(instance: "inst", jobs: [summary], queue: queue,
+                                          page: FolioMessagePage(), previous: nil)
+        #expect(menuBar.detail(summary) == "校验中 · 已校验 \(UInt64(2_048).jobSize) / \(UInt64(4_096).jobSize)")
+        summary.state = .paused
+        #expect(menuBar.detail(summary) == "已暂停 · 已校验 \(UInt64(2_048).jobSize) / \(UInt64(4_096).jobSize)")
+
+        // Backward-compatibility: legacy plist payloads missing new optional keys decode cleanly.
+        let legacyPlanData = try PropertyListEncoder().encode(FileActionPlan())
+        var legacyPlanDict = try #require(try PropertyListSerialization.propertyList(from: legacyPlanData, format: nil) as? [String: Any])
+        legacyPlanDict.removeValue(forKey: "verifyContent")
+        let strippedPlan = try PropertyListSerialization.data(fromPropertyList: legacyPlanDict, format: .binary, options: 0)
+        let decodedPlan = try PropertyListDecoder().decode(FileActionPlan.self, from: strippedPlan)
+        #expect(decodedPlan.verifyContent == nil)
+
+        let legacySnapData = try PropertyListEncoder().encode(FolioJobSnapshot())
+        let decodedLegacySnap = try PropertyListDecoder().decode(FolioJobSnapshot.self, from: legacySnapData)
+        #expect(decodedLegacySnap.summary.verification == nil)
     }
 
     @Test func compactHistoryRetainsMatchingJobWithNoOrdinaryRows() {

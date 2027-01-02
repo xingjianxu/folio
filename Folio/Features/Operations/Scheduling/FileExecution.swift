@@ -287,26 +287,20 @@ extension FileScheduler {
             let onVerifyProgress: (@Sendable (UInt64) -> Void)? = verifyContent ? { @Sendable bytes in
                 _ = Task { await self.reportVerificationProgress(jobID, index: index, bytesDone: bytes) }
             } : nil
-            let copyResult: FileTransfer.CopyResult
-            do {
-                copyResult = try await FileTransfer.copy(
-                    url,
-                    to: target,
-                    job: job,
-                    index: index,
-                    throttle: throttle,
-                    verify: verifyContent,
-                    expectedSourceVersion: job.versions[index],
-                    onProgress: { bytes in
-                        Task { await self.reportProgress(jobID, index: index, bytesDone: bytes) }
-                    },
-                    onVerifyStart: onVerifyStart,
-                    onVerifyProgress: onVerifyProgress
-                )
-            } catch {
-                if verifyContent { endVerification(jobID, index: index) }
-                throw error
-            }
+            let copyResult = try await FileTransfer.copy(
+                url,
+                to: target,
+                job: job,
+                index: index,
+                throttle: throttle,
+                verify: verifyContent,
+                expectedSourceVersion: job.versions[index],
+                onProgress: { bytes in
+                    Task { await self.reportProgress(jobID, index: index, bytesDone: bytes) }
+                },
+                onVerifyStart: onVerifyStart,
+                onVerifyProgress: onVerifyProgress
+            )
             if verifyContent { endVerification(jobID, index: index) }
             preserved = copyResult.preserved
         } else if inputKind == .symlink {

@@ -446,7 +446,12 @@ enum FileTransfer {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt64, Error>) in
                     transferQueue.async {
                         do {
-                            let bytes = try verificationBytes(at: input, isTaskCancelled: { cancelled.withLock { $0 } })
+                            let bytes = try verificationBytes(
+                                at: input,
+                                jobID: jobID,
+                                throttle: throttle,
+                                isTaskCancelled: { cancelled.withLock { $0 } }
+                            )
                             continuation.resume(returning: bytes)
                         } catch {
                             continuation.resume(throwing: error)
@@ -487,8 +492,11 @@ enum FileTransfer {
         return CopyResult(preserved: stagedResult.preserved, cloned: stagedResult.cloned)
     }
 
-    static func verificationBytes(at url: URL, isTaskCancelled: () -> Bool) throws -> UInt64 {
-        if isTaskCancelled() { throw CancellationError() }
+    static func verificationBytes(at url: URL, jobID: String, throttle: TransferThrottle,
+                                  isTaskCancelled: () -> Bool) throws -> UInt64 {
+        guard throttle.wait(jobID: jobID, bytes: 0, isTaskCancelled: isTaskCancelled) else {
+            throw CancellationError()
+        }
         let info = try LocalFiles.metadata(url)
         switch info.st_mode & S_IFMT {
         case S_IFREG:
@@ -496,7 +504,12 @@ enum FileTransfer {
         case S_IFDIR:
             var total: UInt64 = 0
             for name in try LocalFiles.names(in: url) {
-                total &+= try verificationBytes(at: url.appending(path: name), isTaskCancelled: isTaskCancelled)
+                total &+= try verificationBytes(
+                    at: url.appending(component: name, directoryHint: .notDirectory),
+                    jobID: jobID,
+                    throttle: throttle,
+                    isTaskCancelled: isTaskCancelled
+                )
             }
             return total
         case S_IFLNK:
@@ -507,13 +520,23 @@ enum FileTransfer {
     }
 
     private final class VerifyProgressTracker {
+        static let maxChunk = 1 << 20
         var verifiedBytes: UInt64 = 0
         var lastReportedTime: TimeInterval = 0
         var lastReportedBytes: UInt64 = 0
+        var srcBuf: [UInt8] = []
+        var dstBuf: [UInt8] = []
         let onProgress: ((UInt64) -> Void)?
 
         init(onProgress: ((UInt64) -> Void)?) {
             self.onProgress = onProgress
+        }
+
+        func ensureBuffers() {
+            if srcBuf.isEmpty {
+                srcBuf = [UInt8](repeating: 0, count: Self.maxChunk)
+                dstBuf = [UInt8](repeating: 0, count: Self.maxChunk)
+            }
         }
 
         func advance(by delta: UInt64, force: Bool = false) {
@@ -576,8 +599,8 @@ enum FileTransfer {
             guard try Set(names) == Set(LocalFiles.names(in: staged)) else { throw verificationFailed }
             for name in names.sorted() {
                 try verifyTreeContent(
-                    from: source.appending(path: name),
-                    to: staged.appending(path: name),
+                    from: source.appending(component: name, directoryHint: .notDirectory),
+                    to: staged.appending(component: name, directoryHint: .notDirectory),
                     jobID: jobID,
                     throttle: throttle,
                     isTaskCancelled: isTaskCancelled,
@@ -612,11 +635,11 @@ enum FileTransfer {
         isTaskCancelled: () -> Bool,
         tracker: VerifyProgressTracker
     ) throws {
-        let srcFD = open(source.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let srcFD = open(source.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard srcFD >= 0 else { throw LocalFiles.error() }
         defer { close(srcFD) }
 
-        let dstFD = open(staged.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let dstFD = open(staged.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard dstFD >= 0 else { throw LocalFiles.error() }
         defer { close(dstFD) }
 
@@ -634,37 +657,40 @@ enum FileTransfer {
         }
 
         let expectedSize = UInt64(max(0, srcInfo.st_size))
-        let maxChunk = 1 << 20
-        var srcBuf = [UInt8](repeating: 0, count: maxChunk)
-        var dstBuf = [UInt8](repeating: 0, count: maxChunk)
-        var remaining = expectedSize
+        if expectedSize > 0 {
+            tracker.ensureBuffers()
+            var remaining = expectedSize
 
-        while remaining > 0 {
-            let rateLimit = throttle.effectiveLimit(for: jobID)
-            let targetChunk = rateLimit > 0 ? Int(min(UInt64(maxChunk), max(16 << 10, rateLimit / 8))) : maxChunk
-            let toRead = Int(min(remaining, UInt64(targetChunk)))
+            while remaining > 0 {
+                let rateLimit = throttle.effectiveLimit(for: jobID)
+                let targetChunk = rateLimit > 0
+                    ? Int(min(UInt64(VerifyProgressTracker.maxChunk), max(16 << 10, rateLimit / 8)))
+                    : VerifyProgressTracker.maxChunk
+                let toRead = Int(min(remaining, UInt64(targetChunk)))
 
-            let srcCount = try readFull(fd: srcFD, buffer: &srcBuf, count: toRead, isTaskCancelled: isTaskCancelled)
-            let dstCount = try readFull(fd: dstFD, buffer: &dstBuf, count: toRead, isTaskCancelled: isTaskCancelled)
-            guard srcCount == toRead, dstCount == toRead else { throw verificationFailed }
-            let equal = srcBuf.withUnsafeBytes { sPtr in
-                dstBuf.withUnsafeBytes { dPtr in
-                    memcmp(sPtr.baseAddress!, dPtr.baseAddress!, toRead) == 0
+                let srcCount = try readFull(fd: srcFD, buffer: &tracker.srcBuf, count: toRead, isTaskCancelled: isTaskCancelled)
+                let dstCount = try readFull(fd: dstFD, buffer: &tracker.dstBuf, count: toRead, isTaskCancelled: isTaskCancelled)
+                guard srcCount == toRead, dstCount == toRead else { throw verificationFailed }
+                let equal = tracker.srcBuf.withUnsafeBytes { sPtr in
+                    tracker.dstBuf.withUnsafeBytes { dPtr in
+                        memcmp(sPtr.baseAddress!, dPtr.baseAddress!, toRead) == 0
+                    }
                 }
-            }
-            guard equal else { throw verificationFailed }
+                guard equal else { throw verificationFailed }
 
-            remaining -= UInt64(toRead)
-            tracker.advance(by: UInt64(toRead))
+                remaining -= UInt64(toRead)
+                tracker.advance(by: UInt64(toRead))
 
-            guard throttle.wait(jobID: jobID, bytes: UInt64(toRead), isTaskCancelled: isTaskCancelled) else {
-                throw CancellationError()
+                guard throttle.wait(jobID: jobID, bytes: UInt64(toRead), isTaskCancelled: isTaskCancelled) else {
+                    throw CancellationError()
+                }
             }
         }
 
-        // Confirm neither file grew past the checked length.
-        var trailing: UInt8 = 0
-        if Darwin.read(srcFD, &trailing, 1) != 0 || Darwin.read(dstFD, &trailing, 1) != 0 {
+        // Confirm neither file grew past the checked length (handling EINTR and cancellation).
+        var trailing: [UInt8] = [0]
+        if try readFull(fd: srcFD, buffer: &trailing, count: 1, isTaskCancelled: isTaskCancelled) != 0 ||
+            readFull(fd: dstFD, buffer: &trailing, count: 1, isTaskCancelled: isTaskCancelled) != 0 {
             throw verificationFailed
         }
     }

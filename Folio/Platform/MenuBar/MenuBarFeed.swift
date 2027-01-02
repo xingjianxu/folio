@@ -43,7 +43,13 @@ struct MenuBarSnapshot: Equatable {
         case .waiting: "等待决定"
         case .queued: "排队中"
         case .paused: "已暂停"
-        default: "执行中"
+        default: job.verification != nil ? "校验中" : "执行中"
+        }
+        if (job.state == .running || job.state == .paused), let verification = job.verification {
+            if verification.bytesTotal > 0 {
+                text += " · 已校验 \(verification.bytesDone.jobSize) / \(verification.bytesTotal.jobSize)"
+            }
+            return text
         }
         if job.hasBytesTotal || job.bytesDone > 0 {
             text += " · \(job.bytesDone.jobSize)"
