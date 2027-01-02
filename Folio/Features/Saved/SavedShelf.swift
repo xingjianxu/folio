@@ -2,14 +2,14 @@ import Foundation
 
 /// The array holds the manual order. A group is a view of that order, so
 /// dissolving it never loses a reference or changes the relative positions.
-struct SavedShelf: Identifiable, Codable, Equatable {
-    struct Group: Identifiable, Codable, Equatable {
+struct SavedShelf: Identifiable, Codable, Equatable, Sendable {
+    struct Group: Identifiable, Codable, Equatable, Sendable {
         let id: UUID
         let name: String
     }
 
-    struct Entry: Identifiable, Codable, Equatable {
-        enum Problem: String, Codable {
+    struct Entry: Identifiable, Codable, Equatable, Sendable {
+        enum Problem: String, Codable, Sendable {
             case unavailable, changed, denied
 
             var message: String {

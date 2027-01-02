@@ -11,6 +11,13 @@ struct CSVPreviewView: View {
     @State private var query = ""
     @State private var header = true
     @State private var sort: CSVPreview.Sort?
+    @State private var displayed: (TableOptions, [CSVPreview.Record])?
+
+    private struct TableOptions: Equatable {
+        let header: Bool
+        let query: String
+        let sort: CSVPreview.Sort?
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,7 +68,8 @@ struct CSVPreviewView: View {
     }
 
     private func table(_ preview: CSVPreview) -> some View {
-        let rows = preview.rows(header: header, query: query, sort: sort)
+        let options = TableOptions(header: header, query: query, sort: sort)
+        let rows = displayed?.1 ?? []
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
                 TextField("过滤行", text: $query)
@@ -102,7 +110,7 @@ struct CSVPreviewView: View {
                                 .padding(.vertical, 4)
                                 .overlay(alignment: .bottom) { Divider() }
                             }
-                            if rows.isEmpty && !query.isEmpty {
+                            if displayed?.0 == options && rows.isEmpty && !query.isEmpty {
                                 Text("没有匹配的行").foregroundStyle(.secondary).padding(8)
                                     .accessibilityIdentifier("csvEmpty")
                             }
@@ -119,7 +127,6 @@ struct CSVPreviewView: View {
                     }
                     .font(.callout)
                 }
-                .id(query)
             }
             if preview.clippedRows || preview.clippedColumns {
                 HStack {
@@ -130,6 +137,15 @@ struct CSVPreviewView: View {
                 .foregroundStyle(.secondary)
             }
         }
+        .task(id: options) {
+            let rows = await Self.rows(preview, options: options)
+            if !Task.isCancelled { displayed = (options, rows) }
+        }
+    }
+
+    @concurrent
+    private static func rows(_ preview: CSVPreview, options: TableOptions) async -> [CSVPreview.Record] {
+        preview.rows(header: options.header, query: options.query, sort: options.sort)
     }
 
     private func column(_ index: Int, title: String) -> some View {

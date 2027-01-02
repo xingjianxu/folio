@@ -17,6 +17,7 @@ struct ImagePreviewTransform {
 
 struct ImagePreviewView<StatusBar: View>: View {
     let image: PreviewImage
+    let localFiles: LocalDirectorySource
     let statusBar: StatusBar
     #if os(macOS)
     @Environment(\.editingImage) private var editingImage
@@ -26,12 +27,25 @@ struct ImagePreviewView<StatusBar: View>: View {
     @State private var background = Backdrop.checkerboard
     @State private var showInfo = false
     @State private var picking = false
-    @State private var pointer: CGPoint?
-    @State private var imageFrame = CGRect.zero
+    private final class SamplingGeometry {
+        var pointer: CGPoint?
+        var frame = CGRect.zero
+    }
+
+    @Environment(\.displayScale) private var displayScale
+    @State private var geometry = SamplingGeometry()
+    @State private var sample: PreviewImageAnalysis.Sample?
+    @State private var detailed: (edge: Int, bitmap: CGImage)?
     @State private var analysis: PreviewImageAnalysis?
     @State private var analysisFailed = false
 
-    private enum AnalysisMode { case idle, histogram, sampling }
+    private enum AnalysisMode: Hashable { case idle, histogram, sampling }
+    private struct AnalysisRequest: Hashable {
+        let mode: AnalysisMode
+        let bitmap: ObjectIdentifier
+    }
+
+    private var bitmap: CGImage { detailed?.bitmap ?? image.bitmap }
     private var analysisMode: AnalysisMode {
         if picking { return .sampling }
         return showInfo ? .histogram : .idle
@@ -58,18 +72,19 @@ struct ImagePreviewView<StatusBar: View>: View {
                 }
             }
         }
-        .task(id: analysisMode) {
-            // LocalFilePreview scopes this state to one loader generation.
+        .task(id: AnalysisRequest(mode: analysisMode, bitmap: ObjectIdentifier(bitmap))) {
             analysisFailed = false
             if !picking {
                 analysis?.discardPixels()
-                guard showInfo, analysis == nil else { return }
+                sample = nil
+                guard showInfo else { return }
             }
             do {
-                var result = try await PreviewImageAnalysis.analyze(image.bitmap)
+                var result = try await PreviewImageAnalysis.analyze(bitmap)
                 try Task.checkCancellation()
                 if !picking { result.discardPixels() }
                 analysis = result
+                updateSample()
             } catch {
                 if !Task.isCancelled { analysisFailed = true }
             }
@@ -80,7 +95,7 @@ struct ImagePreviewView<StatusBar: View>: View {
     private var footer: some View {
         if picking {
             HStack {
-                if let pointer, let color = analysis?.sample(at: pointer, in: imageFrame, turns: transform.turns) {
+                if let color = sample {
                     RoundedRectangle(cornerRadius: 3)
                         .fill(Color(.sRGB, red: Double(color.red) / 255, green: Double(color.green) / 255,
                                     blue: Double(color.blue) / 255))
@@ -114,13 +129,15 @@ struct ImagePreviewView<StatusBar: View>: View {
 
     private var canvas: some View {
         GeometryReader { bounds in
-            let width = CGFloat(image.bitmap.width)
-            let height = CGFloat(image.bitmap.height)
+            let width = CGFloat(bitmap.width)
+            let height = CGFloat(bitmap.height)
             let swap = !transform.turns.isMultiple(of: 2)
             let scale = transform.scale(by: pinch) * min(bounds.size.width / (swap ? height : width),
                                    bounds.size.height / (swap ? width : height))
+            let pixels = min(CGFloat(max(image.width, image.height)), max(width, height) * scale * displayScale)
+            let edge = [512, 1024, 2048, 4096].first(where: { CGFloat($0) >= pixels }) ?? 4096
             ScrollView([.horizontal, .vertical]) {
-                Image(image.bitmap, scale: 1, label: Text(verbatim: image.name))
+                Image(bitmap, scale: 1, label: Text(verbatim: image.name))
                     .resizable()
                     .frame(width: width * scale, height: height * scale)
                     .rotationEffect(.degrees(Double(transform.turns) * 90))
@@ -134,7 +151,10 @@ struct ImagePreviewView<StatusBar: View>: View {
                     }
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .scrollView)
-                    } action: { imageFrame = $0 }
+                    } action: {
+                        geometry.frame = $0
+                        updateSample()
+                    }
                     .frame(minWidth: bounds.size.width, minHeight: bounds.size.height)
                     .accessibilityIdentifier("previewImage." + image.name)
             }
@@ -147,11 +167,36 @@ struct ImagePreviewView<StatusBar: View>: View {
             .onContinuousHover { phase in
                 guard picking else { return }
                 switch phase {
-                case .active(let point): pointer = point
-                case .ended: pointer = nil
+                case .active(let point): geometry.pointer = point
+                case .ended: geometry.pointer = nil
+                }
+                updateSample()
+            }
+            .onChange(of: transform.turns) { updateSample() }
+            .task(id: edge) {
+                if edge <= max(image.bitmap.width, image.bitmap.height) || edge == 512 {
+                    detailed = nil
+                    return
+                }
+                guard detailed?.edge != edge, let item = image.item, let resource = item.resource,
+                      let version = image.version else { return }
+                do {
+                    let result = try await localFiles.context.withLocalRead(for: resource.id) { read in
+                        guard read.version == version else { throw DirectoryFailure(.stale) }
+                        return try await PreviewImage.load(read, item: item, edge: edge)
+                    }
+                    if !Task.isCancelled { detailed = (edge, result.bitmap) }
+                } catch {
+                    // Keep the last decoded preview when the file changes or is unavailable.
                 }
             }
         }
+    }
+
+    private func updateSample() {
+        guard picking else { return }
+        let next = geometry.pointer.flatMap { analysis?.sample(at: $0, in: geometry.frame, turns: transform.turns) }
+        if sample != next { sample = next }
     }
 
     private var controls: some View {
@@ -182,7 +227,8 @@ struct ImagePreviewView<StatusBar: View>: View {
             .help("透明区域背景")
             .accessibilityIdentifier("previewBackground")
             Button("取色", systemImage: "eyedropper") {
-                pointer = nil
+                geometry.pointer = nil
+                sample = nil
                 picking.toggle()
             }
             .foregroundStyle(picking ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))

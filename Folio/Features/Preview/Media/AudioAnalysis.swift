@@ -79,12 +79,12 @@ private final class AudioAnalyzer {
     private var peaks = [Float](repeating: 0, count: 640)
     private var power = [Float](repeating: 0, count: length / 2)
     private let window = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: length, isHalfWindow: false)
-    private let transform = try? vDSP.DiscreteFourierTransform<Float>(
-        count: length, direction: .forward, transformType: .complexComplex, ofType: Float.self
-    )
+    private static let logLength: vDSP_Length = 11
+    private let transform = vDSP_create_fftsetup(logLength, FFTRadix(kFFTRadix2))
     private let zero = [Float](repeating: 0, count: length)
-    private var real = [Float](repeating: 0, count: length)
-    private var imaginary = [Float](repeating: 0, count: length)
+    private var even = [Float](repeating: 0, count: length / 2)
+    private var odd = [Float](repeating: 0, count: length / 2)
+    private var magnitudes = [Float](repeating: 0, count: length / 2)
     private var samples: [[Float]] = []
     private var filled = 0
     private var rate = 0.0
@@ -93,6 +93,10 @@ private final class AudioAnalyzer {
 
     init(duration: Double) {
         self.duration = duration
+    }
+
+    deinit {
+        if let transform { vDSP_destroy_fftsetup(transform) }
     }
 
     func consume(_ buffer: CMSampleBuffer) throws {
@@ -146,14 +150,29 @@ private final class AudioAnalyzer {
     }
 
     private func accumulate() {
+        guard let transform else { return }
+        let binCount = vDSP_Length(power.count)
         for channel in samples.indices {
             if filled < Self.length {
                 samples[channel].replaceSubrange(filled..., with: zero[filled...])
             }
-            transform?.transform(inputReal: samples[channel], inputImaginary: zero,
-                                 outputReal: &real, outputImaginary: &imaginary)
-            for bin in power.indices {
-                power[bin] += real[bin] * real[bin] + imaginary[bin] * imaginary[bin]
+            samples[channel].withUnsafeBufferPointer { signal in
+                even.withUnsafeMutableBufferPointer { even in
+                    odd.withUnsafeMutableBufferPointer { odd in
+                        var spectrum = DSPSplitComplex(realp: even.baseAddress!, imagp: odd.baseAddress!)
+                        // The real FFT expects even and odd time samples in separate arrays.
+                        signal.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: Int(binCount)) {
+                            vDSP_ctoz($0, 2, &spectrum, 1, binCount)
+                        }
+                        vDSP_fft_zrip(transform, &spectrum, 1, Self.logLength, FFTDirection(FFT_FORWARD))
+                        vDSP_zvmags(&spectrum, 1, &magnitudes, 1, binCount)
+                        // Accelerate stores the Nyquist bin alongside DC.
+                        magnitudes[0] = even[0] * even[0]
+                    }
+                }
+            }
+            power.withUnsafeMutableBufferPointer { total in
+                vDSP_vadd(total.baseAddress!, 1, magnitudes, 1, total.baseAddress!, 1, binCount)
             }
         }
         filled = 0

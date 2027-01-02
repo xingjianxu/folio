@@ -300,11 +300,11 @@ struct ArchiveBrowserTests {
             let shelf = ShelfSession(store: store, window: WindowSession())
             let one = try #require(browser.visibleItems.first { $0.name == "one" })
             let two = try #require(browser.visibleItems.first { $0.name == "two" })
-            shelf.collect([one], into: shelf.current.id)
+            await shelf.collect([one], into: shelf.current.id, in: shelf.window.space)
             browser.select([two.id])
             let plan = try ArchivePlan(.shelf(shelf.current), browser: browser, shelf: shelf)
             let job = try await plan.submit(.init(name: "shelf.zip"), destination: plan.origin)
-            try store.edit(shelf.current.id) { $0.clear() }
+            try await store.edit(shelf.current.id) { $0.clear() }
             await #expect(throws: ActionFailure.self) {
                 try await plan.submit(.init(name: "stale.zip"), destination: plan.origin)
             }

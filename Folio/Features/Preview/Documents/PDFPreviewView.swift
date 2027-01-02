@@ -6,7 +6,7 @@ struct PDFPreviewView: View {
     let reader: PDFReader
     @State private var page = 1
     @State private var thumbnails = false
-    @State private var outline = false
+    @State private var outline: PDFReader.Outline?
     @State private var search = false
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -28,9 +28,10 @@ struct PDFPreviewView: View {
             }
         }
         .controlSize(.small)
-        .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: reader.view)
-            .receive(on: DispatchQueue.main)) { _ in
+        .task {
             page = reader.pageNumber
+            let changes = NotificationCenter.default.notifications(named: .PDFViewPageChanged, object: reader.view)
+            for await _ in changes.map({ _ in () }) { page = reader.pageNumber }
         }
         .onDisappear { reader.resetSearch() }
     }
@@ -40,21 +41,21 @@ struct PDFPreviewView: View {
             Button("页缩略图", systemImage: "sidebar.left") { thumbnails.toggle() }
                 .help("页缩略图")
                 .accessibilityIdentifier("pdfThumbnails")
-            Button("大纲", systemImage: "list.bullet.indent") { outline.toggle() }
+            Button("大纲", systemImage: "list.bullet.indent") { outline = reader.outline }
                 .help("大纲")
                 .accessibilityIdentifier("pdfOutline")
-                .popover(isPresented: $outline) {
-                    if let root = reader.document.outlineRoot, root.numberOfChildren > 0 {
+                .popover(item: $outline) { outline in
+                    if outline.rows.isEmpty {
+                        Text("此 PDF 没有大纲").foregroundStyle(.secondary)
+                            .padding().accessibilityIdentifier("pdfNoOutline")
+                    } else {
                         ScrollView {
-                            PDFOutlineRows(node: root) { destination in
-                                outline = false
+                            PDFOutlineRows(rows: outline.rows) { destination in
+                                self.outline = nil
                                 reader.view.go(to: destination)
                             }
                         }
                         .frame(width: 280, height: 220)
-                    } else {
-                        Text("此 PDF 没有大纲").foregroundStyle(.secondary)
-                            .padding().accessibilityIdentifier("pdfNoOutline")
                     }
                 }
             Spacer(minLength: 0)
@@ -114,37 +115,31 @@ struct PDFPreviewView: View {
 }
 
 private struct PDFOutlineRows: View {
-    let node: PDFOutline
-    var depth = 0
+    let rows: [PDFReader.Outline.Row]
     let select: (PDFDestination) -> Void
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 2) {
-            ForEach(0..<node.numberOfChildren, id: \.self) { index in
-                if let child = node.child(at: index) {
-                    let destination = child.destination ?? (child.action as? PDFActionGoTo)?.destination
-                    let page = destination?.page
-                    Button {
-                        if let destination { select(destination) }
-                    } label: {
-                        HStack {
-                            Text(verbatim: child.label ?? "无标题").lineLimit(2)
-                            Spacer()
-                            if let page, let document = page.document {
-                                Text("\(document.index(for: page) + 1)").foregroundStyle(.secondary)
-                            }
+            ForEach(rows.indices, id: \.self) { index in
+                let row = rows[index]
+                let page = row.destination?.page
+                Button {
+                    if let destination = row.destination { select(destination) }
+                } label: {
+                    HStack {
+                        Text(verbatim: row.label ?? "无标题").lineLimit(2)
+                        Spacer()
+                        if let page, let document = page.document {
+                            Text("\(document.index(for: page) + 1)").foregroundStyle(.secondary)
                         }
-                        .padding(6)
-                        .padding(.leading, CGFloat(min(depth, 8)) * 12)
-                        .contentShape(Rectangle())
                     }
-                    .disabled(page == nil)
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("pdfSection.\(child.label ?? "")")
-                    if child.numberOfChildren > 0, depth < 64 {
-                        PDFOutlineRows(node: child, depth: depth + 1, select: select)
-                    }
+                    .padding(6)
+                    .padding(.leading, CGFloat(min(row.depth, 8)) * 12)
+                    .contentShape(Rectangle())
                 }
+                .disabled(page == nil)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pdfSection.\(row.label ?? "")")
             }
         }
     }

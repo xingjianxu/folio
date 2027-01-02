@@ -53,17 +53,15 @@ struct TextEditSource: Sendable {
 final class TextEditDocument {
     private let session: FileEditSession
     let source: TextEditSource
-    var draft: String
+    @ObservationIgnored private var editVersion = 0
+    @ObservationIgnored var prepareTextForSave: (() -> String?)?
+    private(set) var changed = false
     private(set) var saving = false
-    private var baseline: String
     var savedReference: SavedResource? { try? session.item.resource.map(SavedResource.init) }
-    var changed: Bool { !draft.utf8.elementsEqual(baseline.utf8) }
 
     private init(session: FileEditSession, source: TextEditSource) {
         self.session = session
         self.source = source
-        baseline = source.text
-        draft = source.text
     }
 
     static func editableItem(_ preview: PreviewText) -> BrowserItem? {
@@ -79,18 +77,23 @@ final class TextEditDocument {
         return TextEditDocument(session: session, source: source)
     }
 
-    func save(in browser: BrowserState) async throws -> String? {
+    func noteChange(_ changed: Bool) {
+        editVersion &+= 1
+        self.changed = changed
+    }
+
+    func save(_ submitted: String, in browser: BrowserState) async throws -> String? {
         guard !saving, changed else { return nil }
+        let submittedVersion = editVersion
         saving = true
         defer { saving = false }
-        let submitted = draft
         session.draft = try await source.encode(submitted)
         try await session.save(in: browser)
         // Recovery can confirm an earlier request without submitting this draft.
         guard !session.hasChanges else {
             throw ActionFailure.rejected("已确认上次保存。当前文本尚未写入，请再次保存。")
         }
-        baseline = submitted
+        changed = editVersion != submittedVersion
         return session.recoveryWarning
     }
 }

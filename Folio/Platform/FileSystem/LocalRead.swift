@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import ImageIO
 import os
 
 extension FolioContext {
@@ -27,7 +28,8 @@ extension FolioContext {
 
 final class LocalRead: Sendable {
     let size: UInt64
-    private let modified: timespec?
+    let version: String
+    private let modified: timespec
     private let descriptor: OSAllocatedUnfairLock<Int32>
 
     @concurrent
@@ -45,14 +47,13 @@ final class LocalRead: Sendable {
             Darwin.close(fd)
             throw DirectoryFailure(.stale)
         }
-        return LocalRead(fd, info: info, cachedThumbnail: id == nil)
+        return LocalRead(fd, info: info)
     }
 
-    private init(_ fd: Int32, info: stat, cachedThumbnail: Bool) {
+    private init(_ fd: Int32, info: stat) {
         size = UInt64(info.st_size)
-        // The cache atomically replaces whole files and touches mtime on
-        // every hit for LRU. Concurrent observers can share the same inode.
-        modified = cachedThumbnail ? nil : info.st_mtimespec
+        version = LocalFiles.version(info)
+        modified = info.st_mtimespec
         descriptor = OSAllocatedUnfairLock(initialState: fd)
     }
 
@@ -66,21 +67,60 @@ final class LocalRead: Sendable {
         }
     }
 
-    private func verify(_ fd: Int32) throws -> stat {
+    private func verify(_ fd: Int32, requireSameVersion: Bool) throws -> stat {
         var info = stat()
+        // An open media descriptor follows the inode through renames.
+        // Static previews can additionally reject a change in ctime.
         guard fstat(fd, &info) == 0, info.st_nlink > 0, info.st_size == size,
-              modified.map({ info.st_mtimespec.tv_sec == $0.tv_sec &&
-                  info.st_mtimespec.tv_nsec == $0.tv_nsec }) ?? true else {
+              info.st_mtimespec.tv_sec == modified.tv_sec, info.st_mtimespec.tv_nsec == modified.tv_nsec,
+              !requireSameVersion || LocalFiles.version(info) == version else {
             close()
             throw POSIXError(.ESTALE)
         }
         return info
     }
 
+    func imageSource() -> CGImageSource? {
+        var callbacks = CGDataProviderDirectCallbacks(version: 0, getBytePointer: nil, releaseBytePointer: nil,
+            getBytesAtPosition: { info, buffer, position, count in
+                guard let info else { return 0 }
+                return Unmanaged<LocalRead>.fromOpaque(info).takeUnretainedValue()
+                    .copyBytes(to: buffer, position: position, count: count)
+            }, releaseInfo: { info in
+                if let info { Unmanaged<LocalRead>.fromOpaque(info).release() }
+            })
+        let retained = Unmanaged.passRetained(self)
+        guard let provider = CGDataProvider(directInfo: retained.toOpaque(), size: off_t(size),
+                                            callbacks: &callbacks) else {
+            retained.release()
+            return nil
+        }
+        return CGImageSourceCreateWithDataProvider(provider, nil)
+    }
+
+    /// ImageIO seeks within the authorized descriptor without copying the whole file.
+    private func copyBytes(to buffer: UnsafeMutableRawPointer, position: off_t, count: Int) -> Int {
+        guard position >= 0, position <= size, count > 0 else { return 0 }
+        let fd = descriptor.withLock { original in
+            original >= 0 ? fcntl(original, F_DUPFD_CLOEXEC, 0) : -1
+        }
+        guard fd >= 0 else { return 0 }
+        defer { Darwin.close(fd) }
+        var countRead = 0
+        let length = Int(min(UInt64(count), size - UInt64(position)))
+        while countRead < length {
+            let size = pread(fd, buffer.advanced(by: countRead), length - countRead, position + off_t(countRead))
+            if size < 0, errno == EINTR { continue }
+            guard size > 0 else { break }
+            countRead += size
+        }
+        return countRead
+    }
+
     /// Never expose the descriptor or an unscoped mapping. An in-flight read
     /// holds its own reference, so cancellation cannot recycle its FD mid-read.
     @concurrent
-    func read(offset: UInt64, count: Int) async throws -> Data {
+    func read(offset: UInt64, count: Int, requireSameVersion: Bool = false) async throws -> Data {
         try Task.checkCancellation()
         guard count >= 0, offset <= size, UInt64(count) <= size - offset else { throw POSIXError(.EINVAL) }
         let fd = try descriptor.withLock { original -> Int32 in
@@ -90,7 +130,7 @@ final class LocalRead: Sendable {
             return copy
         }
         defer { Darwin.close(fd) }
-        let info = try verify(fd)
+        let info = try verify(fd, requireSameVersion: requireSameVersion)
         guard count > 0 else { return Data() }
         let result: Data
         // A concurrent truncate can fault a mapping. Only map immutable
@@ -124,7 +164,7 @@ final class LocalRead: Sendable {
             result = bytes
         }
         try Task.checkCancellation()
-        _ = try verify(fd)
+        _ = try verify(fd, requireSameVersion: requireSameVersion)
         guard descriptor.withLock({ $0 >= 0 }) else { throw POSIXError(.EBADF) }
         return result
     }

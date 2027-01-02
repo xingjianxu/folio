@@ -12,6 +12,13 @@ struct StructuredPreviewView: View {
     @State private var query = ""
     @State private var expanded: Set<Int> = [0]
     @State private var collapsed: Set<Int> = []
+    @State private var listing: SourceListing?
+    @State private var displayed: (TreeOptions, StructuredPreview.Rows)?
+
+    private struct TreeOptions: Equatable {
+        let expanded: Set<Int>
+        let query: String
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -32,9 +39,16 @@ struct StructuredPreviewView: View {
                 case .success(let preview):
                     if mode == .tree {
                         tree(preview)
+                    } else if let listing {
+                        ReadOnlyPreviewText(listing: listing, collapsed: $collapsed)
+                        if listing.clipped { Text("仅前 4096 行").font(.caption) }
                     } else {
-                        ReadOnlyPreviewText(listing: preview.formatted, collapsed: $collapsed)
-                        if preview.formatted.clipped { Text("仅前 4096 行").font(.caption) }
+                        ProgressView().controlSize(.small)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .task {
+                                let formatted = await Self.format(preview)
+                                if !Task.isCancelled { listing = formatted }
+                            }
                     }
                 case .failure(let failure):
                     VStack(spacing: 8) {
@@ -65,45 +79,58 @@ struct StructuredPreviewView: View {
         catch { return .failure(error) }
     }
 
-    @ViewBuilder
+    @concurrent
+    private static func format(_ preview: StructuredPreview) async -> SourceListing { preview.formatted }
+
+    @concurrent
+    private static func rows(_ preview: StructuredPreview, options: TreeOptions) async -> StructuredPreview.Rows {
+        preview.rows(expanded: options.expanded, query: options.query)
+    }
+
     private func tree(_ preview: StructuredPreview) -> some View {
-        let rows = preview.rows(expanded: expanded, query: query)
-        HStack(spacing: 6) {
-            TextField("搜索键或值", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("structureSearch")
-            if !query.isEmpty {
-                Text("\(rows.matches.count) 项").foregroundStyle(.secondary).fixedSize()
-                Button("清除搜索", systemImage: "xmark.circle.fill") { query = "" }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .accessibilityIdentifier("structureClear")
-            } else {
-                Button(expanded.isEmpty ? "全部展开" : "全部折叠") {
-                    expanded = expanded.isEmpty ? Set(preview.nodes.filter(\.hasChildren).map(\.id)) : []
-                }
-                .disabled(!preview.nodes[0].hasChildren)
-                .accessibilityIdentifier("structureToggleAll")
-            }
-        }
-        .controlSize(.small)
-        .padding(.horizontal, 8)
-        .padding(.bottom, 6)
-        Divider()
-        ScrollView([.vertical, .horizontal]) {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(rows.visible) { node in
-                    row(node, match: rows.matches.contains(node.id))
-                }
-                if rows.visible.isEmpty {
-                    Text("没有匹配的节点").foregroundStyle(.secondary)
-                        .accessibilityIdentifier("structureEmpty")
+        let options = TreeOptions(expanded: expanded, query: query)
+        let rows = displayed?.1
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                TextField("搜索键或值", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("structureSearch")
+                if !query.isEmpty {
+                    Text("\(rows?.matches.count ?? 0) 项").foregroundStyle(.secondary).fixedSize()
+                    Button("清除搜索", systemImage: "xmark.circle.fill") { query = "" }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("structureClear")
+                } else {
+                    Button(expanded.isEmpty ? "全部展开" : "全部折叠") {
+                        expanded = expanded.isEmpty ? Set(preview.nodes.filter(\.hasChildren).map(\.id)) : []
+                    }
+                    .disabled(!preview.nodes[0].hasChildren)
+                    .accessibilityIdentifier("structureToggleAll")
                 }
             }
-            .padding(8)
+            .controlSize(.small)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 6)
+            Divider()
+            ScrollView([.vertical, .horizontal]) {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(rows?.visible ?? []) { node in
+                        row(node, match: rows?.matches.contains(node.id) == true)
+                    }
+                    if displayed?.0 == options && rows?.visible.isEmpty == true {
+                        Text("没有匹配的节点").foregroundStyle(.secondary)
+                            .accessibilityIdentifier("structureEmpty")
+                    }
+                }
+                .padding(8)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .id(query)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .task(id: options) {
+            let rows = await Self.rows(preview, options: options)
+            if !Task.isCancelled { displayed = (options, rows) }
+        }
     }
 
     private func row(_ node: StructuredPreview.Node, match: Bool) -> some View {

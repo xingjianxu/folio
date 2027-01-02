@@ -1,5 +1,5 @@
 #if os(macOS)
-import AVFoundation
+@preconcurrency import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -16,8 +16,9 @@ final class VideoFrames {
     init(asset: AVAsset, track: AVAssetTrack, duration: CMTime) async {
         strip = AVAssetImageGenerator(asset: asset)
         strip.appliesPreferredTrackTransform = true
-        strip.requestedTimeToleranceBefore = .zero
-        strip.requestedTimeToleranceAfter = .zero
+        let tolerance = CMTime(value: 1, timescale: 4)
+        strip.requestedTimeToleranceBefore = tolerance
+        strip.requestedTimeToleranceAfter = tolerance
         strip.maximumSize = CGSize(width: 176, height: 96)
         snapshot = AVAssetImageGenerator(asset: asset)
         snapshot.appliesPreferredTrackTransform = true
@@ -32,16 +33,22 @@ final class VideoFrames {
         }
         let end = min(duration, mappings.last?.target.end ?? duration)
         last = max(.zero, end - CMTime(value: 1, timescale: 600_000))
-        if let frame = sample(at: last, step: 0) { last = frame }
+        if let frame = await adjacent(to: last, step: 0) { last = frame }
     }
 
-    func adjacent(to time: CMTime, forward: Bool) -> CMTime? {
-        sample(at: min(time, last), step: forward ? 1 : -1)
+    func adjacent(to time: CMTime, forward: Bool) async -> CMTime? {
+        await adjacent(to: time, step: forward ? 1 : -1)
+    }
+
+    private func adjacent(to time: CMTime, step: Int64) async -> CMTime? {
+        await Self.sample(track: track, mappings: mappings, last: last, at: min(time, last), step: step)
     }
 
     // Cursors use media timestamps, not movie time. Even an untrimmed MP4
     // can start at a nonzero timestamp due to frame reordering.
-    private func sample(at time: CMTime, step: Int64) -> CMTime? {
+    @concurrent
+    private static func sample(track: AVAssetTrack, mappings: [CMTimeMapping], last: CMTime,
+                               at time: CMTime, step: Int64) async -> CMTime? {
         guard let index = mappings.lastIndex(where: { $0.target.start <= time }) else {
             return mappings.first?.target.start
         }
@@ -54,7 +61,8 @@ final class VideoFrames {
             return mappings[index + 1].target.start
         }
         if pts < map.source.start, index > 0, step < 0 {
-            return sample(at: map.target.start - CMTime(value: 1, timescale: 600_000), step: 0)
+            return await sample(track: track, mappings: mappings, last: last,
+                                at: map.target.start - CMTime(value: 1, timescale: 600_000), step: 0)
         }
         let target = CMTimeMapTimeFromRangeToRange(pts, fromRange: map.source, toRange: map.target)
         return max(map.target.start, min(last, target))
@@ -62,11 +70,14 @@ final class VideoFrames {
 
     func thumbnails(count: Int, receive: (Int, CGImage) -> Void) async {
         guard count > 1 else { return }
-        for index in 0..<count {
+        let times = (0..<count).map { index in
+            CMTimeMultiplyByFloat64(last, multiplier: Double(index) / Double(count - 1))
+        }
+        let indices = Dictionary(grouping: times.indices, by: { times[$0] })
+        for await frame in strip.images(for: Array(Set(times)).sorted()) {
             guard !Task.isCancelled else { return }
-            let time = CMTimeMultiplyByFloat64(last, multiplier: Double(index) / Double(count - 1))
-            if let frame = try? await image(from: strip, at: time), !Task.isCancelled {
-                receive(index, frame.image)
+            if case let .success(time, image, _) = frame {
+                for index in indices[time, default: []] { receive(index, image) }
             }
         }
     }
@@ -76,17 +87,8 @@ final class VideoFrames {
         snapshot.cancelAllCGImageGeneration()
     }
 
-    private func image(from generator: AVAssetImageGenerator, at time: CMTime) async throws -> (image: CGImage, actualTime: CMTime) {
-        try await withCheckedThrowingContinuation { continuation in
-            generator.generateCGImageAsynchronously(for: time) { image, actualTime, error in
-                if let image { continuation.resume(returning: (image, actualTime)) }
-                else { continuation.resume(throwing: error ?? CocoaError(.fileReadCorruptFile)) }
-            }
-        }
-    }
-
     func capture(at time: CMTime) async throws -> VideoFrame {
-        let frame = try await image(from: snapshot, at: max(.zero, min(time, last)))
+        let frame = try await snapshot.image(at: max(.zero, min(time, last)))
         return try await VideoFrame.encode(frame.image, at: frame.actualTime)
     }
 }

@@ -20,7 +20,7 @@ struct CSVPreview: Sendable {
         }
     }
 
-    struct Sort: Equatable {
+    struct Sort: Equatable, Sendable {
         let column: Int
         var ascending = true
     }

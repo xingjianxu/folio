@@ -10,7 +10,7 @@ struct ReadOnlyPreviewText: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.clipsToBounds = true
-        let text = NSTextView(usingTextLayoutManager: false)
+        let text = NSTextView(usingTextLayoutManager: true)
         text.isEditable = false
         text.isSelectable = true
         text.isRichText = false
@@ -32,8 +32,10 @@ struct ReadOnlyPreviewText: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let text = scroll.documentView as? NSTextView, let storage = text.textStorage,
-              let ruler = scroll.verticalRulerView as? SourceRuler, ruler.collapsed != collapsed else { return }
+        guard let text = scroll.documentView as? NSTextView, let contentStorage = text.textContentStorage,
+              let storage = contentStorage.textStorage, let ruler = scroll.verticalRulerView as? SourceRuler,
+              ruler.listingID != listing.id || ruler.collapsed != collapsed else { return }
+        ruler.listingID = listing.id
         ruler.toggle = { row in
             if !collapsed.insert(row).inserted { collapsed.remove(row) }
         }
@@ -68,7 +70,7 @@ struct ReadOnlyPreviewText: NSViewRepresentable {
         }
         for range in hidden.reversed() { content.deleteCharacters(in: range) }
         let origin = scroll.contentView.bounds.origin
-        storage.setAttributedString(content)
+        contentStorage.performEditingTransaction { storage.setAttributedString(content) }
         scroll.contentView.scroll(to: origin)
         ruler.needsDisplay = true
     }
@@ -77,36 +79,46 @@ struct ReadOnlyPreviewText: NSViewRepresentable {
 /// Draw logical line numbers only for visible text fragments. Soft wraps
 /// intentionally have no number and no fold target.
 private final class SourceRuler: NSRulerView {
+    var listingID: UUID?
     var rows = [Int: Int]()
     var folds = [Int: Int]()
     var collapsed: Set<Int>?
     var toggle: ((Int) -> Void)?
     private var targets: [Int: CGRect] = [:]
 
+    private static let attributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
+        .foregroundColor: NSColor.secondaryLabelColor
+    ]
+    private static let folded = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+    private static let expanded = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
+
     override func drawHashMarksAndLabels(in rect: NSRect) {
-        guard let text = clientView as? NSTextView, let layout = text.layoutManager,
-              let container = text.textContainer else { return }
+        targets.removeAll(keepingCapacity: true)
+        guard let text = clientView as? NSTextView, let layout = text.textLayoutManager,
+              let storage = text.textContentStorage,
+              let viewport = layout.textViewportLayoutController.viewportRange else { return }
         let origin = text.textContainerOrigin
         let visible = text.visibleRect.offsetBy(dx: -origin.x, dy: -origin.y)
-        let glyphs = layout.glyphRange(forBoundingRect: visible, in: container)
-        targets.removeAll(keepingCapacity: true)
-        layout.enumerateLineFragments(forGlyphRange: glyphs) { [self] _, used, _, range, _ in
-            guard let row = rows[layout.characterIndexForGlyph(at: range.location)] else { return }
-            let y = convert(NSPoint(x: 0, y: used.midY + origin.y), from: text).y
+        layout.enumerateTextLayoutFragments(from: viewport.location, options: []) { [self] fragment in
+            let frame = fragment.layoutFragmentFrame
+            guard frame.minY <= visible.maxY else { return false }
+            let offset = storage.offset(from: storage.documentRange.location, to: fragment.rangeInElement.location)
+            // TextKit 2 groups soft-wrapped lines into one paragraph fragment.
+            guard let row = rows[offset], let line = fragment.textLineFragments.first else { return true }
+            let lineFrame = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+            guard lineFrame.maxY >= visible.minY, lineFrame.minY <= visible.maxY else { return true }
+            let y = convert(NSPoint(x: 0, y: lineFrame.midY + origin.y), from: text).y
             let label = String(row + 1) as NSString
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
-                .foregroundColor: NSColor.secondaryLabelColor
-            ]
-            let size = label.size(withAttributes: attributes)
-            label.draw(at: NSPoint(x: 31 - size.width, y: y - size.height / 2), withAttributes: attributes)
+            let size = label.size(withAttributes: Self.attributes)
+            label.draw(at: NSPoint(x: 31 - size.width, y: y - size.height / 2), withAttributes: Self.attributes)
             if folds[row] != nil {
-                targets[row] = CGRect(x: 0, y: y - used.height / 2, width: bounds.width, height: used.height)
-                let symbol = collapsed?.contains(row) == true ? "chevron.right" : "chevron.down"
-                let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                targets[row] = CGRect(x: 0, y: y - lineFrame.height / 2, width: bounds.width, height: lineFrame.height)
+                let icon = collapsed?.contains(row) == true ? Self.folded : Self.expanded
                 icon?.draw(in: NSRect(x: 35, y: y - 5, width: 10, height: 10), from: .zero,
                            operation: .sourceOver, fraction: 0.7, respectFlipped: true, hints: nil)
             }
+            return true
         }
     }
 

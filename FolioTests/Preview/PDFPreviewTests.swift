@@ -5,7 +5,7 @@ import Testing
 
 @MainActor
 struct PDFPreviewTests {
-    private func sample() throws -> Data {
+    private func sample(withOutline: Bool = false) throws -> Data {
         let data = NSMutableData()
         let consumer = try #require(CGDataConsumer(data: data))
         let context = try #require(CGContext(consumer: consumer, mediaBox: nil, nil))
@@ -17,7 +17,23 @@ struct PDFPreviewTests {
             context.endPDFPage()
         }
         context.closePDF()
-        return data as Data
+        guard withOutline else { return data as Data }
+        let source = try #require(PDFDocument(data: data as Data))
+        let book = PDFDocument()
+        for index in 0..<source.pageCount {
+            book.insert(try #require(source.page(at: index)), at: index)
+        }
+        let root = PDFOutline()
+        let chapter = PDFOutline()
+        chapter.label = "Pine trails"
+        chapter.destination = PDFDestination(page: try #require(book.page(at: 0)), at: .zero)
+        root.insertChild(chapter, at: 0)
+        let section = PDFOutline()
+        section.label = "Map"
+        section.destination = PDFDestination(page: try #require(book.page(at: 2)), at: .zero)
+        chapter.insertChild(section, at: 0)
+        book.outlineRoot = root
+        return try #require(book.dataRepresentation())
     }
 
     @Test func galleryAndRestoredPaneUseIndependentReadOnlyViews() async throws {
@@ -26,7 +42,7 @@ struct PDFPreviewTests {
             let reference = try SavedResource(#require(item.resource))
             let localFiles = try #require(browser.localFiles)
             let file = root.appending(path: item.name)
-            let bytes = try sample()
+            let bytes = try sample(withOutline: true)
             try bytes.write(to: file)
             let request = PreviewRequest(reference: reference, revision: item.resource, localFiles: localFiles)
             guard case .pdf(.success(let first)) = try await request.load(item: item, localFiles: localFiles),
@@ -39,7 +55,9 @@ struct PDFPreviewTests {
             #expect(first.document !== second.document)
             #expect(first.document.documentURL == nil)
             #expect(first.document.pageCount == 3)
-            #expect(first.document.outlineRoot == nil)
+            #expect(first.outline.rows.map(\.label) == ["Pine trails", "Map"])
+            #expect(first.outline.rows.map(\.depth) == [0, 1])
+            #expect(first.outline.rows.last?.destination?.page === first.document.page(at: 2))
             #expect(!first.document.allowsDocumentChanges)
             #expect(!first.document.allowsFormFieldEntry)
             #expect(!first.document.allowsCommenting)

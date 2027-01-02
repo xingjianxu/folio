@@ -115,9 +115,9 @@ struct LocalAttributeRepositoryTests {
                 await browser.loadPending()
             }
             let document = try await TextEditDocument.begin(member, using: localFiles, encoding: .utf8)
-            #expect(document.draft == "Draft")
-            document.draft = "Final"
-            _ = try await document.save(in: browser)
+            #expect(document.source.text == "Draft")
+            document.noteChange(true)
+            _ = try await document.save("Final", in: browser)
             await browser.loadPending()
 
             #expect(browser.errorMessage == nil && browser.pendingOutput == nil)

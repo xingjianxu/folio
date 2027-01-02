@@ -34,14 +34,27 @@ struct EditableSourceText: NSViewRepresentable {
         let close: () -> Void
         weak var text: NSTextView?
         var monitor: Any?
+        private let history = UndoManager()
 
         init(_ editor: EditableSourceText) {
             document = editor.document
             close = editor.close
+            super.init()
+            for name: Notification.Name in [.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(self, selector: #selector(updateAfterHistoryChange),
+                                                       name: name, object: history)
+            }
         }
 
+        func undoManager(for view: NSTextView) -> UndoManager? { history }
+
         func textDidChange(_ notification: Notification) {
-            if let text { document.draft = text.string }
+            guard !history.isUndoing, !history.isRedoing else { return }
+            document.noteChange(true)
+        }
+
+        @objc private func updateAfterHistoryChange() {
+            document.noteChange(history.canUndo)
         }
     }
 
@@ -51,7 +64,7 @@ struct EditableSourceText: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
-        let text = PlainSourceView(usingTextLayoutManager: false)
+        let text = PlainSourceView(usingTextLayoutManager: true)
         text.newline = document.source.newline
         text.isRichText = false
         text.importsGraphics = false
@@ -66,12 +79,18 @@ struct EditableSourceText: NSViewRepresentable {
         text.textContainer?.widthTracksTextView = true
         text.textContainerInset = NSSize(width: 6, height: 8)
         text.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        text.string = document.draft
+        text.string = document.source.text
         text.setAccessibilityLabel("编辑文本")
         text.setAccessibilityIdentifier("textEditBody")
         text.delegate = context.coordinator
         scroll.documentView = text
         context.coordinator.text = text
+        document.prepareTextForSave = { [weak text] in
+            guard let text else { return nil }
+            text.breakUndoCoalescing()
+            text.isEditable = false
+            return text.string
+        }
         Self.editors.add(context.coordinator)
         context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak text] event in
             guard let text, let window = text.window, window.isKeyWindow, event.window === window

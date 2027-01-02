@@ -340,7 +340,9 @@ enum BrowserCommand: Hashable {
             DirectoryOpen(in: browser, layout: context.layout)?.perform(destination)
         case .collect:
             if let shelf = context.presentation?.shelf {
-                shelf.collect(browser.selectedItems, into: shelf.current.id)
+                Task { [items = browser.selectedItems, target = shelf.current.id, space = shelf.window.space] in
+                    await shelf.collect(items, into: target, in: space)
+                }
             }
         case .shelfPopover: context.presentation?.shelf?.showsPopover.toggle()
         case .shelfPanel: context.layout?.openTool(.shelf)

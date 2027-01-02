@@ -207,14 +207,14 @@ struct MasonryThumbnail: View {
             }
         }
         .task(id: request) {
-            result = nil
-            guard readable, let context, let resource = item.resource,
-                  let image = try? await LocalThumbnails.shared.image(
-                    for: resource.id, context: context, points: 256, displayScale: scale,
-                    priority: tile.nearby ? .nearby : .visible
-                  ), !Task.isCancelled else { return }
-            result = (request, image)
-            tile.measure(.init(item, width: image.width, height: image.height))
+            guard readable, let context, let resource = item.resource else { return }
+            let image = try? await LocalThumbnails.shared.image(
+                for: resource.id, context: context, points: 256, displayScale: scale,
+                priority: tile.nearby ? .nearby : .visible
+            )
+            guard !Task.isCancelled else { return }
+            result = image.map { (request, $0) }
+            if let image { tile.measure(.init(item, width: image.width, height: image.height)) }
         }
     }
 

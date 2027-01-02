@@ -54,7 +54,8 @@ struct SQLitePreviewTests {
                     return
                 }
             }
-            let first = try await SQLitePreview().load(reference, version: Data(), using: localFiles)
+            let snapshot = SQLitePreview.Snapshot()
+            let first = try await SQLitePreview().load(reference, version: Data(), using: localFiles, cache: snapshot)
             #expect(first.tables == ["Cities", "Notes"])
             #expect(first.columns.map(\.name) == ["id", "city"])
             #expect(first.columns[0].primaryKey == 1)
@@ -63,13 +64,13 @@ struct SQLitePreviewTests {
             #expect(first.rows.count == 32)
             #expect(first.hasNext)
             let next = SQLitePreview(page: 1)
-            let second = try await next.load(reference, version: first.version, using: localFiles)
+            let second = try await next.load(reference, version: first.version, using: localFiles, cache: snapshot)
             #expect(second.rows.map(\.values) == [["33", "Paris 33"]])
             #expect(!second.hasNext)
-            let notes = try await SQLitePreview(table: 1).load(reference, version: first.version, using: localFiles)
+            let notes = try await SQLitePreview(table: 1).load(reference, version: first.version, using: localFiles, cache: snapshot)
             #expect(notes.rows.isEmpty)
             do {
-                _ = try await next.load(reference, version: Data(), using: localFiles)
+                _ = try await next.load(reference, version: Data(), using: localFiles, cache: snapshot)
                 Issue.record("Paging without a version succeeded")
             } catch let error as DirectoryFailure {
                 #expect(error.code == .invalidRequest)
@@ -78,7 +79,7 @@ struct SQLitePreviewTests {
             #expect(try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate == modified)
             try #require(sqlite3_exec(db, "INSERT INTO Notes VALUES('new')", nil, nil, nil) == SQLITE_OK)
             do {
-                _ = try await next.load(reference, version: first.version, using: localFiles)
+                _ = try await next.load(reference, version: first.version, using: localFiles, cache: snapshot)
                 Issue.record("Paging across revisions succeeded")
             } catch let error as DirectoryFailure {
                 #expect(error.code == .stale)

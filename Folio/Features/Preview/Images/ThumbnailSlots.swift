@@ -9,15 +9,33 @@ final class ThumbnailSlots {
 
     private struct Waiter {
         let id: UUID
-        let priority: Priority
+        var priority: Priority
+        let request: LocalThumbnailRequest?
         let continuation: CheckedContinuation<Void, Error>
     }
 
-    private var available = 2
+    private var available: Int
     private var waiting: [Waiter] = []
     var pending: Int { waiting.count }
 
-    func run<T: Sendable>(priority: Priority, _ operation: @MainActor () async throws -> T) async throws -> T {
+    init(capacity: Int = 2) {
+        available = capacity
+    }
+
+    func promote(_ request: LocalThumbnailRequest, to priority: Priority) {
+        guard let index = waiting.firstIndex(where: { $0.request == request && $0.priority.rawValue > priority.rawValue })
+        else { return }
+        var waiter = waiting.remove(at: index)
+        waiter.priority = priority
+        insert(waiter)
+    }
+
+    private func insert(_ waiter: Waiter) {
+        let index = waiting.firstIndex { $0.priority.rawValue > waiter.priority.rawValue } ?? waiting.endIndex
+        waiting.insert(waiter, at: index)
+    }
+
+    func run<T: Sendable>(priority: Priority, request: LocalThumbnailRequest? = nil, _ operation: @MainActor () async throws -> T) async throws -> T {
         try Task.checkCancellation()
         if available > 0 {
             available -= 1
@@ -25,10 +43,7 @@ final class ThumbnailSlots {
             let id = UUID()
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
-                    let next = Waiter(id: id, priority: priority, continuation: continuation)
-                    // Thumbnail priorities are visible (0), nearby (1), offscreen (2).
-                    let index = waiting.firstIndex { $0.priority.rawValue > priority.rawValue } ?? waiting.endIndex
-                    waiting.insert(next, at: index)
+                    insert(Waiter(id: id, priority: priority, request: request, continuation: continuation))
                 }
             } onCancel: {
                 Task { @MainActor in

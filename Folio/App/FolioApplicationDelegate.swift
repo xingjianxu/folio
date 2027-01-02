@@ -83,6 +83,7 @@ final class FolioApplicationDelegate: NSObject, NSApplicationDelegate {
         Task {
             do {
                 try await operations.prepareToQuit()
+                await ShelfStore.shared?.waitForWrites()
                 TerminalSession.closeAll()
                 sender.reply(toApplicationShouldTerminate: true)
             } catch {

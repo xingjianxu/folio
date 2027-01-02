@@ -59,7 +59,11 @@ private struct ShelfContents: View {
     let session: ShelfSession
     let browser: BrowserState
     @State private var preview: UUID?
-    @State private var bounds: [UUID: CGRect] = [:]
+    private final class RowGeometry {
+        var bounds: [UUID: CGRect] = [:]
+    }
+
+    @State private var geometry = RowGeometry()
     @GestureState private var dropTarget: UUID?
     @State private var naming = false
     @State private var name = ""
@@ -114,16 +118,20 @@ private struct ShelfContents: View {
         .confirmationDialog("从「\(shelf.name)」移除全部引用？原文件将保留。",
                             isPresented: $clearing, titleVisibility: .visible) {
             Button("清空暂存区", role: .destructive) {
-                session.change { try session.store.edit(shelf.id, in: session.window.space) { $0.clear() } }
+                Task { [space = session.window.space] in
+                    await session.change { try await session.store.edit(shelf.id, in: space) { $0.clear() } }
+                }
             }
         }
         .alert("新建暂存区", isPresented: $naming) {
             TextField("名称", text: $name)
             Button("取消", role: .cancel) {}
             Button("新建") {
-                session.change {
-                    let id = try session.store.add(named: name, for: isPrivate ? session.window.space : nil)
-                    session.select(id)
+                Task { [name, isPrivate, space = session.window.space] in
+                    await session.change {
+                        let id = try await session.store.add(named: name, for: isPrivate ? space : nil)
+                        if session.window.space.id == space.id { session.select(id) }
+                    }
                 }
             }
             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -282,7 +290,9 @@ private struct ShelfContents: View {
             Spacer(minLength: 0)
             ShelfGroupMenu(session: session, shelf: shelf)
             Button("加入选区", systemImage: "plus") {
-                session.collect(browser.selectedItems, into: shelf.id)
+                Task { [items = browser.selectedItems, space = session.window.space] in
+                    await session.collect(items, into: shelf.id, in: space)
+                }
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
@@ -319,11 +329,13 @@ private struct ShelfContents: View {
 
     private func move(_ entry: SavedShelf.Entry, in shelf: SavedShelf, to destination: Int) {
         let sibling = destination < shelf.entries.count ? shelf.entries[destination] : nil
-        session.change {
-            try session.store.edit(shelf.id, in: session.window.space) {
-                try $0.reorder(entry.id, before: sibling?.id)
+        Task { [space = session.window.space] in
+            await session.change {
+                try await session.store.edit(shelf.id, in: space) {
+                    try $0.reorder(entry.id, before: sibling?.id)
+                }
+                if session.current.id == shelf.id { session.reveal(entry.id) }
             }
-            session.reveal(entry.id)
         }
     }
 
@@ -332,10 +344,10 @@ private struct ShelfContents: View {
     private func reorder(_ entry: SavedShelf.Entry, in shelf: SavedShelf) -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .named(shelf.id))
             .updating($dropTarget) { drag, target, _ in
-                target = bounds.first { $0.value.contains(drag.location) }?.key
+                target = geometry.bounds.first { $0.value.contains(drag.location) }?.key
             }
             .onEnded { drag in
-                guard let target = bounds.first(where: { $0.value.contains(drag.location) })?.key,
+                guard let target = geometry.bounds.first(where: { $0.value.contains(drag.location) })?.key,
                       let from = shelf.entries.firstIndex(where: { $0.id == entry.id }),
                       let to = shelf.entries.firstIndex(where: { $0.id == target }), from != to else { return }
                 move(entry, in: shelf, to: from < to ? to + 1 : to)
@@ -366,8 +378,8 @@ private struct ShelfContents: View {
                 .help("预览原文件")
                 .accessibilityIdentifier("shelfPreview-\(entry.name)")
             Button("移除引用", systemImage: "minus.circle") {
-                session.change {
-                    try session.store.edit(shelf.id, in: session.window.space) { $0.remove(entry.id) }
+                Task { [space = session.window.space] in
+                    await session.change { try await session.store.edit(shelf.id, in: space) { $0.remove(entry.id) } }
                 }
             }
             .help("移除引用，保留原文件")
@@ -382,9 +394,9 @@ private struct ShelfContents: View {
             if dropTarget == entry.id { RoundedRectangle(cornerRadius: 5).stroke(.tint) }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(shelf.id)) } action: {
-            bounds[entry.id] = $0
+            geometry.bounds[entry.id] = $0
         }
-        .onDisappear { bounds[entry.id] = nil }
+        .onDisappear { geometry.bounds[entry.id] = nil }
         .gesture(reorder(entry, in: shelf))
         .contextMenu {
             Button("移到开头") { move(entry, in: shelf, to: 0) }

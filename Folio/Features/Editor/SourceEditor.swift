@@ -119,7 +119,8 @@ private struct SourceEditor: View {
         guard let document, document.changed, !document.saving else { return }
         Task {
             do {
-                let message = try await document.save(in: browser)
+                guard document.changed, !document.saving, let text = document.prepareTextForSave?() else { return }
+                let message = try await document.save(text, in: browser)
                 if let reference = document.savedReference { saved(reference) }
                 if document.changed { return }
                 if let message { warning = message }

@@ -91,6 +91,10 @@ struct BrowserListColumnTests {
         resource.capabilities.read = true
         let photo = BrowserItem(id: "a", name: "Photo.JPEG", kind: .file, resource: resource)
         #expect(photo.supportsListThumbnail)
+        for suffix in ["HEIC", "heif", "avif", "jxl"] {
+            #expect(BrowserItem(id: "format", name: "Photo." + suffix, kind: .file, resource: resource)
+                .supportsListThumbnail)
+        }
         #expect(!BrowserItem(id: "b", name: "Photo.png", kind: .directory, resource: resource).supportsListThumbnail)
         #expect(!BrowserItem(id: "c", name: "Photo.png.txt", kind: .file, resource: resource).supportsListThumbnail)
         resource.capabilities.read = false

@@ -44,7 +44,7 @@ struct TextEditorTests {
             let localFiles = try #require(browser.localFiles)
             let item = try #require(browser.visibleItems.first { $0.name == "notes.txt" })
             let reference = try SavedResource(#require(item.resource))
-            let original = "Café\r\n" + String(repeating: "line\r\n", count: 12_000) + "last"
+            let original = "Café\r\n" + String(repeating: "line\r\n", count: 1_000_000) + "last"
             let bytes = try #require(original.data(using: .isoLatin1))
             try bytes.write(to: file)
             let request = PreviewRequest(reference: reference, revision: nil, localFiles: localFiles)
@@ -55,20 +55,19 @@ struct TextEditorTests {
             #expect(preview.value == nil && preview.truncated)
             let target = try #require(TextEditDocument.editableItem(preview))
             let document = try await TextEditDocument.begin(target, using: localFiles, encoding: .latin1)
-            #expect(!document.changed && document.draft == original)
-            document.draft += " 🧭"
-            await #expect(throws: ActionFailure.self) { try await document.save(in: browser) }
-            #expect(document.changed && document.draft.hasSuffix(" 🧭"))
+            #expect(!document.changed && document.source.text == original)
+            document.noteChange(true)
+            await #expect(throws: ActionFailure.self) { try await document.save(original + " 🧭", in: browser) }
+            #expect(document.changed)
             #expect(try Data(contentsOf: file) == bytes)
-            document.draft = original + " été"
             browser.select([target.id])
-            _ = try await document.save(in: browser)
+            _ = try await document.save(original + " été", in: browser)
             #expect(!document.changed && !document.saving)
             #expect(try Data(contentsOf: file) == bytes + Data([32, 0xE9, 0x74, 0xE9]))
             await browser.loadPending()
             let saved = try #require(browser.selectedItems.first)
             let reopened = try await TextEditDocument.begin(saved, using: localFiles, encoding: .latin1)
-            #expect(reopened.draft == original + " été")
+            #expect(reopened.source.text == original + " été")
             #expect(localFiles.context.localReads.isEmpty)
         }
     }
@@ -86,13 +85,12 @@ struct TextEditorTests {
             }
             try Data("é".utf8).write(to: file)
             let document = try await TextEditDocument.begin(item, using: localFiles, encoding: .utf8)
-            document.draft = "e\u{301}"
+            document.noteChange(true)
             #expect(document.changed)
             let external = Data("external".utf8)
             try external.write(to: file)
-            await #expect(throws: ActionFailure.self) { try await document.save(in: browser) }
+            await #expect(throws: ActionFailure.self) { try await document.save("e\u{301}", in: browser) }
             #expect(document.changed && !document.saving)
-            #expect(document.draft.utf8.elementsEqual("e\u{301}".utf8))
             #expect(try Data(contentsOf: file) == external)
             try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file.path)
             await #expect(throws: ActionFailure.self) {

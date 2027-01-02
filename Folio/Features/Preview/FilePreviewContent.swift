@@ -131,7 +131,7 @@ private struct LocalFilePreview: View {
             DirectoryPreview(reference: reference, summary: summary, localFiles: localFiles)
                 .id(DirectorySizePolicies.shared[reference.location.source].rawValue)
         case .image(let image):
-            ImagePreviewView(image: image, statusBar: statusBar(content))
+            ImagePreviewView(image: image, localFiles: localFiles, statusBar: statusBar(content))
         case .unavailableImage(let failure):
             VStack {
                 Label(failure.rawValue, systemImage: "photo.badge.exclamationmark")

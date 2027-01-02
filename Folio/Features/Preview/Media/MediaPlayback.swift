@@ -21,6 +21,8 @@ final class MediaPlayback {
     private(set) var video: VideoFrames?
     var hasVideo: Bool { video != nil }
     private var pendingSeek: CMTime?
+    @ObservationIgnored private var stepTask: Task<Void, Never>?
+    @ObservationIgnored private var steps: [Bool] = []
     private(set) var audio: Tracks?
     private(set) var audioTrackID: CMPersistentTrackID?
     private(set) var subtitles: Tracks?
@@ -54,6 +56,7 @@ final class MediaPlayback {
     }
 
     func stop() {
+        cancelSteps()
         player.pause()
         player.replaceCurrentItem(with: nil)
         playing = false
@@ -107,6 +110,7 @@ final class MediaPlayback {
 
     func toggle() {
         guard ready else { return }
+        cancelSteps()
         if player.rate != 0 {
             player.pause()
         } else {
@@ -117,6 +121,7 @@ final class MediaPlayback {
 
     func seek(to position: Double) {
         guard ready, position.isFinite else { return }
+        cancelSteps()
         let time = CMTime(seconds: min(duration, max(0, position)), preferredTimescale: 600_000)
         seekExactly(to: video.map { min(time, $0.last) } ?? time)
     }
@@ -140,15 +145,32 @@ final class MediaPlayback {
     func step(forward: Bool) {
         guard ready, let video else { return }
         player.pause()
-        let current = pendingSeek ?? player.currentTime()
-        if let target = video.adjacent(to: current, forward: forward) {
-            seekExactly(to: target)
+        steps.append(forward)
+        guard stepTask == nil else { return }
+        stepTask = Task {
+            while let direction = steps.first {
+                steps.removeFirst()
+                let time = pendingSeek ?? player.currentTime()
+                let target = await video.adjacent(to: time, forward: direction)
+                guard !Task.isCancelled else { return }
+                if let target { seekExactly(to: target) }
+            }
+            stepTask = nil
         }
+    }
+
+    private func cancelSteps() {
+        stepTask?.cancel()
+        stepTask = nil
+        steps.removeAll()
     }
 
     func captureFrame() async throws -> VideoFrame {
         guard ready, let video else { throw ActionFailure.rejected("无法读取视频帧。") }
         player.pause()
+        await stepTask?.value
+        try Task.checkCancellation()
+        guard self.video === video else { throw CancellationError() }
         let time = pendingSeek ?? player.currentTime()
         let frame = try await video.capture(at: time)
         try Task.checkCancellation()

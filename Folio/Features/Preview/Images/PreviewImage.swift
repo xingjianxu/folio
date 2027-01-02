@@ -13,6 +13,7 @@ struct PreviewImage: Sendable {
     let isRaw: Bool
     let supportsEditing: Bool
     var item: BrowserItem?
+    private(set) var version: String?
     // The oriented original and its embedded or downsampled bitmap can differ.
     let width: Int
     let height: Int
@@ -22,19 +23,24 @@ struct PreviewImage: Sendable {
 
     #if os(macOS)
     @concurrent
-    static func load(_ read: LocalRead, item: BrowserItem) async throws -> Self {
+    static func load(_ read: LocalRead, item: BrowserItem, edge: Int = 512) async throws -> Self {
         guard read.size <= 256 * 1024 * 1024 else { throw ImagePreviewFailure.tooLarge }
-        let data = try await read.read(offset: 0, count: Int(read.size))
-        try Task.checkCancellation()
-        var image = try decode(data, name: item.name)
+        guard let source = read.imageSource() else { throw ImagePreviewFailure.undecodable }
+        var image = try decode(source, name: item.name, edge: edge)
+        _ = try await read.read(offset: 0, count: 0, requireSameVersion: true)
         image.item = item
+        image.version = read.version
         return image
     }
     #endif
 
     static func decode(_ data: Data, name: String) throws -> Self {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let identifier = CGImageSourceGetType(source) as String?,
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { throw ImagePreviewFailure.undecodable }
+        return try decode(source, name: name, edge: 4096)
+    }
+
+    private static func decode(_ source: CGImageSource, name: String, edge: Int) throws -> Self {
+        guard let identifier = CGImageSourceGetType(source) as String?,
               let type = UTType(identifier), type.conforms(to: .image),
               CGImageSourceGetCount(source) > 0 else { throw ImagePreviewFailure.undecodable }
         let index = CGImageSourceGetPrimaryImageIndex(source)
@@ -45,7 +51,7 @@ struct PreviewImage: Sendable {
         func thumbnail(fromOriginal: Bool) -> CGImage? {
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: fromOriginal,
-                kCGImageSourceThumbnailMaxPixelSize: 4096,
+                kCGImageSourceThumbnailMaxPixelSize: edge,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceShouldCacheImmediately: true
             ]

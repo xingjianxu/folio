@@ -18,9 +18,14 @@ struct ListFileIcon: View {
                   let archive = browser.archiveOwner?.archive, archive.list === browser {
             ArchiveMemberPreview(item: item, session: archive)
                 .frame(width: points, height: points)
-        } else if item.supportsListThumbnail, schedule.eligible.contains(position) {
-            LocalThumbnailView(item: item, context: browser.localFiles?.context, points: points)
-                .id(ObjectIdentifier(browser.listing))
+        } else if item.supportsListThumbnail, browser.localFiles != nil {
+            LocalThumbnailContent(item: item, context: browser.localFiles?.context, points: points,
+                                  enabled: schedule.eligible.contains(position)) { _ in
+                artwork.fileIconSize(points)
+            }
+            .frame(width: points, height: points)
+            .accessibilityHidden(true)
+            .id(ObjectIdentifier(browser.listing))
         } else {
             artwork.fileIconSize(points)
         }

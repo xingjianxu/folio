@@ -19,7 +19,7 @@ struct ShelfStoreTests {
         return resource
     }
 
-    @Test func globalAndPrivateShelvesFollowSpaceIdentityAcrossWindowsAndRelaunch() throws {
+    @Test func globalAndPrivateShelvesFollowSpaceIdentityAcrossWindowsAndRelaunch() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let windows = root.appending(path: "windows.json")
         let sessions = try WindowSessionStore(url: windows)
@@ -31,16 +31,16 @@ struct ShelfStoreTests {
         try sessions.activate(project.id, in: second)
         let store = try ShelfStore(url: url)
         let shared = try #require(store.visible().first?.id)
-        let personal = try store.add(named: "草稿", for: second.space)
-        let delivery = try store.add(named: "交付")
-        try store.edit(personal, in: second.space) { try $0.collect([file("a")]) }
-        try store.edit(shared, in: first.space) { try $0.collect([file("a")]) }
+        let personal = try await store.add(named: "草稿", for: second.space)
+        let delivery = try await store.add(named: "交付")
+        try await store.edit(personal, in: second.space) { try $0.collect([file("a")]) }
+        try await store.edit(shared, in: first.space) { try $0.collect([file("a")]) }
         #expect(store.visible(in: second.space).first?.entries.count == 1)
         #expect(store.visible(in: first.space).map(\.id) == [shared, delivery])
-        #expect(throws: ShelfStore.Failure.missingShelf) {
-            try store.edit(personal, in: first.space) { $0.clear() }
+        await #expect(throws: ShelfStore.Failure.missingShelf) {
+            try await store.edit(personal, in: first.space) { $0.clear() }
         }
-        #expect(throws: ShelfStore.Failure.missingShelf) { try store.remove(personal, in: first.space) }
+        await #expect(throws: ShelfStore.Failure.missingShelf) { try await store.remove(personal, in: first.space) }
         project.name = "改名"
         try sessions.updateSpace(project)
         sessions.terminate()
@@ -51,15 +51,15 @@ struct ShelfStoreTests {
         #expect(space == project)
         #expect(reopened.visible(in: space).map(\.name) == ["暂存区", "草稿", "交付"])
         #expect(reopened.visible(in: space)[1].entries.count == 1)
-        try reopened.remove(shared)
+        try await reopened.remove(shared)
         #expect(reopened.visible(in: space).map(\.id) == [delivery, personal])
-        #expect(throws: ShelfStore.Failure.lastGlobalShelf) { try reopened.remove(delivery) }
+        await #expect(throws: ShelfStore.Failure.lastGlobalShelf) { try await reopened.remove(delivery) }
         try restored.removeSpace(project.id)
         #expect(restored.spaces == [original])
         #expect(try ShelfStore(url: url).visible(in: original).map(\.id) == [delivery])
     }
 
-    @Test func collectionReturnsOriginalRowsAndRestoresManualOrderGroupsAndNativeBytes() throws {
+    @Test func collectionReturnsOriginalRowsAndRestoresManualOrderGroupsAndNativeBytes() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try ShelfStore(url: url)
         let shelf = try #require(store.visible().first?.id)
@@ -72,11 +72,11 @@ struct ShelfStoreTests {
         localFiles.id.source.instanceID = "localFiles"
         var source = a
         source.id.source.sourceID = "disk"
-        let ids = try store.edit(shelf) { try $0.collect([a, b, localFiles, source, moved]) }
+        let ids = try await store.edit(shelf) { try $0.collect([a, b, localFiles, source, moved]) }
         #expect(ids[0] == ids[4])
         #expect(Set(ids).count == 4)
-        let group = try store.edit(shelf) { try $0.addGroup(named: "封面") }
-        try store.edit(shelf) { draft in
+        let group = try await store.edit(shelf) { try $0.addGroup(named: "封面") }
+        try await store.edit(shelf) { draft in
             try draft.move(ids[1], into: group)
             try draft.move(ids[3], into: group, before: ids[1])
             try draft.move(ids[2], into: nil, before: ids[0])
@@ -88,7 +88,7 @@ struct ShelfStoreTests {
         #expect(snapshot.groups.map(\.name) == ["封面"])
         #expect(snapshot.entries.map(\.groupID) == [nil, nil, group, group])
         #expect(snapshot.entries.map(\.source) == (try [localFiles, a, source, b].map(SavedResource.init)))
-        try restored.edit(shelf) {
+        try await restored.edit(shelf) {
             try $0.removeGroup(group)
             $0.remove(ids[2])
         }
@@ -98,14 +98,14 @@ struct ShelfStoreTests {
         #expect(updated.entries.map(\.id) == [ids[0], ids[3], ids[1]])
     }
 
-    @Test func groupChangesPreserveOrderAndRejectStaleIDsAndAmbiguousNames() throws {
+    @Test func groupChangesPreserveOrderAndRejectStaleIDsAndAmbiguousNames() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try ShelfStore(url: url)
         let shelf = try #require(store.visible().first?.id)
-        let ids = try store.edit(shelf) { try $0.collect([file("a"), file("b")]) }
-        let first = try store.edit(shelf) { try $0.addGroup(named: "  草稿  ") }
-        let second = try store.edit(shelf) { try $0.addGroup(named: "定稿") }
-        try store.edit(shelf) { draft in
+        let ids = try await store.edit(shelf) { try $0.collect([file("a"), file("b")]) }
+        let first = try await store.edit(shelf) { try $0.addGroup(named: "  草稿  ") }
+        let second = try await store.edit(shelf) { try $0.addGroup(named: "定稿") }
+        try await store.edit(shelf) { draft in
             try draft.move(ids[0], into: first)
             #expect(try draft.collect([file("a")], into: second) == [ids[0]])
             #expect(draft.entries.first?.groupID == first)
@@ -119,42 +119,42 @@ struct ShelfStoreTests {
         #expect(saved.entries.map(\.id) == ids)
         #expect(saved.entries.map(\.groupID) == [second, nil])
         for name in ["  ", "未分组", " 定稿 "] {
-            #expect(throws: ShelfStore.Failure.invalidGroupName) {
-                try store.edit(shelf) { try $0.addGroup(named: name) }
+            await #expect(throws: ShelfStore.Failure.invalidGroupName) {
+                try await store.edit(shelf) { try $0.addGroup(named: name) }
             }
         }
-        #expect(throws: ShelfStore.Failure.missingGroup) {
-            try store.edit(shelf) { try $0.move(ids[0], into: first) }
+        await #expect(throws: ShelfStore.Failure.missingGroup) {
+            try await store.edit(shelf) { try $0.move(ids[0], into: first) }
         }
-        #expect(throws: ShelfStore.Failure.missingGroup) {
-            try store.edit(shelf) { try $0.removeGroup(first) }
+        await #expect(throws: ShelfStore.Failure.missingGroup) {
+            try await store.edit(shelf) { try $0.removeGroup(first) }
         }
-        #expect(throws: ShelfStore.Failure.missingEntry) {
-            try store.edit(shelf) { try $0.move(UUID(), into: second) }
+        await #expect(throws: ShelfStore.Failure.missingEntry) {
+            try await store.edit(shelf) { try $0.move(UUID(), into: second) }
         }
         #expect(try ShelfStore(url: url).visible().first == saved)
     }
 
-    @Test func flatReorderingAcrossGroupsPreservesEveryMembership() throws {
+    @Test func flatReorderingAcrossGroupsPreservesEveryMembership() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try ShelfStore(url: url)
         let shelf = try #require(store.visible().first?.id)
-        let group = try store.edit(shelf) { try $0.addGroup(named: "附件") }
-        let ids = try store.edit(shelf) { try $0.collect([file("a"), file("b"), file("c")]) }
-        try store.edit(shelf) {
+        let group = try await store.edit(shelf) { try $0.addGroup(named: "附件") }
+        let ids = try await store.edit(shelf) { try $0.collect([file("a"), file("b"), file("c")]) }
+        try await store.edit(shelf) {
             try $0.move(ids[2], into: group)
             try $0.reorder(ids[2], before: ids[0])
             try $0.reorder(ids[0])
         }
-        #expect(throws: ShelfStore.Failure.missingEntry) {
-            try store.edit(shelf) { try $0.reorder(ids[0], before: UUID()) }
+        await #expect(throws: ShelfStore.Failure.missingEntry) {
+            try await store.edit(shelf) { try $0.reorder(ids[0], before: UUID()) }
         }
         let entries = try #require(try ShelfStore(url: url).visible().first?.entries)
         #expect(entries.map(\.id) == [ids[2], ids[1], ids[0]])
         #expect(entries.map(\.groupID) == [group, nil, nil])
     }
 
-    @Test func retryRequiresExactIdentityAddressAndFreshPermissions() throws {
+    @Test func retryRequiresExactIdentityAddressAndFreshPermissions() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try ShelfStore(url: url)
         let shelf = try #require(store.visible().first?.id)
@@ -167,50 +167,64 @@ struct ShelfStoreTests {
         moved.address.local.path = Data("/other".utf8)
         var denied = folder
         denied.capabilities.list = false
-        let rows = try store.edit(shelf) { try $0.collect([folder, other]) }
+        let rows = try await store.edit(shelf) { try $0.collect([folder, other]) }
         #expect(rows[0] != rows[1])
         let cases: [(FolioResource?, SavedShelf.Entry.Problem)] = [
             (nil, .unavailable), (other, .changed), (moved, .changed), (denied, .denied)
         ]
         for (current, problem) in cases {
-            let result = try store.edit(shelf) { try $0.resolve(rows[0], current: current) }
+            let result = try await store.edit(shelf) { try $0.resolve(rows[0], current: current) }
             #expect(result == nil)
             #expect(try ShelfStore(url: url).visible().first?.entries.first?.problem == problem)
-            let recovered = try store.edit(shelf) { try $0.resolve(rows[0], current: folder) }
+            let recovered = try await store.edit(shelf) { try $0.resolve(rows[0], current: folder) }
             #expect(recovered == folder)
             #expect(try ShelfStore(url: url).visible().first?.entries.first?.problem == nil)
         }
     }
 
-    @Test func invalidEditsAndFailedWritesPreserveThePreviousSnapshot() throws {
+    @Test func invalidEditsAndFailedWritesPreserveThePreviousSnapshot() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try ShelfStore(url: url)
         let id = try #require(store.visible().first?.id)
-        let row = try #require(try store.edit(id) { try $0.collect([file("a")]) }.first)
+        let row = try #require(try await store.edit(id) { try $0.collect([file("a")]) }.first)
         let original = store.visible()
         let bytes = try Data(contentsOf: url)
-        #expect(throws: ShelfStore.Failure.invalidShelf) { try store.add(named: "  ") }
-        #expect(throws: ShelfStore.Failure.missingGroup) {
-            try store.edit(id) { try $0.move(row, into: UUID()) }
+        await #expect(throws: ShelfStore.Failure.invalidShelf) { try await store.add(named: "  ") }
+        await #expect(throws: ShelfStore.Failure.missingGroup) {
+            try await store.edit(id) { try $0.move(row, into: UUID()) }
         }
-        #expect(throws: ShelfStore.Failure.missingEntry) {
-            try store.edit(id) { try $0.move(row, into: nil, before: UUID()) }
+        await #expect(throws: ShelfStore.Failure.missingEntry) {
+            try await store.edit(id) { try $0.move(row, into: nil, before: UUID()) }
         }
-        #expect(throws: InvalidBrowse.self) {
-            try store.edit(id) { try $0.collect([file("b"), FolioResource()]) }
+        await #expect(throws: InvalidBrowse.self) {
+            try await store.edit(id) { try $0.collect([file("b"), FolioResource()]) }
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
-        #expect(throws: CocoaError.self) { try store.edit(id) { $0.clear() } }
+        await #expect(throws: CocoaError.self) { try await store.edit(id) { $0.clear() } }
         #expect(store.visible() == original)
         #expect(try Data(contentsOf: url) == bytes)
     }
 
-    @Test func corruptAndFutureDocumentsAreNeverReplacedWithEmptyShelves() throws {
+    @Test func overlappingWritesPersistBothEdits() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try ShelfStore(url: url)
         let id = try #require(store.visible().first?.id)
-        try store.edit(id) { try $0.collect([file("a")]) }
+        let first = file("a")
+        let second = file("b")
+        async let a = store.edit(id) { try $0.collect([first]) }
+        async let b = store.edit(id) { try $0.collect([second]) }
+        let (firstRows, secondRows) = try await (a, b)
+        let reopened = try ShelfStore(url: url)
+        #expect(Set(reopened.visible()[0].entries.map(\.id)) == Set(firstRows + secondRows))
+        #expect(store.visible() == reopened.visible())
+    }
+
+    @Test func corruptAndFutureDocumentsAreNeverReplacedWithEmptyShelves() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try ShelfStore(url: url)
+        let id = try #require(store.visible().first?.id)
+        try await store.edit(id) { try $0.collect([file("a")]) }
         var data = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         var shelves = try #require(data["shelves"] as? [[String: Any]])
         let entries = try #require(shelves[0]["entries"] as? [[String: Any]])
@@ -239,7 +253,7 @@ extension ShelfStoreTests {
             let original = try #require(browser.visibleItems.first { $0.name == "Cover.png" }?.resource)
             let store = try ShelfStore(url: url)
             let id = try #require(store.visible().first?.id)
-            let row = try #require(try store.edit(id) { try $0.collect([original]) }.first)
+            let row = try #require(try await store.edit(id) { try $0.collect([original]) }.first)
 
             try FileManager.default.moveItem(at: path, to: moved)
             try Data("replacement".utf8).write(to: path)
@@ -247,7 +261,7 @@ extension ShelfStoreTests {
             await browser.loadPending()
             let replacement = try #require(browser.visibleItems.first { $0.name == "Cover.png" }?.resource)
             #expect(original.id != replacement.id)
-            try store.edit(id) { shelf in
+            try await store.edit(id) { shelf in
                 #expect(try shelf.resolve(row, current: replacement) == nil)
                 try shelf.collect([replacement])
             }
@@ -257,7 +271,7 @@ extension ShelfStoreTests {
             #expect(snapshot.entries.map(\.name) == ["Cover.png", "Cover.png"])
             #expect(snapshot.entries.map(\.problem) == [.changed, nil])
             #expect(snapshot.entries.map(\.source.reference.id) == [original.id, replacement.id])
-            try reopened.edit(id) { $0.clear() }
+            try await reopened.edit(id) { $0.clear() }
             #expect(try ShelfStore(url: url).visible().first?.entries.isEmpty == true)
             #expect(snapshot.entries.count == 2)
             #expect(try Data(contentsOf: moved) == Data("original".utf8))
