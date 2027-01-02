@@ -1,3 +1,5 @@
+import AppKit
+import Darwin
 import Foundation
 import Testing
 @testable import Folio
@@ -219,30 +221,37 @@ struct NetworkMountTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == "keep")
     }
 
-    @Test func uploadsRequireAllCountersAndEmptyQueue() throws {
-        for value in ["uploadsQueued", "uploadsInProgress", "erroredFiles"] {
-            var counters = ["uploadsQueued": 0, "uploadsInProgress": 0, "erroredFiles": 0]
-            #expect(try FTPControl.Queue(["diskCache": counters]).idle)
-            counters[value] = 1
-            #expect(try !FTPControl.Queue(["diskCache": counters]).idle)
-            counters[value] = nil
-            #expect(throws: MountFailure.self) { try FTPControl.Queue(["diskCache": counters]) }
+    @Test func uploadsRequireAllCountersAndEmptyQueue() async throws {
+        func makeStats(queued: Int?, active: Int?, errored: Int?) throws -> FTPControl.VFSStatsResponse {
+            var dict: [String: Int] = [:]
+            if let queued { dict["uploadsQueued"] = queued }
+            if let active { dict["uploadsInProgress"] = active }
+            if let errored { dict["erroredFiles"] = errored }
+            let data = try JSONSerialization.data(withJSONObject: ["diskCache": dict])
+            return try JSONDecoder().decode(FTPControl.VFSStatsResponse.self, from: data)
         }
-        let stats = ["diskCache": ["uploadsQueued": 0, "uploadsInProgress": 0, "erroredFiles": 0]]
-        let retry = try FTPControl.Queue(stats, jobs: [["tries": 1, "uploading": false]])
+        let zero = FTPControl.VFSStatsResponse(diskCache: .init(uploadsQueued: 0, uploadsInProgress: 0, erroredFiles: 0))
+        #expect(try FTPControl.Queue(stats: zero).idle)
+        #expect(try !FTPControl.Queue(stats: .init(diskCache: .init(uploadsQueued: 1, uploadsInProgress: 0, erroredFiles: 0))).idle)
+        #expect(try !FTPControl.Queue(stats: .init(diskCache: .init(uploadsQueued: 0, uploadsInProgress: 1, erroredFiles: 0))).idle)
+        #expect(try !FTPControl.Queue(stats: .init(diskCache: .init(uploadsQueued: 0, uploadsInProgress: 0, erroredFiles: 1))).idle)
+        #expect(throws: (any Error).self) { _ = try makeStats(queued: nil, active: 0, errored: 0) }
+        #expect(throws: (any Error).self) { _ = try makeStats(queued: 0, active: nil, errored: 0) }
+        #expect(throws: (any Error).self) { _ = try makeStats(queued: 0, active: 0, errored: nil) }
+        let retry = try FTPControl.Queue(stats: zero, jobs: [.init(tries: 1, uploading: false)])
         #expect(!retry.idle && retry.errors == 1)
-        let uploading = try FTPControl.Queue(stats, jobs: [["tries": 1, "uploading": true]])
+        let uploading = try FTPControl.Queue(stats: zero, jobs: [.init(tries: 1, uploading: true)])
         #expect(!uploading.idle && uploading.errors == 0)
-        #expect(throws: MountFailure.self) { try FTPControl.Queue([:]) }
+        #expect(throws: MountFailure.self) { try FTPControl.Queue(stats: .init(diskCache: nil)) }
         let spec = NetworkConnection(profile: UUID(), kind: .ftp, host: "ftp.invalid", user: "test")
         let remote = FTPControl(spec)
         let args = try remote.arguments()
-        defer { remote.stop() }
         #expect(args.contains("unix://" + remote.socket.path))
         #expect(!args.contains(spec.host))
         #expect(!args.contains(spec.user))
         #expect(throws: MountFailure.self) { try remote.arguments() }
-        #expect(throws: MountFailure.self) { try remote.queue() }
+        await #expect(throws: MountFailure.self) { try await remote.queue() }
+        await remote.stop()
     }
 
     @Test func exclusiveCopyPreservesOriginalAndRefusesExistingDestination() throws {
@@ -262,10 +271,9 @@ struct NetworkMountTests {
         #expect(try Data(contentsOf: file) == data)
     }
 
-    @Test func refusesToRemoveLiveSocketThenRecoversAfterCrash() throws {
+    @Test func refusesToRemoveLiveSocketThenRecoversAfterCrash() async throws {
         let control = FTPControl(NetworkConnection(profile: UUID(), kind: .ftp, host: "test", guest: true))
         _ = try control.arguments()
-        defer { _ = control.retireIfUnused() }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         try #require(fd >= 0)
         var address = sockaddr_un()
@@ -281,7 +289,7 @@ struct NetworkMountTests {
         try #require(result == 0 && listen(fd, 2) == 0)
         #expect(!control.socket.removeIfOrphaned())
         close(fd)
-        #expect(control.retireIfUnused())
+        #expect(await control.retireIfUnused())
         #expect(!FileManager.default.fileExists(atPath: control.directory))
     }
 
@@ -651,6 +659,246 @@ struct NetworkMountTests {
         }
         #expect(throws: MountFailure.self) {
             try NetworkConnection(profile: profile, kind: .ftp, host: "ftps://store", guest: true, transport: .plain).validated()
+        }
+    }
+
+    private final class MockSMBBackend: SMBBrowseBackend {
+        var handler: (@MainActor (SMBBrowseEvent) -> Void)?
+        var started = 0
+        var stopped = 0
+
+        func start(onEvent: @escaping @MainActor (SMBBrowseEvent) -> Void) {
+            started += 1
+            handler = onEvent
+        }
+
+        func stop() {
+            stopped += 1
+            handler = nil
+        }
+    }
+
+    @Test func smbDiscoveryTracksAdditionsUpdatesRemovalsFailuresAndStop() {
+        let backend = MockSMBBackend()
+        let discovery = SMBDiscovery(backend: backend)
+        discovery.start()
+        #expect(backend.started == 1)
+
+        backend.handler?(.resolved(.init(name: "NAS", host: "nas.local.", port: 445)))
+        backend.handler?(.resolved(.init(name: "Office", host: "office.local.", port: 1445)))
+        #expect(discovery.servers.count == 2)
+        // Updating same name replaces entry rather than duplicating.
+        backend.handler?(.resolved(.init(name: "NAS", host: "nas-2.local.", port: 4445)))
+        #expect(discovery.servers.count == 2)
+        #expect(discovery.servers.first { $0.name == "NAS" }?.host == "nas-2.local.")
+        #expect(discovery.servers.first { $0.name == "NAS" }?.port == 4445)
+
+        backend.handler?(.removed("Office"))
+        #expect(discovery.servers.map(\.name) == ["NAS"])
+
+        backend.handler?(.failed)
+        #expect(discovery.failure != nil)
+
+        discovery.stop()
+        #expect(backend.stopped == 1)
+        #expect(discovery.servers.isEmpty)
+        #expect(discovery.failure == nil)
+
+        // Ensure real NWBrowser backend starts and stops cleanly without crashes.
+        let real = SMBDiscovery()
+        real.start()
+        real.stop()
+    }
+
+    private func startUnixServer(path: String, respond: @escaping @Sendable (String, Int32) -> Void) throws -> Int32 {
+        let serverFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(serverFD >= 0)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) {
+            $0.copyBytes(from: path.utf8CString.map(UInt8.init(bitPattern:)))
+        }
+        let bindRC = withUnsafePointer(to: &address) { p in
+            p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(serverFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        try #require(bindRC == 0 && listen(serverFD, 8) == 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            while true {
+                let clientFD = accept(serverFD, nil, nil)
+                if clientFD < 0 { break }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    var req = [UInt8](repeating: 0, count: 4096)
+                    let n = recv(clientFD, &req, req.count, 0)
+                    let header = n > 0 ? String(decoding: req.prefix(n), as: UTF8.self) : ""
+                    respond(header, clientFD)
+                    shutdown(clientFD, SHUT_WR)
+                    close(clientFD)
+                }
+            }
+        }
+        return serverFD
+    }
+
+    @Test func localControlSocketUsesNWConnectionForCodableRoundTripTimeoutAndCancel() async throws {
+        struct EchoRequest: Encodable, Sendable { let value: String }
+        struct EchoResponse: Decodable, Sendable { let echoed: String }
+
+        // Missing socket fails immediately instead of waiting for timeout.
+        let missing = LocalControlSocket(path: "/private/tmp/folio-missing-\(UUID().uuidString)")
+        let missingStart = ProcessInfo.processInfo.systemUptime
+        await #expect(throws: MountFailure.self) {
+            _ = try await missing.post("vfs/stats", as: LocalControlSocket.EmptyResponse.self, timeout: 10)
+        }
+        #expect(ProcessInfo.processInfo.systemUptime - missingStart < 0.5)
+
+        let path = "/private/tmp/folio-nw-\(UUID().uuidString).sock"
+        defer { unlink(path) }
+        let serverFD = try startUnixServer(path: path) { request, clientFD in
+            if request.contains("POST /echo ") {
+                let part1 = "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ech"
+                let part2 = "oed\":\"ok\"}"
+                _ = part1.utf8CString.withUnsafeBufferPointer { send(clientFD, $0.baseAddress, part1.utf8.count, 0) }
+                Thread.sleep(forTimeInterval: 0.02)
+                _ = part2.utf8CString.withUnsafeBufferPointer { send(clientFD, $0.baseAddress, part2.utf8.count, 0) }
+            } else if request.contains("POST /stall ") {
+                Thread.sleep(forTimeInterval: 5)
+            }
+        }
+        defer { close(serverFD) }
+
+        let socket = LocalControlSocket(path: path)
+        let response: EchoResponse = try await socket.post("echo", EchoRequest(value: "hi"), as: EchoResponse.self, timeout: 5)
+        #expect(response.echoed == "ok")
+
+        let timeoutStart = ProcessInfo.processInfo.systemUptime
+        await #expect(throws: MountFailure.self) {
+            _ = try await socket.post("stall", as: LocalControlSocket.EmptyResponse.self, timeout: 0.2)
+        }
+        #expect(ProcessInfo.processInfo.systemUptime - timeoutStart < 1.0)
+
+        let cancelTask = Task {
+            _ = try await socket.post("stall", as: LocalControlSocket.EmptyResponse.self, timeout: 10)
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        let cancelStart = ProcessInfo.processInfo.systemUptime
+        cancelTask.cancel()
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelTask.value
+        }
+        #expect(ProcessInfo.processInfo.systemUptime - cancelStart < 0.25)
+    }
+
+    @Test func ftpVerifyAndTimeoutDoNotFreezeFileSchedulerPauseOrCancel() async throws {
+        let spec = NetworkConnection(profile: UUID(), name: UUID().uuidString, kind: .ftp, host: "ftp.invalid", guest: true)
+        let ftp = FTPControl(spec)
+        _ = try ftp.arguments()
+        defer { unlink(ftp.socket.path); rmdir(ftp.directory) }
+
+        let serverFD = try startUnixServer(path: ftp.socket.path) { request, clientFD in
+            if request.contains("POST /vfs/stats ") {
+                let body = "{\"diskCache\":{\"uploadsQueued\":0,\"uploadsInProgress\":0,\"erroredFiles\":0}}"
+                let reply = "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + body
+                _ = reply.utf8CString.withUnsafeBufferPointer { send(clientFD, $0.baseAddress, reply.utf8.count, 0) }
+            } else if request.contains("POST /vfs/queue ") {
+                let reply = "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"queue\":[]}"
+                _ = reply.utf8CString.withUnsafeBufferPointer { send(clientFD, $0.baseAddress, reply.utf8.count, 0) }
+            } else {
+                // Stall on operations/stat / operations/hashsumfile to simulate unresponsive remote server.
+                Thread.sleep(forTimeInterval: 5)
+            }
+        }
+        defer { close(serverFD) }
+
+        let work = root.appending(path: "sched")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let context = FolioContext(dataDirectory: work.appending(path: "data"), initialDirectory: work)
+        let scheduler = try FileScheduler(
+            source: context.source,
+            directory: context.dataDirectory,
+            archives: LocalArchives(source: context.source),
+            information: context.information,
+            active: .init(initialState: false)
+        )
+        let target = URL(filePath: spec.mountPath + "/slow.txt")
+        let verifyTask = Task {
+            try await ftp.verify(target)
+        }
+        try await Task.sleep(for: .milliseconds(30))
+
+        // Scheduler queries remain responsive while FTP verify is waiting.
+        let queryStart = ProcessInfo.processInfo.systemUptime
+        _ = await scheduler.list(activeOnly: true)
+        #expect(ProcessInfo.processInfo.systemUptime - queryStart < 0.2)
+
+        let cancelStart = ProcessInfo.processInfo.systemUptime
+        verifyTask.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await verifyTask.value
+        }
+        #expect(ProcessInfo.processInfo.systemUptime - cancelStart < 0.25)
+    }
+
+    @Test func networkReplaceConfirmationDoesNotBlockMainRunLoopAndSupportsCancel() async throws {
+        defer { AsyncAlertPresenter.testHandler = nil }
+        let target = root.appending(path: "remote.txt")
+
+        // While confirmation is pending, other @MainActor work executes freely.
+        var tickExecuted = false
+        AsyncAlertPresenter.testHandler = { _ in
+            try await Task.sleep(for: .milliseconds(60))
+            return .alertFirstButtonReturn
+        }
+        let declineTask = Task { try await NetworkFileSafety.confirm(target) }
+        try await Task.sleep(for: .milliseconds(15))
+        tickExecuted = true
+        await #expect(throws: ActionFailure.self) {
+            try await declineTask.value
+        }
+        #expect(tickExecuted)
+
+        // Confirming second button succeeds; cancelling throws CancellationError.
+        AsyncAlertPresenter.testHandler = { _ in .alertSecondButtonReturn }
+        try await NetworkFileSafety.confirm(target)
+
+        AsyncAlertPresenter.testHandler = { _ in
+            try await Task.sleep(for: .seconds(5))
+            return .alertSecondButtonReturn
+        }
+        let cancelledTask = Task { try await NetworkFileSafety.confirm(target) }
+        try await Task.sleep(for: .milliseconds(20))
+        cancelledTask.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await cancelledTask.value
+        }
+    }
+
+    @Test func networkVolumesCheckUsesPerPathStatfsAndRejectsOfflineOrSymlink() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        // Non-mountpoint directory must return nil from VolumeReceipt.at.
+        #expect(VolumeReceipt.at(root.path) == nil)
+        #expect(VolumeReceipt.at("/Volumes/folio-nonexistent-\(UUID().uuidString)") == nil)
+
+        // Symlink pointing at a directory must be rejected by VolumeReceipt.at.
+        let link = root.appending(path: "link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+        #expect(VolumeReceipt.at(link.path) == nil)
+
+        // Every live mount reported by VolumeReceipt.current() matches O(1) VolumeReceipt.at(path).
+        for (path, receipt) in VolumeReceipt.current() {
+            #expect(VolumeReceipt.at(path) == receipt)
+        }
+
+        // Offline volume remains rejected by NetworkVolumes.check.
+        let spec = NetworkConnection(profile: UUID(), name: UUID().uuidString, kind: .sftp, host: "offline.invalid", user: "u")
+        let offlineReceipt = VolumeReceipt(path: spec.mountPath, identity: "stale-boot")
+        NetworkVolumes.register(.init(connection: spec, volume: offlineReceipt))
+        #expect(throws: MountFailure.self) {
+            try NetworkVolumes.check(URL(filePath: spec.mountPath + "/doc.txt"), writing: true)
         }
     }
 }

@@ -20,7 +20,7 @@
 
 [系统适配](../Folio/Platform/NetworkMounts/) 使用 Bonjour 和 NetFS 管理 SMB。仅为挂载调用固定路径的 SSHFS 和 rclone-mac，参数以数组传递。SSHFS 由 OpenSSH 负责认证，同一应用可作为 SSH_ASKPASS 处理单次确认和密码输入。FTP 每个连接启动一个 rclone 控制进程，控制套接字只在所属用户的私有目录内监听。配置保留在内存中，写入由 VFS 缓存，文件任务通过 [rclone 远程控制接口](https://rclone.org/rc/) 核对队列、远端对象和回读摘要。应用退出不终止已挂载的服务。
 
-文件仍通过 [FileTransfer](../Folio/Features/Operations/Transfers/FileTransfer.swift) 发布。网络覆盖须先确认并核对本机备份，不能依赖远端支持 RENAME_SWAP。普通卸载前检查相关任务、终端、编辑器和 FTP 写入状态，不强制卸载。
+文件仍通过 [FileTransfer](../Folio/Features/Operations/Transfers/AtomicPublish.swift) 发布。网络覆盖须先确认并核对本机备份，不能依赖远端支持 RENAME_SWAP。普通卸载前检查相关任务、终端、编辑器和 FTP 写入状态，不强制卸载。
 
 ## 启动与生命周期
 
@@ -30,7 +30,7 @@
 
 Folio 运行时，[全局快捷键 ⌥F1](shortcuts.md#默认键位)使用 macOS 的应用隐藏机制保留窗口和会话。唤起时将最近使用的主窗口带到前台，必要时恢复最小化的窗口。关闭所有主窗口后，快捷键复用菜单栏的窗口打开流程。
 
-日常版启动完成后，[命令安装器](../Folio/App/CommandLineInstaller.swift)在后台检查 `~/.local/bin/folio`。它将脚本的 SHA-256 摘要、应用版本和构建号写入命令文件的扩展属性。更新时核对当前内容与记录的摘要，旧安装脚本留下的无标记副本按原版脚本的完整摘要识别。新文件连同权限和扩展属性在同目录准备好后，通过 [FileTransfer](../Folio/Features/Operations/Transfers/FileTransfer.swift) 独占创建或核对文件版本后原子替换。安装失败不阻塞启动，下次启动时重试。
+日常版启动完成后，[命令安装器](../Folio/App/CommandLineInstaller.swift)在后台检查 `~/.local/bin/folio`。它将脚本的 SHA-256 摘要、应用版本和构建号写入命令文件的扩展属性。更新时核对当前内容与记录的摘要，旧安装脚本留下的无标记副本按原版脚本的完整摘要识别。新文件连同权限和扩展属性在同目录准备好后，通过 [FileTransfer](../Folio/Features/Operations/Transfers/AtomicPublish.swift) 独占创建或核对文件版本后原子替换。安装失败不阻塞启动，下次启动时重试。
 
 [命令行入口](../README.md#从终端打开目录)在调用者的工作目录中解析路径，通过 macOS 的 `open -a` 把目录交给日常版。命令冷启动时传入 `-ApplePersistenceIgnoreState YES`，由 Folio 的窗口快照恢复布局和标签页，避免 AppKit 同时恢复一份主窗口。SwiftUI 优先将文件 URL 交给最近活动的主窗口。窗口在会话就绪前按到达顺序暂存请求，随后在活动面板中打开目录。
 

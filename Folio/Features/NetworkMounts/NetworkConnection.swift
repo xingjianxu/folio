@@ -5,7 +5,7 @@ enum NetworkProtocol: String, Codable, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
 }
 
-enum FTPTransport: String, Codable, CaseIterable, Identifiable {
+enum FTPTransport: String, Codable, CaseIterable, Identifiable, Sendable {
     case explicit, implicit, plain
     var id: Self { self }
     var label: String {
@@ -27,7 +27,7 @@ struct MountFailure: LocalizedError {
 }
 
 /// Only connection metadata is Codable. Passwords and interactive prompts never enter this type.
-struct NetworkConnection: Identifiable, Codable, Equatable {
+struct NetworkConnection: Identifiable, Codable, Equatable, Sendable {
     var id = UUID()
     let profile: UUID
     var name = ""

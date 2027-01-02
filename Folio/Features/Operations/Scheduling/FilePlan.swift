@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Foundation
 
@@ -22,72 +21,16 @@ struct DeleteStamp: Sendable, Equatable {
     }
 }
 
-extension FileScheduler {
-    func capture(_ sources: [FolioActionSource], emptyTrash: Bool) throws -> DeleteReview {
-        var entries: [Data: DeleteStamp] = [:]
-        func visit(_ url: URL) throws {
-            try Task.checkCancellation()
-            let path = LocalFiles.path(of: url)
-            if let network = try NetworkVolumes.check(url, writing: true), network.volume.path == url.path {
-                throw ActionFailure.rejected("请使用卸载操作断开网络卷。")
-            }
-            let stamp = try DeleteStamp(LocalFiles.metadata(url), path: path)
-            guard path.count > 1, entries[path] == nil else { throw DirectoryFailure(.stale) }
-            entries[path] = stamp
-            if stamp.isDirectory {
-                for child in try LocalFiles.children(of: url) {
-                    try visit(child)
-                }
-            }
-        }
-        let bins = emptyTrash ? trashFolders().map { $0.1.standardizedFileURL.path } : []
-        for item in sources {
-            let url = try LocalFiles.resolve(item)
-            guard !emptyTrash || bins.contains(url.deletingLastPathComponent().standardizedFileURL.path)
-            else { throw ActionFailure.rejected("废纸篓内容已变化。") }
-            try visit(url)
-        }
-        return DeleteReview(sources: sources, snapshots: entries)
-    }
-
-    func removeReviewed(_ url: URL, review: DeleteReview?) throws {
-        guard let review else { throw ActionFailure.invalidResponse }
-        let root = LocalFiles.path(of: url)
-        let relevant = review.snapshots.filter { $0.key == root || $0.key.starts(with: root + [47]) }
-        let stale = ActionFailure.rejected("项目已更改，请重新确认删除。")
-        // Check the entire tree before deleting even the first child. A
-        // directory is only removed when empty, never recursively by path.
-        for (path, stamp) in relevant {
-            let address = FolioAddress.with { $0.local.path = path; $0.local.kind = .file }
-            guard try DeleteStamp(LocalFiles.metadata(LocalFiles.url(address)), path: path) == stamp else { throw stale }
-        }
-        var removed: [String: UInt16] = [:]
-        func remove(_ entry: URL) throws {
-            try Task.checkCancellation()
-            let path = LocalFiles.path(of: entry)
-            guard let expected = relevant[path] else { throw stale }
-            let observed = try DeleteStamp(LocalFiles.metadata(entry), path: path)
-            guard expected.identity == observed.identity else { throw stale }
-            if expected.isDirectory {
-                guard observed == expected else { throw stale }
-                for child in try LocalFiles.children(of: entry) {
-                    try remove(child)
-                }
-                guard try DeleteStamp(LocalFiles.metadata(entry), path: path).identity == expected.identity,
-                      rmdir(entry.path) == 0 else { throw stale }
-            } else {
-                let prior = removed[expected.identity, default: 0]
-                guard expected == observed || (prior > 0 && expected.links == observed.links + prior &&
-                    expected.version.split(separator: ":").suffix(2) == observed.version.split(separator: ":").suffix(2))
-                else { throw stale }
-                guard unlink(entry.path) == 0 else { throw LocalFiles.error() }
-                removed[expected.identity] = prior + 1
-            }
-        }
-        try remove(url)
-    }
-
-    func plan(_ job: inout Job, version: Data?, review: DeleteReview?, archiveFile: URL?) throws {
+enum FilePlanner {
+    static func plan(
+        _ job: inout ScheduledFileJob,
+        source: FolioSourceKey,
+        trashStore: TrashStore,
+        knownOrigins: [FolioActionSource: URL],
+        version: Data?,
+        review: DeleteReview?,
+        archiveFile: URL?
+    ) throws {
         let action = job.action
         let kind = action.kind
         var root: URL?
@@ -104,7 +47,7 @@ extension FileScheduler {
         }
         if kind == .permanentDelete {
             guard let review, review.sources == action.sources,
-                  try capture(action.sources, emptyTrash: false).snapshots == review.snapshots else {
+                  try trashStore.captureDeleteReview(action.sources, emptyTrash: false).snapshots == review.snapshots else {
                 throw ActionFailure.rejected("项目已更改，请重新确认删除。")
             }
         }
@@ -137,7 +80,7 @@ extension FileScheduler {
             let names = action.relativePaths.isEmpty ? [action.name] : action.relativePaths
             for name in names {
                 // Invalid leaves are retained as individual failures.
-                try append(nil, out: Self.validPath(name) ? root.appending(path: name) : nil)
+                try append(nil, out: FileScheduler.validPath(name) ? root.appending(path: name) : nil)
             }
         } else if kind == .createArchive {
             guard let root, let first = action.sources.first else { throw DirectoryFailure(.invalidRequest) }
@@ -160,20 +103,21 @@ extension FileScheduler {
                 try append(nil, out: folder)
                 root = folder
             }
+            let trashPaths = kind == .restore ? trashStore.trashFolders().map { $0.1.standardizedFileURL.path } : []
             for item in action.sources {
-                try Task.checkCancellation()
+                try BlockingIO.checkCancellation()
                 guard item.id.source == source else { throw DirectoryFailure(.stale) }
                 if case .archiveMember(let member) = item.address.value {
                     guard kind == .copy, let root else { throw DirectoryFailure(.unsupported) }
                     let name = action.hasName ? action.name : (String(decoding: member.member, as: UTF8.self) as NSString).lastPathComponent
-                    guard Self.validLeaf(name) else { throw DirectoryFailure(.invalidRequest) }
+                    guard FileScheduler.validLeaf(name) else { throw DirectoryFailure(.invalidRequest) }
                     try append(item, out: root.appending(path: name))
                     continue
                 }
                 let url = try LocalFiles.resolve(item)
                 let file = try LocalFiles.resource(at: url, source: source)
                 if [.rename, .move, .moveToNewDirectory, .permanentDelete, .trash, .restore].contains(kind) &&
-                   !file.capabilities.delete { throw DirectoryFailure(.accessDenied) }
+                    !file.capabilities.delete { throw DirectoryFailure(.accessDenied) }
                 if let root, file.address.local.kind == .directory, kind != .createSymlink {
                     let from = url.resolvingSymlinksInPath().path
                     let destination = root.resolvingSymlinksInPath().path
@@ -186,12 +130,12 @@ extension FileScheduler {
                 case .rename: target = url.deletingLastPathComponent().appending(path: action.name)
                 case .trash, .permanentDelete: target = nil
                 case .restore:
-                    guard trashFolders().contains(where: { $0.1.standardizedFileURL.path == url.deletingLastPathComponent().standardizedFileURL.path })
+                    guard trashPaths.contains(url.deletingLastPathComponent().standardizedFileURL.path)
                     else { throw DirectoryFailure(.accessDenied) }
                     if let root {
-                        target = root.appending(path: original(item)?.lastPathComponent ?? url.lastPathComponent)
+                        target = root.appending(path: knownOrigins[item]?.lastPathComponent ?? url.lastPathComponent)
                     } else {
-                        guard let path = original(item) else { throw ActionFailure.rejected("无法确认此项目的原位置。") }
+                        guard let path = knownOrigins[item] else { throw ActionFailure.rejected("无法确认此项目的原位置。") }
                         target = path
                     }
                 case .saveEdit:
@@ -209,15 +153,7 @@ extension FileScheduler {
         if total > 0 { job.record.job.summary.bytesTotal = total }
     }
 
-    static func validLeaf(_ name: String) -> Bool {
-        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.utf8.contains(0)
-    }
-
-    static func validPath(_ name: String) -> Bool {
-        name.components(separatedBy: "/").allSatisfy(validLeaf)
-    }
-
-    func verify(_ job: Job, at index: Int) throws {
+    static func verify(_ job: ScheduledFileJob, at index: Int) throws {
         if let target = job.targets[index] {
             try NetworkVolumes.check(target, writing: true)
         }
@@ -237,6 +173,36 @@ extension FileScheduler {
             let first = job.record.job.items[0]
             guard first.state == .completed else { throw ActionFailure.rejected("无法创建目标文件夹。") }
             _ = try LocalFiles.resolve(first.output.archiveSource)
+        }
+    }
+}
+
+extension FileScheduler {
+    func capture(_ sources: [FolioActionSource], emptyTrash: Bool) async throws -> DeleteReview {
+        let store = trashStore
+        return try await BlockingIO.run(queue: .transfer) {
+            try store.captureDeleteReview(sources, emptyTrash: emptyTrash)
+        }
+    }
+
+    func removeReviewed(_ url: URL, review: DeleteReview?) async throws {
+        let store = trashStore
+        try await BlockingIO.run(queue: .transfer) {
+            try store.removeReviewed(url, review: review)
+        }
+    }
+
+    static func validLeaf(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.utf8.contains(0)
+    }
+
+    static func validPath(_ name: String) -> Bool {
+        name.components(separatedBy: "/").allSatisfy(validLeaf)
+    }
+
+    func verify(_ job: Job, at index: Int) async throws {
+        try await BlockingIO.run(queue: .transfer) {
+            try FilePlanner.verify(job, at: index)
         }
     }
 }

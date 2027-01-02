@@ -1,41 +1,52 @@
+import Darwin
 import Foundation
 
 extension LocalArchives {
-    static func split(_ archive: URL, into directory: URL, volumeBytes: UInt64) throws {
+    static func stageSplit(_ archive: URL, into directory: URL, volumeBytes: UInt64) throws
+        -> (temp: URL, stage: FileTransfer.StagingEntry) {
         let temp = FileTransfer.staging(at: directory)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        var stage = try FileTransfer.StagingEntry(temp)
-        defer { stage.cleanUp() }
-        let reader = try FileHandle(forReadingFrom: archive)
-        defer { try? reader.close() }
-        var remaining = UInt64(try LocalFiles.metadata(archive).st_size)
+        let stage = try FileTransfer.StagingEntry(temp)
+        var handoff = false
+        defer { if !handoff { stage.cleanUp() } }
+        let inputFD = open(archive.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard inputFD >= 0 else { throw LocalFiles.error() }
+        defer { close(inputFD) }
+        var remaining = UInt64(max(0, try LocalFiles.metadata(archive).st_size))
+        var buffer = [UInt8](repeating: 0, count: 1 << 20)
         var part = 1
         while remaining > 0 {
             guard part < 100_000 else { throw ArchiveReader.invalid }
             let name = directory.deletingPathExtension().lastPathComponent + String(format: ".%03d", part)
             let url = temp.appending(path: name)
-            let descriptor = open(url.path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_EXCL | O_CLOEXEC, 0o600)
-            guard descriptor >= 0 else { throw LocalFiles.error() }
-            let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-            defer { try? output.close() }
+            let outputFD = open(url.path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_EXCL | O_CLOEXEC, 0o600)
+            guard outputFD >= 0 else { throw LocalFiles.error() }
+            var closed = false
+            defer { if !closed { close(outputFD) } }
             var left = min(volumeBytes, remaining)
             while left > 0 {
-                try Task.checkCancellation()
-                guard let bytes = try reader.read(upToCount: Int(min(1 << 20, left))), !bytes.isEmpty else {
-                    throw ArchiveReader.invalid
+                try BlockingIO.checkCancellation()
+                let wanted = Int(min(UInt64(buffer.count), left))
+                let readCount = try POSIXIO.readFull(fd: inputFD, buffer: &buffer, count: wanted)
+                guard readCount > 0 else { throw ArchiveReader.invalid }
+                try buffer.withUnsafeBytes { raw in
+                    try POSIXIO.writeAll(fd: outputFD, buffer: UnsafeRawBufferPointer(start: raw.baseAddress, count: readCount))
                 }
-                try output.write(contentsOf: bytes)
-                left -= UInt64(bytes.count)
-                remaining -= UInt64(bytes.count)
+                left -= UInt64(readCount)
+                remaining -= UInt64(readCount)
             }
-            try output.synchronize()
+            guard close(outputFD) == 0 else {
+                closed = true
+                throw LocalFiles.error()
+            }
+            closed = true
             part += 1
         }
-        try FileTransfer.publish(temp, to: directory)
-        stage.disarm()
+        handoff = true
+        return (temp, stage)
     }
 
-    static func join(_ first: URL, id: String) throws -> Catalog {
+    static func joinParts(_ first: URL) throws -> (temp: URL, inputs: [URL: String]) {
         let base = first.deletingPathExtension()
         let parent = first.deletingLastPathComponent()
         let names = try LocalFiles.names(in: parent)
@@ -47,31 +58,48 @@ extension LocalArchives {
         }
         guard let last = numbers.max() else { throw ArchiveReader.invalid }
         let temp = URL.temporaryDirectory.appending(path: "folio-parts-\(UUID().uuidString)")
-        let descriptor = open(temp.path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_EXCL | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { throw LocalFiles.error() }
-        let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        let outputFD = open(temp.path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_EXCL | O_CLOEXEC, 0o600)
+        guard outputFD >= 0 else { throw LocalFiles.error() }
+        var closed = false
         var success = false
         defer {
-            try? output.close()
+            if !closed { close(outputFD) }
             if !success { unlink(temp.path) }
         }
+        var buffer = [UInt8](repeating: 0, count: 1 << 20)
         var inputs: [URL: String] = [:]
         for part in 1...last {
+            try BlockingIO.checkCancellation()
             let suffix = String(format: "%03d", part)
             let url = base.appendingPathExtension(suffix)
             guard let info = try? LocalFiles.metadata(url), info.st_mode & S_IFMT == S_IFREG,
                   info.st_size > 0 else { throw ActionFailure.rejected("请检查分卷 ." + suffix) }
             inputs[url] = LocalFiles.version(info)
-            let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-            guard fd >= 0 else { throw LocalFiles.error() }
-            let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            defer { try? input.close() }
-            while let bytes = try input.read(upToCount: 1 << 20), !bytes.isEmpty {
-                try Task.checkCancellation()
-                try output.write(contentsOf: bytes)
+            let inputFD = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            guard inputFD >= 0 else { throw LocalFiles.error() }
+            defer { close(inputFD) }
+            while true {
+                try BlockingIO.checkCancellation()
+                let readCount = buffer.withUnsafeMutableBytes { ptr -> Int in
+                    while true {
+                        let n = Darwin.read(inputFD, ptr.baseAddress!, ptr.count)
+                        if n < 0 && errno == EINTR { continue }
+                        return n
+                    }
+                }
+                if readCount == 0 { break }
+                guard readCount > 0 else { throw LocalFiles.error() }
+                try buffer.withUnsafeBytes { raw in
+                    try POSIXIO.writeAll(fd: outputFD, buffer: UnsafeRawBufferPointer(start: raw.baseAddress, count: readCount))
+                }
             }
         }
+        guard close(outputFD) == 0 else {
+            closed = true
+            throw LocalFiles.error()
+        }
+        closed = true
         success = true
-        return Catalog(id: id, url: temp, original: inputs, depth: 0, used: 0, temporary: temp)
+        return (temp, inputs)
     }
 }

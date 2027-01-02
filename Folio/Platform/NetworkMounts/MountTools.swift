@@ -1,6 +1,6 @@
 import Foundation
 
-struct MountTools: Equatable {
+struct MountTools: Equatable, Sendable {
     let fuse: Bool
     let sshfs: String?
     let rclone: String?
@@ -47,12 +47,11 @@ struct MountTools: Equatable {
         // Finder can eject a Folio volume and leave its empty mount directory behind.
         guard reusing, lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
               info.st_uid == getuid(), info.st_mode & 0o077 == 0,
-              VolumeReceipt.current()[url.path] == nil,
+              VolumeReceipt.at(url.path) == nil,
               try FileManager.default.contentsOfDirectory(atPath: url.path).isEmpty
         else { throw MountFailure("挂载路径已被占用。请检查该路径后重试。") }
     }
 
-    @concurrent
     func connect(_ spec: NetworkConnection, password: String?) async throws -> [String] {
         let tool = try executable(for: spec.kind)
         if spec.readOnly && !Self.backend.isEmpty {
@@ -62,41 +61,43 @@ struct MountTools: Equatable {
         }
         try Task.checkCancellation()
         let path = spec.mountPath
-        guard VolumeReceipt.current()[path] == nil else { throw MountFailure("此路径已有其他挂载。") }
-        let url = URL(filePath: path, directoryHint: .isDirectory)
-        let reusing = NetworkVolumes.known(url)?.connection.id == spec.id
-        try Self.prepare(url, parent: NetworkConnection.mountRoot, reusing: reusing)
-        var mounted = false
-        defer { if !mounted { rmdir(path) } }
-        let process = Process()
-        process.executableURL = URL(filePath: tool)
-        // Do not inherit rclone remote overrides, logging options or user-provided askpass helpers.
-        var environment = ProcessInfo.processInfo.environment.filter {
-            ["HOME", "USER", "LOGNAME", "SSH_AUTH_SOCK", "TMPDIR", "LANG", "LC_CTYPE"].contains($0.key)
-        }
-        environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin"
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
         let ftp = spec.kind == .ftp ? FTPControl(spec) : nil
-        if let ftp {
-            process.arguments = try ftp.arguments()
-        } else {
-            guard let helper = Bundle.main.executableURL else { throw Self.mountError }
-            environment["SSH_ASKPASS"] = helper.path
-            environment["SSH_ASKPASS_REQUIRE"] = "force"
-            environment["FOLIO_ASKPASS"] = "1"
-            process.arguments = Self.sshArguments(spec)
-        }
-        process.environment = environment
-        do {
+        let process = try await BlockingIO.run(queue: .transfer) { () -> Process in
+            guard VolumeReceipt.at(path) == nil else { throw MountFailure("此路径已有其他挂载。") }
+            let url = URL(filePath: path, directoryHint: .isDirectory)
+            let reusing = NetworkVolumes.known(url)?.connection.id == spec.id
+            try Self.prepare(url, parent: NetworkConnection.mountRoot, reusing: reusing)
+            var launched = false
+            defer { if !launched { rmdir(path) } }
+            let process = Process()
+            process.executableURL = URL(filePath: tool)
+            // Do not inherit rclone remote overrides, logging options or user-provided askpass helpers.
+            var environment = ProcessInfo.processInfo.environment.filter {
+                ["HOME", "USER", "LOGNAME", "SSH_AUTH_SOCK", "TMPDIR", "LANG", "LC_CTYPE"].contains($0.key)
+            }
+            environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin"
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            if let ftp {
+                process.arguments = try ftp.arguments()
+            } else {
+                guard let helper = Bundle.main.executableURL else { throw Self.mountError }
+                environment["SSH_ASKPASS"] = helper.path
+                environment["SSH_ASKPASS_REQUIRE"] = "force"
+                environment["FOLIO_ASKPASS"] = "1"
+                process.arguments = Self.sshArguments(spec)
+            }
+            process.environment = environment
             try process.run()
-            if let ftp { try ftp.mount(password: password ?? "") }
+            launched = true
+            return process
+        }
+        do {
+            if let ftp { try await ftp.mount(password: password ?? "") }
             for _ in 0..<1200 {
-                if VolumeReceipt.current()[path] != nil {
-                    mounted = true
-                    return [path]
-                }
+                let mounted = await BlockingIO.run(queue: .transfer) { VolumeReceipt.at(path) != nil }
+                if mounted { return [path] }
                 try Task.checkCancellation()
                 if !process.isRunning {
                     throw MountFailure("SFTP 挂载失败。请检查 SSH 配置、主机指纹和登录信息，并确认已在系统设置中启用 macFUSE 文件系统扩展。")
@@ -105,14 +106,11 @@ struct MountTools: Equatable {
             }
             throw Self.mountError
         } catch {
-            if VolumeReceipt.current()[path] != nil {
-                mounted = true
-                return [path]
-            }
-            if let ftp { ftp.stop() }
+            if await BlockingIO.run(queue: .transfer, { VolumeReceipt.at(path) != nil }) { return [path] }
+            if let ftp { await ftp.stop() }
             if process.isRunning { process.terminate() }
+            await BlockingIO.runNoThrow(queue: .transfer) { _ = rmdir(path) }
             throw error
         }
     }
-
 }

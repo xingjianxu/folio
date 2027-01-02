@@ -23,7 +23,7 @@ struct SystemMountProvider: NetworkMountProvider {
     }
 
     func unmount(_ volume: VolumeReceipt) async throws {
-        guard VolumeReceipt.current()[volume.path] == volume else { throw MountFailure.offline }
+        guard VolumeReceipt.at(volume.path) == volume else { throw MountFailure.offline }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             FileManager.default.unmountVolume(at: volume.url, options: [.withoutUI]) { error in
                 if let error { continuation.resume(throwing: error) }
@@ -263,7 +263,9 @@ final class NetworkMounts {
             warning.informativeText = "账号、密码和文件内容都可能被网络中的其他人读取。建议使用 FTPS。"
             warning.addButton(withTitle: "取消")
             warning.addButton(withTitle: "仍然连接")
-            guard warning.runModal() == .alertSecondButtonReturn else { throw CancellationError() }
+            guard try await AsyncAlertPresenter.present(warning) == .alertSecondButtonReturn else {
+                throw CancellationError()
+            }
         }
         guard spec.usesPassword else { return nil }
         if let saved = try await secrets.read(spec.account) { return String(decoding: saved, as: UTF8.self) }
@@ -276,7 +278,9 @@ final class NetworkMounts {
         alert.window.initialFirstResponder = field
         alert.addButton(withTitle: "连接")
         alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { throw CancellationError() }
+        guard try await AsyncAlertPresenter.present(alert) == .alertFirstButtonReturn else {
+            throw CancellationError()
+        }
         return field.stringValue
     }
 
@@ -293,7 +297,7 @@ final class NetworkMounts {
             do {
                 let ftp = spec.kind == .ftp ? FTPControl(spec) : nil
                 if let ftp {
-                    let status = try await Task.detached { try ftp.queue() }.value
+                    let status = try await ftp.queue()
                     guard status.idle else { throw MountFailure.pending }
                 }
                 guard await FolioContext.initializedShared?.operations.uses(volume) != true,
@@ -301,7 +305,7 @@ final class NetworkMounts {
                 else { throw MountFailure.busy }
                 try await provider.unmount(volume)
                 guard volumes()[volume.path] != volume else { throw MountFailure.busy }
-                if let ftp, !(await Task.detached { ftp.stop() }.value) {
+                if let ftp, !(await ftp.stop()) {
                     messages[id] = "卷已卸载，仍在等待 FTP 控制服务退出。"
                 }
                 if spec.kind != .smb { rmdir(volume.path) }
@@ -319,14 +323,14 @@ final class NetworkMounts {
                 guard mounted[spec.id] != nil || FileManager.default.fileExists(atPath: ftp.directory) else { continue }
                 if mounted[spec.id] == nil {
                     saving.insert(spec.id)
-                    let retired = await Task.detached { ftp.retireIfUnused() }.value
+                    let retired = await ftp.retireIfUnused()
                     saving.remove(spec.id)
                     if retired {
                         if let receipt = record.receipt, volumes()[receipt.path] == nil { rmdir(receipt.path) }
                         queues[spec.id] = nil
                     } else { messages[spec.id] = MountFailure.pending.message }
                 } else {
-                    let status = await Task.detached { try? ftp.queue() }.value
+                    let status = try? await ftp.queue()
                     if !busy(spec.id), queues[spec.id] != status { queues[spec.id] = status }
                 }
             }
