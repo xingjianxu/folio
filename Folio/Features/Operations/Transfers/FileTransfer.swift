@@ -132,6 +132,11 @@ final class TransferThrottle: @unchecked Sendable {
 
 enum FileTransfer {
     static let changed = ActionFailure.rejected("文件或目标位置已更改，已停止操作。")
+    static let verificationFailed = ActionFailure.rejected("副本内容校验失败，已停止发布。")
+
+    #if DEBUG
+    static let beforeVerifyForTesting = OSAllocatedUnfairLock<[String: @Sendable (URL, URL) throws -> Void]>(initialState: [:])
+    #endif
 
     private static let transferQueue = DispatchQueue(
         label: "cn.bixlab.Folio.fileTransfer",
@@ -373,9 +378,14 @@ enum FileTransfer {
     /// Copies a regular file or directory to `target` using macOS native `clonefile(2)`
     /// (for same-volume APFS CoW when unthrottled) or `copyfile(3)` with live progress,
     /// pause/throttle, cancellation, and filesystem-aware metadata preservation.
+    /// When `verify` is true, reads back the staged copy against the source before publish.
     static func copy(_ input: URL, to target: URL, job: ScheduledFileJob, index: Int,
                      throttle: TransferThrottle,
-                     onProgress: @escaping @Sendable (UInt64) -> Void) async throws -> CopyResult {
+                     verify: Bool = false,
+                     expectedSourceVersion: String? = nil,
+                     onProgress: @escaping @Sendable (UInt64) -> Void,
+                     onVerifyStart: (@Sendable (UInt64) async -> Void)? = nil,
+                     onVerifyProgress: (@Sendable (UInt64) -> Void)? = nil) async throws -> CopyResult {
         let srcInfo = try LocalFiles.metadata(input)
         let kind = srcInfo.st_mode & S_IFMT
         guard kind == S_IFREG || kind == S_IFDIR else { throw DirectoryFailure(.unsupported) }
@@ -424,9 +434,261 @@ enum FileTransfer {
         var staged = stagedResult.staged
         defer { staged.cleanUp() }
         try Task.checkCancellation()
+
+        if verify {
+            #if DEBUG
+            let hookKey = input.standardizedFileURL.path
+            if let hook = beforeVerifyForTesting.withLock({ $0[hookKey] }) {
+                try hook(input, temporary)
+            }
+            #endif
+            let totalBytes = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt64, Error>) in
+                    transferQueue.async {
+                        do {
+                            let bytes = try verificationBytes(at: input, isTaskCancelled: { cancelled.withLock { $0 } })
+                            continuation.resume(returning: bytes)
+                        } catch {
+                            continuation.resume(throwing: error)
+                        }
+                    }
+                }
+            } onCancel: {
+                cancelled.withLock { $0 = true }
+            }
+            await onVerifyStart?(totalBytes)
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    transferQueue.async {
+                        do {
+                            try verifyStagedContent(
+                                source: input,
+                                staged: temporary,
+                                expectedSourceVersion: expectedSourceVersion,
+                                jobID: jobID,
+                                throttle: throttle,
+                                isTaskCancelled: { cancelled.withLock { $0 } },
+                                onProgress: onVerifyProgress
+                            )
+                            continuation.resume()
+                        } catch {
+                            continuation.resume(throwing: error)
+                        }
+                    }
+                }
+            } onCancel: {
+                cancelled.withLock { $0 = true }
+            }
+        }
+
+        try Task.checkCancellation()
         try publish(temporary, to: target, replacing: replacing)
         staged.disarm()
         return CopyResult(preserved: stagedResult.preserved, cloned: stagedResult.cloned)
+    }
+
+    static func verificationBytes(at url: URL, isTaskCancelled: () -> Bool) throws -> UInt64 {
+        if isTaskCancelled() { throw CancellationError() }
+        let info = try LocalFiles.metadata(url)
+        switch info.st_mode & S_IFMT {
+        case S_IFREG:
+            return UInt64(max(0, info.st_size))
+        case S_IFDIR:
+            var total: UInt64 = 0
+            for name in try LocalFiles.names(in: url) {
+                total &+= try verificationBytes(at: url.appending(path: name), isTaskCancelled: isTaskCancelled)
+            }
+            return total
+        case S_IFLNK:
+            return 0
+        default:
+            throw DirectoryFailure(.unsupported)
+        }
+    }
+
+    private final class VerifyProgressTracker {
+        var verifiedBytes: UInt64 = 0
+        var lastReportedTime: TimeInterval = 0
+        var lastReportedBytes: UInt64 = 0
+        let onProgress: ((UInt64) -> Void)?
+
+        init(onProgress: ((UInt64) -> Void)?) {
+            self.onProgress = onProgress
+        }
+
+        func advance(by delta: UInt64, force: Bool = false) {
+            verifiedBytes &+= delta
+            guard let onProgress else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if force || lastReportedBytes == 0 || now - lastReportedTime >= 0.12 ||
+                verifiedBytes - lastReportedBytes >= (4 << 20) {
+                lastReportedTime = now
+                lastReportedBytes = verifiedBytes
+                onProgress(verifiedBytes)
+            }
+        }
+    }
+
+    static func verifyStagedContent(
+        source: URL,
+        staged: URL,
+        expectedSourceVersion: String? = nil,
+        jobID: String,
+        throttle: TransferThrottle,
+        isTaskCancelled: () -> Bool,
+        onProgress: ((UInt64) -> Void)? = nil
+    ) throws {
+        guard throttle.wait(jobID: jobID, bytes: 0, isTaskCancelled: isTaskCancelled) else {
+            throw CancellationError()
+        }
+        let tracker = VerifyProgressTracker(onProgress: onProgress)
+        try verifyTreeContent(
+            from: source,
+            to: staged,
+            jobID: jobID,
+            throttle: throttle,
+            isTaskCancelled: isTaskCancelled,
+            tracker: tracker
+        )
+        if let expectedSourceVersion, try LocalFiles.version(at: source) != expectedSourceVersion {
+            throw changed
+        }
+        tracker.advance(by: 0, force: true)
+    }
+
+    private static func verifyTreeContent(
+        from source: URL,
+        to staged: URL,
+        jobID: String,
+        throttle: TransferThrottle,
+        isTaskCancelled: () -> Bool,
+        tracker: VerifyProgressTracker
+    ) throws {
+        guard throttle.wait(jobID: jobID, bytes: 0, isTaskCancelled: isTaskCancelled) else {
+            throw CancellationError()
+        }
+        let lhs = try LocalFiles.metadata(source)
+        let rhs = try LocalFiles.metadata(staged)
+        guard lhs.st_mode & S_IFMT == rhs.st_mode & S_IFMT else { throw verificationFailed }
+        switch lhs.st_mode & S_IFMT {
+        case S_IFDIR:
+            let names = try LocalFiles.names(in: source)
+            guard try Set(names) == Set(LocalFiles.names(in: staged)) else { throw verificationFailed }
+            for name in names.sorted() {
+                try verifyTreeContent(
+                    from: source.appending(path: name),
+                    to: staged.appending(path: name),
+                    jobID: jobID,
+                    throttle: throttle,
+                    isTaskCancelled: isTaskCancelled,
+                    tracker: tracker
+                )
+            }
+        case S_IFREG:
+            try verifyRegularFile(
+                source: source,
+                staged: staged,
+                jobID: jobID,
+                throttle: throttle,
+                isTaskCancelled: isTaskCancelled,
+                tracker: tracker
+            )
+        case S_IFLNK:
+            let files = FileManager.default
+            guard try files.destinationOfSymbolicLink(atPath: source.path) ==
+                files.destinationOfSymbolicLink(atPath: staged.path) else {
+                throw verificationFailed
+            }
+        default:
+            throw DirectoryFailure(.unsupported)
+        }
+    }
+
+    private static func verifyRegularFile(
+        source: URL,
+        staged: URL,
+        jobID: String,
+        throttle: TransferThrottle,
+        isTaskCancelled: () -> Bool,
+        tracker: VerifyProgressTracker
+    ) throws {
+        let srcFD = open(source.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard srcFD >= 0 else { throw LocalFiles.error() }
+        defer { close(srcFD) }
+
+        let dstFD = open(staged.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard dstFD >= 0 else { throw LocalFiles.error() }
+        defer { close(dstFD) }
+
+        // Best-effort flush and cache bypass so read-back inspects persisted bytes.
+        _ = fsync(dstFD)
+        _ = fcntl(srcFD, F_NOCACHE, 1)
+        _ = fcntl(dstFD, F_NOCACHE, 1)
+
+        var srcInfo = stat()
+        var dstInfo = stat()
+        guard fstat(srcFD, &srcInfo) == 0, fstat(dstFD, &dstInfo) == 0 else { throw LocalFiles.error() }
+        guard srcInfo.st_mode & S_IFMT == S_IFREG, dstInfo.st_mode & S_IFMT == S_IFREG,
+              srcInfo.st_size == dstInfo.st_size else {
+            throw verificationFailed
+        }
+
+        let expectedSize = UInt64(max(0, srcInfo.st_size))
+        let maxChunk = 1 << 20
+        var srcBuf = [UInt8](repeating: 0, count: maxChunk)
+        var dstBuf = [UInt8](repeating: 0, count: maxChunk)
+        var remaining = expectedSize
+
+        while remaining > 0 {
+            let rateLimit = throttle.effectiveLimit(for: jobID)
+            let targetChunk = rateLimit > 0 ? Int(min(UInt64(maxChunk), max(16 << 10, rateLimit / 8))) : maxChunk
+            let toRead = Int(min(remaining, UInt64(targetChunk)))
+
+            let srcCount = try readFull(fd: srcFD, buffer: &srcBuf, count: toRead, isTaskCancelled: isTaskCancelled)
+            let dstCount = try readFull(fd: dstFD, buffer: &dstBuf, count: toRead, isTaskCancelled: isTaskCancelled)
+            guard srcCount == toRead, dstCount == toRead else { throw verificationFailed }
+            let equal = srcBuf.withUnsafeBytes { sPtr in
+                dstBuf.withUnsafeBytes { dPtr in
+                    memcmp(sPtr.baseAddress!, dPtr.baseAddress!, toRead) == 0
+                }
+            }
+            guard equal else { throw verificationFailed }
+
+            remaining -= UInt64(toRead)
+            tracker.advance(by: UInt64(toRead))
+
+            guard throttle.wait(jobID: jobID, bytes: UInt64(toRead), isTaskCancelled: isTaskCancelled) else {
+                throw CancellationError()
+            }
+        }
+
+        // Confirm neither file grew past the checked length.
+        var trailing: UInt8 = 0
+        if Darwin.read(srcFD, &trailing, 1) != 0 || Darwin.read(dstFD, &trailing, 1) != 0 {
+            throw verificationFailed
+        }
+    }
+
+    private static func readFull(fd: Int32, buffer: inout [UInt8], count: Int,
+                                 isTaskCancelled: () -> Bool) throws -> Int {
+        var total = 0
+        while total < count {
+            if isTaskCancelled() { throw CancellationError() }
+            let n = buffer.withUnsafeMutableBytes { ptr -> Int in
+                let base = ptr.baseAddress!.advanced(by: total)
+                return Darwin.read(fd, base, count - total)
+            }
+            if n > 0 {
+                total += n
+            } else if n == 0 {
+                break
+            } else if errno == EINTR {
+                continue
+            } else {
+                throw LocalFiles.error()
+            }
+        }
+        return total
     }
 
     private final class CopyCallbackContext {

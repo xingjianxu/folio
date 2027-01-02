@@ -8,11 +8,11 @@ enum FileAction {
     case createFiles(relativePaths: [String], in: BrowserLocation)
     case createDirectories(relativePaths: [String], in: BrowserLocation)
     case rename(BrowserItem, to: String)
-    case copy([BrowserItem], to: BrowserLocation)
+    case copy([BrowserItem], to: BrowserLocation, verify: Bool = false)
     case createSymlink([BrowserItem], to: BrowserLocation)
     case transferResult(TransferKind, BrowserResultSelection, to: BrowserLocation)
     case copyTemplate(SavedResource, name: String, in: BrowserLocation)
-    case move([BrowserItem], to: BrowserLocation)
+    case move([BrowserItem], to: BrowserLocation, verify: Bool = false)
     case moveToNewDirectory([BrowserItem], name: String, in: BrowserLocation)
     case trash([BrowserItem])
     case restore([BrowserItem], to: BrowserLocation?)
@@ -43,10 +43,11 @@ enum FileAction {
             request.kind = .rename
             request.name = name
             request.sources = try [item.actionSource()]
-        case let .copy(items, location):
+        case let .copy(items, location, verify):
             request.kind = .copy
             request.sources = try items.map { try $0.actionSource() }
             request.destination = try location.actionDestination()
+            if verify { request.verifyContent = true }
         case let .createSymlink(items, location):
             request.kind = .createSymlink
             request.sources = try items.map { try $0.actionSource() }
@@ -64,10 +65,11 @@ enum FileAction {
             request.sources = [source.reference]
             request.name = name
             request.destination = try location.actionDestination()
-        case let .move(items, location):
+        case let .move(items, location, verify):
             request.kind = .move
             request.sources = try items.map { try $0.actionSource() }
             request.destination = try location.actionDestination()
+            if verify { request.verifyContent = true }
         case let .moveToNewDirectory(items, name, location):
             request.kind = .moveToNewDirectory
             request.sources = try items.map { try $0.actionSource() }

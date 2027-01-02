@@ -39,7 +39,10 @@ final class FolioApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor @objc private func prepareMenu(_ notification: Notification) {
-        if let menu = notification.object as? NSMenu { BrowserCommands.prepareDeleteItems(in: menu) }
+        if let menu = notification.object as? NSMenu {
+            BrowserCommands.prepareDeleteItems(in: menu)
+            FileClipboardCommands.prepareClipboardItems(in: menu)
+        }
     }
 
     // Ask document-modal editors before AppKit starts the termination process.

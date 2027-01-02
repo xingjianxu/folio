@@ -5,11 +5,49 @@ extension FileScheduler {
     func reportProgress(_ id: String, index: Int, bytesDone: UInt64) {
         guard var job = jobs[id], job.active,
               job.record.job.items.indices.contains(index),
-              job.record.job.items[index].state == .running else { return }
+              job.record.job.items[index].state == .running,
+              job.record.job.items[index].verifying != true else { return }
         let previous = job.record.job.items[index].bytesDone
         guard bytesDone > previous else { return }
         job.record.job.summary.bytesDone += bytesDone - previous
         job.record.job.items[index].bytesDone = bytesDone
+        try? commit(&job, checkpoint: false)
+    }
+
+    func beginVerification(_ id: String, index: Int, totalBytes: UInt64) {
+        guard var job = jobs[id], job.active,
+              job.record.job.items.indices.contains(index),
+              job.record.job.items[index].state == .running else { return }
+        let item = job.record.job.items[index]
+        if item.hasBytesTotal && item.bytesDone < item.bytesTotal {
+            job.record.job.summary.bytesDone += item.bytesTotal - item.bytesDone
+            job.record.job.items[index].bytesDone = item.bytesTotal
+        }
+        job.record.job.items[index].verifying = true
+        job.record.job.summary.verification = VerifyProgress(bytesDone: 0, bytesTotal: totalBytes)
+        try? commit(&job, checkpoint: false)
+    }
+
+    func reportVerificationProgress(_ id: String, index: Int, bytesDone: UInt64) {
+        guard var job = jobs[id], job.active,
+              job.record.job.items.indices.contains(index),
+              job.record.job.items[index].state == .running,
+              job.record.job.items[index].verifying == true,
+              var progress = job.record.job.summary.verification else { return }
+        let clamped = min(bytesDone, progress.bytesTotal)
+        guard clamped > progress.bytesDone else { return }
+        progress.bytesDone = clamped
+        job.record.job.summary.verification = progress
+        try? commit(&job, checkpoint: false)
+    }
+
+    func endVerification(_ id: String, index: Int) {
+        guard var job = jobs[id],
+              job.record.job.items.indices.contains(index) else { return }
+        let changed = job.record.job.items[index].verifying != nil || job.record.job.summary.verification != nil
+        guard changed else { return }
+        job.record.job.items[index].verifying = nil
+        job.record.job.summary.verification = nil
         try? commit(&job, checkpoint: false)
     }
 
@@ -96,6 +134,8 @@ extension FileScheduler {
                         }
                     }
                     job.record.job.items[index].permissionsNotPreserved = !result.preserved
+                    job.record.job.items[index].verifying = nil
+                    job.record.job.summary.verification = nil
                     let item = job.record.job.items[index]
                     if item.hasBytesTotal {
                         job.record.job.summary.bytesDone += item.bytesTotal - min(item.bytesDone, item.bytesTotal)
@@ -121,6 +161,8 @@ extension FileScheduler {
                         if !job.record.job.items[index].hasOutput { job = current }
                     }
                     guard job.active else { return }
+                    job.record.job.items[index].verifying = nil
+                    job.record.job.summary.verification = nil
                     job.record.job.items[index].state = .failed
                     if job.kind == .copy { job.record.job.items[index].copyFailedAt = .now }
                     var message = error.localizedDescription
@@ -234,18 +276,38 @@ extension FileScheduler {
         // The last check uses unlink/rmdir on known entries, never a recursive remove.
         let removal = moving ? try capture([input], emptyTrash: false) : nil
         let targetCaps = VolumeCapabilities.of(target.deletingLastPathComponent())
+        let verifyContent = job.action.verifyContent == true
         var preserved = true
         let inputKind = input.address.local.kind
         if inputKind == .file || inputKind == .directory {
-            let copyResult = try await FileTransfer.copy(
-                url,
-                to: target,
-                job: job,
-                index: index,
-                throttle: throttle
-            ) { bytes in
-                Task { await self.reportProgress(job.id, index: index, bytesDone: bytes) }
+            let jobID = job.id
+            let onVerifyStart: (@Sendable (UInt64) async -> Void)? = verifyContent ? { @Sendable totalBytes in
+                await self.beginVerification(jobID, index: index, totalBytes: totalBytes)
+            } : nil
+            let onVerifyProgress: (@Sendable (UInt64) -> Void)? = verifyContent ? { @Sendable bytes in
+                _ = Task { await self.reportVerificationProgress(jobID, index: index, bytesDone: bytes) }
+            } : nil
+            let copyResult: FileTransfer.CopyResult
+            do {
+                copyResult = try await FileTransfer.copy(
+                    url,
+                    to: target,
+                    job: job,
+                    index: index,
+                    throttle: throttle,
+                    verify: verifyContent,
+                    expectedSourceVersion: job.versions[index],
+                    onProgress: { bytes in
+                        Task { await self.reportProgress(jobID, index: index, bytesDone: bytes) }
+                    },
+                    onVerifyStart: onVerifyStart,
+                    onVerifyProgress: onVerifyProgress
+                )
+            } catch {
+                if verifyContent { endVerification(jobID, index: index) }
+                throw error
             }
+            if verifyContent { endVerification(jobID, index: index) }
             preserved = copyResult.preserved
         } else if inputKind == .symlink {
             guard replacing == nil else { throw stale }
@@ -254,6 +316,13 @@ extension FileScheduler {
             try files.createSymbolicLink(atPath: staged.path, withDestinationPath: linkDestination)
             var stage = try FileTransfer.StagingEntry(staged)
             defer { stage.cleanUp() }
+            if verifyContent {
+                beginVerification(job.id, index: index, totalBytes: 0)
+                defer { endVerification(job.id, index: index) }
+                guard try files.destinationOfSymbolicLink(atPath: staged.path) == linkDestination else {
+                    throw FileTransfer.verificationFailed
+                }
+            }
             try verify(job, at: index)
             try FileTransfer.publish(staged, to: target)
             stage.disarm()

@@ -3,11 +3,13 @@ import Foundation
 extension FolioJobSnapshot {
     var operationName: String { summary.kind.operationName }
 
+    var isVerifying: Bool { summary.state == .running && summary.verification != nil }
+
     var stateDescription: String {
         switch summary.state {
         case .queued: "排队中"
         case .paused: "已暂停"
-        case .running: "进行中"
+        case .running: isVerifying ? "校验中" : "进行中"
         case .waiting: recoveryPending ? "等待重连" : "等待决定"
         case .succeeded: "已完成"
         case .partial: summary.selectedCount == 0 && items.allSatisfy { $0.state == .skipped } ? "已跳过" : "部分完成"
@@ -29,15 +31,35 @@ extension FolioJobSnapshot {
         if summary.selectedCount > 1 {
             return "共 \(summary.selectedCount) 项" + (items.count(where: \.didFail) == 32 ? " · 最多显示 32 个失败项" : "")
         }
-        var counts: [FolioItemState: Int] = [:]
-        for item in items { counts[item.state, default: 0] += 1 }
-        return [FolioItemState.completed, .skipped, .waiting, .failed, .running, .pending].compactMap { state in
-            let status = state == .running && summary.state == .paused ? "已暂停" : state.statusText
-            return counts[state].map { "\(status) \($0)" }
+        var counts: [String: Int] = [:]
+        let order = ["已完成", "已跳过", "等待决定", "失败", "校验中", "已暂停", "进行中", "未开始", "状态未知"]
+        for item in items {
+            let label: String
+            if item.state == .running {
+                if summary.state == .paused {
+                    label = "已暂停"
+                } else if item.verifying == true {
+                    label = "校验中"
+                } else {
+                    label = item.state.statusText
+                }
+            } else {
+                label = item.state.statusText
+            }
+            counts[label, default: 0] += 1
+        }
+        return order.compactMap { label in
+            counts[label].map { "\(label) \($0)" }
         }.joined(separator: " · ")
     }
 
     var byteProgress: String? {
+        if (summary.state == .running || summary.state == .paused), let verification = summary.verification {
+            if verification.bytesTotal > 0 {
+                return "已校验 \(verification.bytesDone.jobSize) / \(verification.bytesTotal.jobSize)"
+            }
+            return "正在校验"
+        }
         let done = summary.bytesDone.jobSize
         if summary.hasBytesTotal, summary.bytesTotal > 0 {
             return "\(done) / \(summary.bytesTotal.jobSize)"
@@ -62,6 +84,10 @@ extension FolioItemState {
 
 extension FolioJobItemResult {
     var didFail: Bool { hasFailure || state == .failed }
+
+    var displayStatusText: String {
+        state == .running && verifying == true ? "校验中" : state.statusText
+    }
 
     var sourcePath: String? {
         hasSource ? source.address.jobPath : nil

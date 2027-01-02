@@ -119,6 +119,7 @@ struct JobScheduling: View {
     let queue: JobQueue
     let row: FolioQueueEntry
     let paused: Bool
+    var verifying = false
 
     var compact = false
 
@@ -202,7 +203,7 @@ struct JobScheduling: View {
     }
 
     private var rates: [Double] {
-        guard !paused, row.phase == .executing, row.bytesDone > 0 else { return [] }
+        guard !paused, !verifying, row.phase == .executing, row.bytesDone > 0 else { return [] }
         return queue.rates[row.jobID]?.values ?? []
     }
 

@@ -1546,4 +1546,241 @@ extension FileOperationsTests {
         #expect(try stagingFiles(in: mount).isEmpty)
         #expect(!VolumeCapabilities.of(dst).isLocal)
     }
+
+    @Test func copyWithoutVerifySkipsVerificationStateAndCompletesDirectly() async throws {
+        try await withFiles { source, directory, root in
+            let payload = Data(repeating: 0x33, count: 256 * 1024)
+            let inputURL = root.appending(path: "plain.bin")
+            try payload.write(to: inputURL)
+            let list = try await source.list(.init(location: nil, ascending: true, text: "", locate: false))
+            let file = try #require(list.items.first { $0.name == "plain.bin" })
+            let out = try #require(directory.items.first { $0.name == "out" }?.destination)
+
+            var sawVerifying = false
+            let submitted = try await source.actions.submit(.copy([file], to: out))
+            let done = try await source.actions.watch(submitted.summary) { snapshot in
+                if snapshot.summary.verification != nil || snapshot.isVerifying {
+                    sawVerifying = true
+                }
+                return true
+            }
+            #expect(!sawVerifying)
+            #expect(done.summary.state == .succeeded)
+            #expect(done.summary.verification == nil)
+            #expect(try Data(contentsOf: root.appending(path: "out/plain.bin")) == payload)
+        }
+    }
+
+    @Test func copyWithVerifyTransitionsThroughVerifyingStateAndPublishes() async throws {
+        try await withFiles { source, directory, root in
+            let payload = Data((0..<(512 * 1024)).map { UInt8($0 & 0xFF) })
+            let inputURL = root.appending(path: "verified.bin")
+            try payload.write(to: inputURL)
+            let list = try await source.list(.init(location: nil, ascending: true, text: "", locate: false))
+            let file = try #require(list.items.first { $0.name == "verified.bin" })
+            let out = try #require(directory.items.first { $0.name == "out" }?.destination)
+
+            // Throttle so both the copy phase and verification phase produce observable snapshots.
+            let queue = try await source.actions.queue()
+            _ = try await source.actions.queue(.with {
+                $0.instanceID = queue.instanceID
+                $0.version = queue.version
+                $0.edit = .globalLimit(1_500_000)
+            })
+
+            var snapshots: [FolioJobSnapshot] = []
+            let submitted = try await source.actions.submit(.copy([file], to: out, verify: true))
+            let done = try await source.actions.watch(submitted.summary) { snapshot in
+                snapshots.append(snapshot)
+                return true
+            }
+            #expect(done.summary.jobID == submitted.summary.jobID)
+            #expect(done.summary.state == .succeeded)
+            #expect(done.summary.verification == nil)
+            #expect(done.items.first?.verifying == nil)
+
+            let verifyingSnapshots = snapshots.filter { $0.isVerifying }
+            #expect(!verifyingSnapshots.isEmpty)
+            #expect(verifyingSnapshots.allSatisfy { $0.summary.jobID == submitted.summary.jobID })
+            #expect(verifyingSnapshots.allSatisfy { $0.stateDescription == "校验中" })
+            #expect(verifyingSnapshots.contains { snapshot in
+                snapshot.copyTargets?.contains { target in
+                    if case .verifying = target.status { return target.name == "verified.bin" }
+                    return false
+                } == true
+            })
+            #expect(verifyingSnapshots.contains { ($0.summary.verification?.bytesTotal ?? 0) == UInt64(payload.count) })
+            #expect(try Data(contentsOf: root.appending(path: "out/verified.bin")) == payload)
+            #expect(try stagingFiles(in: root.appending(path: "out")).isEmpty)
+        }
+    }
+
+    @Test func copyWithVerifySupportsPauseResumeAndCancelDuringVerification() async throws {
+        try await withFiles { source, directory, root in
+            let payload = Data(repeating: 0xAB, count: 1_024 * 1024)
+            let firstURL = root.appending(path: "pause-verify.bin")
+            let secondURL = root.appending(path: "cancel-verify.bin")
+            try payload.write(to: firstURL)
+            try payload.write(to: secondURL)
+            let list = try await source.list(.init(location: nil, ascending: true, text: "", locate: false))
+            let first = try #require(list.items.first { $0.name == "pause-verify.bin" })
+            let second = try #require(list.items.first { $0.name == "cancel-verify.bin" })
+            let out = try #require(directory.items.first { $0.name == "out" }?.destination)
+
+            let queue = try await source.actions.queue()
+            _ = try await source.actions.queue(.with {
+                $0.instanceID = queue.instanceID
+                $0.version = queue.version
+                $0.edit = .globalLimit(1_500_000)
+            })
+
+            // 1. Pause during verification, observe paused state preserving verification progress, then resume.
+            let submitted = try await source.actions.submit(.copy([first], to: out, verify: true))
+            let enteredVerify = try await source.actions.watch(submitted.summary) { !$0.isVerifying }
+            try #require(enteredVerify.isVerifying)
+            let paused = try await source.actions.control(.pause, in: enteredVerify)
+            #expect(paused.summary.state == .paused)
+            #expect(paused.summary.verification != nil)
+            #expect(paused.stateDescription == "已暂停")
+            let resumed = try await source.actions.control(.resume, in: paused)
+            let finished = try await source.actions.watch(resumed.summary)
+            #expect(finished.summary.state == .succeeded)
+            #expect(finished.summary.verification == nil)
+            #expect(try Data(contentsOf: root.appending(path: "out/pause-verify.bin")) == payload)
+
+            // 2. Cancel during verification and confirm staging is cleaned up without publishing.
+            let submittedCancel = try await source.actions.submit(.copy([second], to: out, verify: true))
+            let enteredCancel = try await source.actions.watch(submittedCancel.summary) { !$0.isVerifying }
+            try #require(enteredCancel.isVerifying)
+            let cancelled = try await source.actions.control(.cancel, in: enteredCancel)
+            #expect(cancelled.summary.state == .cancelled)
+            #expect(cancelled.summary.verification == nil)
+            #expect(cancelled.copyTargets == nil)
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(!FileManager.default.fileExists(atPath: root.appending(path: "out/cancel-verify.bin").path))
+            #expect(try stagingFiles(in: root.appending(path: "out")).isEmpty)
+        }
+    }
+
+    @Test func copyAndMoveWithVerifyRejectCorruptedStagingAndPreserveSource() async throws {
+        try await withFiles { source, directory, root in
+            let payload = Data("original-verified-content".utf8)
+            let fileURL = root.appending(path: "corrupt-test.txt")
+            try payload.write(to: fileURL)
+            let list = try await source.list(.init(location: nil, ascending: true, text: "", locate: false))
+            let file = try #require(list.items.first { $0.name == "corrupt-test.txt" })
+            let out = try #require(directory.items.first { $0.name == "out" }?.destination)
+
+            let hookKey = fileURL.standardizedFileURL.path
+            defer { FileTransfer.beforeVerifyForTesting.withLock { _ = $0.removeValue(forKey: hookKey) } }
+            FileTransfer.beforeVerifyForTesting.withLock {
+                $0[hookKey] = { _, staged in
+                    // Flip a byte in the staged file before verification begins.
+                    let handle = try FileHandle(forUpdating: staged)
+                    defer { try? handle.close() }
+                    try handle.seek(toOffset: 0)
+                    try handle.write(contentsOf: Data([0xFF]))
+                    try handle.synchronize()
+                }
+            }
+
+            let submitted = try await source.actions.submit(.copy([file], to: out, verify: true))
+            let failed = try await source.actions.watch(submitted.summary)
+            #expect(failed.summary.state == .failed)
+            #expect(failed.summary.verification == nil)
+            #expect(failed.items.first?.failure.contains("校验失败") == true)
+            #expect(!FileManager.default.fileExists(atPath: root.appending(path: "out/corrupt-test.txt").path))
+            #expect(try stagingFiles(in: root.appending(path: "out")).isEmpty)
+            #expect(try Data(contentsOf: fileURL) == payload)
+        }
+    }
+
+    @Test func directoryCopyWithVerifyChecksNestedFilesAndSymlinks() async throws {
+        try await withFiles { source, directory, root in
+            let files = FileManager.default
+            let folder = root.appending(path: "tree")
+            try files.createDirectory(at: folder.appending(path: "sub"), withIntermediateDirectories: true)
+            let payload = Data(repeating: 0x5C, count: 256 * 1024)
+            try payload.write(to: folder.appending(path: "sub/data.bin"))
+            try files.createSymbolicLink(atPath: folder.appending(path: "link").path, withDestinationPath: "sub/data.bin")
+
+            let list = try await source.list(.init(location: nil, ascending: true, text: "", locate: false))
+            let item = try #require(list.items.first { $0.name == "tree" })
+            let out = try #require(directory.items.first { $0.name == "out" }?.destination)
+
+            let queue = try await source.actions.queue()
+            _ = try await source.actions.queue(.with {
+                $0.instanceID = queue.instanceID
+                $0.version = queue.version
+                $0.edit = .globalLimit(1_500_000)
+            })
+
+            var sawVerifying = false
+            let submitted = try await source.actions.submit(.copy([item], to: out, verify: true))
+            let done = try await source.actions.watch(submitted.summary) { snapshot in
+                if snapshot.isVerifying && (snapshot.summary.verification?.bytesTotal ?? 0) == UInt64(payload.count) {
+                    sawVerifying = true
+                }
+                return true
+            }
+            #expect(sawVerifying)
+            #expect(done.summary.state == .succeeded)
+            #expect(try Data(contentsOf: root.appending(path: "out/tree/sub/data.bin")) == payload)
+            #expect(try files.destinationOfSymbolicLink(atPath: root.appending(path: "out/tree/link").path) == "sub/data.bin")
+        }
+    }
+
+    @Test func copyAndMoveWithVerifyOnExFATVolume() async throws {
+        try await withExFATVolume { volume in
+            try await withFiles { source, _, root in
+                let files = FileManager.default
+                let payload = Data((0..<(128 * 1024)).map { UInt8(($0 * 7) & 0xFF) })
+                let copySrc = root.appending(path: "exfat-copy.bin")
+                let moveSrc = root.appending(path: "exfat-move.bin")
+                try payload.write(to: copySrc)
+                try payload.write(to: moveSrc)
+
+                let list = try await source.list(.init(location: nil, ascending: true, text: "", locate: false))
+                let copyItem = try #require(list.items.first { $0.name == "exfat-copy.bin" })
+                let moveItem = try #require(list.items.first { $0.name == "exfat-move.bin" })
+                let volumeLoc = try LocalFiles.resource(at: volume, source: source.context.source).transferLocation
+
+                let copied = try await source.actions.watch(
+                    try await source.actions.submit(.copy([copyItem], to: volumeLoc, verify: true)).summary
+                )
+                #expect(copied.summary.state == .succeeded, "\(copied.items.first?.failure ?? copied.failure)")
+                #expect(copied.summary.verification == nil)
+                #expect(try Data(contentsOf: volume.appending(path: "exfat-copy.bin")) == payload)
+
+                // Corrupt staged file during cross-volume move with verify -> source must remain intact.
+                let hookKey = moveSrc.standardizedFileURL.path
+                defer { FileTransfer.beforeVerifyForTesting.withLock { _ = $0.removeValue(forKey: hookKey) } }
+                FileTransfer.beforeVerifyForTesting.withLock {
+                    $0[hookKey] = { _, staged in
+                        let handle = try FileHandle(forUpdating: staged)
+                        defer { try? handle.close() }
+                        try handle.seek(toOffset: 64)
+                        try handle.write(contentsOf: Data([0x00, 0xFF]))
+                        try handle.synchronize()
+                    }
+                }
+                let failedMove = try await source.actions.watch(
+                    try await source.actions.submit(.move([moveItem], to: volumeLoc, verify: true)).summary
+                )
+                #expect(failedMove.summary.state == .failed)
+                #expect(files.fileExists(atPath: moveSrc.path))
+                #expect(!files.fileExists(atPath: volume.appending(path: "exfat-move.bin").path))
+
+                // Clear fault injection and retry cross-volume move with verify -> succeeds and removes source.
+                FileTransfer.beforeVerifyForTesting.withLock { _ = $0.removeValue(forKey: hookKey) }
+                let moved = try await source.actions.watch(
+                    try await source.actions.submit(.move([moveItem], to: volumeLoc, verify: true)).summary
+                )
+                #expect(moved.summary.state == .succeeded, "\(moved.items.first?.failure ?? moved.failure)")
+                #expect(!files.fileExists(atPath: moveSrc.path))
+                #expect(try Data(contentsOf: volume.appending(path: "exfat-move.bin")) == payload)
+                #expect(try stagingFiles(in: volume).isEmpty)
+            }
+        }
+    }
 }

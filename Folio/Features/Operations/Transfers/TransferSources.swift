@@ -52,6 +52,7 @@ struct TransferSources {
     }
 
     func action(_ kind: TransferKind, to target: FolioResource, in source: FolioSourceKey,
+                verify: Bool = false,
                 validate: ((Resolved, FolioResource) throws -> Void)? = nil,
                 page: Page) async throws -> FileAction {
         guard target.id.source.instanceID.utf8.elementsEqual(source.instanceID.utf8),
@@ -72,7 +73,7 @@ struct TransferSources {
         }
         try validate?(resolved, current)
         let items = resolved.items
-        return kind.action(items, to: target.transferLocation)
+        return kind.action(items, to: target.transferLocation, verify: verify)
     }
 
     func resolve(in source: FolioSourceKey, page: Page) async throws -> Resolved {

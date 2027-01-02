@@ -12,7 +12,7 @@ enum WindowAction: Hashable {
     case collection, tag, favorite, search, namedView, layout, copyPreset
     case view(FileViewKind), mode(BrowserSelectionMode), copyAs(CopyAsFormat), copyList(CopyListFormat)
     case layoutStyle(LayoutPreset.BuiltIn), iconSize(GridIconSize)
-    case clipboardCopy, paste, moveHere
+    case clipboardCopy, paste, pasteAndVerify, moveHere, moveHereAndVerify
     case newLink, spaceGroup, leaveSpaceGroup, createSpaceGroup, toggleTag, clearTag, descendants
     case addRemoteStorage, networkConnections, settings, inbox, jobs, recent, trash, chooseApplication, copyFolder, flat, zoomIn, zoomOut, resetZoom
     case chooseShelf, copyShelf, moveShelf
@@ -77,7 +77,9 @@ enum WindowAction: Hashable {
         case .iconSize(let size): size.title
         case .clipboardCopy: "复制所选项目"
         case .paste: "粘贴项目"
+        case .pasteAndVerify: "粘贴项目并校验"
         case .moveHere: "将项目移到这里"
+        case .moveHereAndVerify: "将项目移到这里并校验"
         case .newLink: "新建联动组"
         case .spaceGroup: "移到工作空间组"
         case .leaveSpaceGroup: "移出工作空间组"
@@ -180,7 +182,7 @@ enum ShortcutCatalog {
         add("openDirectoryPane", .openDirectory(.pane), "文件操作")
         add("permanentDelete", .permanentDelete, "文件操作")
         append("文件操作", [.toggleFavorite])
-        append("文件操作", [.chooseApplication, .copyFolder, .clipboardCopy, .paste, .moveHere])
+        append("文件操作", [.chooseApplication, .copyFolder, .clipboardCopy, .paste, .pasteAndVerify, .moveHere, .moveHereAndVerify])
         append("暂存与任务", [.chooseShelf, .copyShelf, .moveShelf, .inbox, .jobs])
         append("窗口与标签页", [.settings])
         append("文件标签", [.toggleTag, .clearTag, .descendants])

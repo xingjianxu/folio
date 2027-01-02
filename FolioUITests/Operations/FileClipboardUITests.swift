@@ -118,4 +118,57 @@ final class FileClipboardUITests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
         XCTAssertEqual(try Data(contentsOf: original), Data("new".utf8))
     }
+
+    func testShiftPasteAndShiftMoveVerifyInSameJob() throws {
+        continueAfterFailure = false
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let files = FileManager.default
+        let original = fixture.directory.appending(path: "Payload.bin")
+        let copyDir = fixture.directory.appending(path: "CopyVerified")
+        let moveDir = fixture.directory.appending(path: "MoveVerified")
+        for folder in [copyDir, moveDir] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        let contents = Data((0..<(512 * 1024)).map { UInt8($0 & 0xFF) })
+        try contents.write(to: original)
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let row = window.outlineRows.staticTexts["Payload.bin"]
+        XCTAssertTrue(row.waitForExistence(timeout: 7))
+        row.click()
+        app.typeKey("c", modifierFlags: .command)
+
+        // Shift+Cmd+V: paste and verify in the same copy job.
+        let copyFolderRow = window.outlineRows.staticTexts["CopyVerified"]
+        XCTAssertTrue(copyFolderRow.waitForExistence(timeout: 5))
+        copyFolderRow.doubleClick()
+        XCTAssertTrue(window.staticTexts["此文件夹为空"].waitForExistence(timeout: 5))
+        app.typeKey("v", modifierFlags: [.command, .shift])
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(try Data(contentsOf: copyDir.appending(path: "Payload.bin")), contents)
+        XCTAssertTrue(files.fileExists(atPath: original.path))
+        XCTAssertTrue(window.jobDock.waitForExistence(timeout: 5))
+        window.buttons["collapseJobs"].click()
+        XCTAssertTrue(window.jobDock.waitForNonExistence(timeout: 5))
+
+        // Option+Shift+Cmd+V: move and verify in the same move job.
+        app.typeKey("[", modifierFlags: .command)
+        let moveFolderRow = window.outlineRows.staticTexts["MoveVerified"]
+        XCTAssertTrue(moveFolderRow.waitForExistence(timeout: 5))
+        moveFolderRow.doubleClick()
+        XCTAssertTrue(window.staticTexts["此文件夹为空"].waitForExistence(timeout: 5))
+        app.typeKey("v", modifierFlags: [.command, .option, .shift])
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(try Data(contentsOf: moveDir.appending(path: "Payload.bin")), contents)
+        XCTAssertFalse(files.fileExists(atPath: original.path))
+
+        window.showJobHistory()
+        let panel = window.jobDock
+        XCTAssertTrue(panel.staticTexts["移动"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(panel.staticTexts["复制"].exists)
+        XCTAssertEqual(panel.staticTexts.matching(NSPredicate(format: "value == '已完成'")).count, 2)
+    }
 }

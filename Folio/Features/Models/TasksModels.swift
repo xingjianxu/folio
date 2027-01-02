@@ -23,6 +23,7 @@ struct CopyTarget: Codable, Hashable, Sendable {
     enum Status: Codable, Hashable, Sendable {
         case waiting
         case copying(Double?)
+        case verifying(Double?)
         case failed(Date, String)
     }
 
@@ -125,6 +126,7 @@ struct FolioJobItemResult: ModelValue {
     var hasRecoveryLocation: Bool { _recoveryLocation != nil }
     var permissionsNotPreserved: Bool = .init()
     var archiveNamesAdjusted: Bool?
+    var verifying: Bool?
 }
 
 struct FolioJobConflict: ModelValue {

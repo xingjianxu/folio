@@ -118,6 +118,8 @@ struct FileActionPlan: ModelValue {
     }
     var hasResultSelection: Bool { _resultSelection != nil }
     mutating func clearResultSelection() { _resultSelection = nil }
+    // Optional backing keeps persisted pre-verification actions decodable.
+    var verifyContent: Bool?
 }
 
 struct FolioQueueChange: ModelValue {
@@ -182,6 +184,11 @@ struct FolioQueueEntry: ModelValue {
     }
 }
 
+struct VerifyProgress: Codable, Hashable, Sendable {
+    var bytesDone: UInt64 = 0
+    var bytesTotal: UInt64 = 0
+}
+
 struct FolioJobSummary: ModelValue {
     var instanceID: String = ""
     var requestID: String = ""
@@ -204,4 +211,5 @@ struct FolioJobSummary: ModelValue {
         set { _historyStep = newValue }
     }
     var hasHistoryStep: Bool { _historyStep != nil }
+    var verification: VerifyProgress?
 }

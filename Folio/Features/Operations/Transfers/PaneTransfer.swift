@@ -19,10 +19,10 @@ enum TransferKind {
         }
     }
 
-    func action(_ items: [BrowserItem], to destination: BrowserLocation) -> FileAction {
+    func action(_ items: [BrowserItem], to destination: BrowserLocation, verify: Bool = false) -> FileAction {
         switch self {
-        case .copy: .copy(items, to: destination)
-        case .move: .move(items, to: destination)
+        case .copy: .copy(items, to: destination, verify: verify)
+        case .move: .move(items, to: destination, verify: verify)
         case .createSymlink: .createSymlink(items, to: destination)
         }
     }

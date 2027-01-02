@@ -26,6 +26,43 @@ struct JobMonitorTests {
         #expect(job.itemFailures.count == 1)
     }
 
+    @Test func verificationStatePresentationFormatsStatusCountsAndByteProgress() throws {
+        var job = FolioJobSnapshot()
+        job.summary.kind = .copy
+        job.summary.state = .running
+        job.summary.bytesTotal = 4_096
+        job.summary.bytesDone = 4_096
+        job.summary.verification = VerifyProgress(bytesDone: 1_024, bytesTotal: 4_096)
+        var item = FolioJobItemResult()
+        item.index = 0
+        item.state = .running
+        item.verifying = true
+        job.items = [item]
+
+        #expect(job.isVerifying)
+        #expect(job.stateDescription == "校验中")
+        #expect(job.itemCounts == "校验中 1")
+        #expect(job.byteProgress == "已校验 \(UInt64(1_024).jobSize) / \(UInt64(4_096).jobSize)")
+        #expect(job.items[0].displayStatusText == "校验中")
+
+        // Pausing preserves verification progress while showing paused state.
+        job.summary.state = .paused
+        #expect(!job.isVerifying)
+        #expect(job.stateDescription == "已暂停")
+        #expect(job.itemCounts == "已暂停 1")
+        #expect(job.byteProgress == "已校验 \(UInt64(1_024).jobSize) / \(UInt64(4_096).jobSize)")
+
+        // Zero-byte verification shows generic verifying label.
+        job.summary.state = .running
+        job.summary.verification = VerifyProgress(bytesDone: 0, bytesTotal: 0)
+        #expect(job.byteProgress == "正在校验")
+
+        // Persisted plist round-trip keeps verification optional and decodable.
+        let decoded = try PropertyListDecoder().decode(FolioJobSnapshot.self, from: PropertyListEncoder().encode(job))
+        #expect(decoded.summary.verification == job.summary.verification)
+        #expect(decoded.items[0].verifying == true)
+    }
+
     @Test func compactHistoryRetainsMatchingJobWithNoOrdinaryRows() {
         var record = FolioHistoryRecord()
         record.job.summary.kind = .copy

@@ -66,7 +66,7 @@ FSEvents 合并变更通知后，应用重新读取受影响的当前目录。�
 
 | 操作 | 核对方式 |
 | --- | --- |
-| 新建、复制、移动 | 按来源和目标路径协调读写。通过 `VolumeCapabilities` 探测文件系统能力（APFS、HFS+、exFAT/FAT32、SMB、FUSE）：同卷无限速优先使用 `clonefile(2)` CoW 克隆，跨卷或限速使用 `copyfile(3)` 回调实现进度、暂停与取消；新建发布优先 `RENAME_EXCL` 并在不支持的卷上核对后退回 `rename`，覆盖发布按卷能力使用 `RENAME_SWAP`、`FileManager.replaceItemAt` 或网络卷备份替换。 |
+| 新建、复制、移动 | 按来源和目标路径协调读写。通过 `VolumeCapabilities` 探测文件系统能力（APFS、HFS+、exFAT/FAT32、SMB、FUSE）：同卷无限速优先使用 `clonefile(2)` CoW 克隆，跨卷或限速使用 `copyfile(3)` 回调实现进度、暂停与取消；默认不执行全量内容回读，仅在按住 Shift 粘贴（`verifyContent`）时于发布前通过 `fsync` + `F_NOCACHE` 逐块回读比对源与暂存副本（接入 `TransferThrottle` 支持暂停、取消与限速），校验期间在同条任务中推送「校验中」状态与进度，不通过时清理暂存副本；新建发布优先 `RENAME_EXCL` 并在不支持的卷上核对后退回 `rename`，覆盖发布按卷能力使用 `RENAME_SWAP`、`FileManager.replaceItemAt` 或网络卷备份替换。 |
 | 内容编辑 | 核对选中对象、文件版本和写入权限。保存前再次检查目标，防止旧编辑覆盖外部修改。 |
 | 永久删除 | 确认时递归记录项目身份及版本，提交和删除时复查。目录只在已空时移除。 |
 | 冲突、队列和恢复 | 决定须对应当前任务或队列的版本。修改目标或重复确认时重新核对，中断恢复按文件粒度复查来源与空闲目标后重新复制。 |

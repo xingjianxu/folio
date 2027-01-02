@@ -73,10 +73,18 @@ private final class ClipboardResponder: NSResponder, NSUserInterfaceValidations 
         } catch { show(error) }
     }
 
-    @objc func paste(_ sender: Any?) { pasteFiles(.copy) }
-    @objc func moveHere(_ sender: Any?) { pasteFiles(.move) }
+    @objc func paste(_ sender: Any?) {
+        let shiftMenuClick = sender is NSMenuItem && NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+        pasteFiles(.copy, verify: shiftMenuClick)
+    }
+    @objc func pasteAndVerify(_ sender: Any?) { pasteFiles(.copy, verify: true) }
+    @objc func moveHere(_ sender: Any?) {
+        let shiftMenuClick = sender is NSMenuItem && NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+        pasteFiles(.move, verify: shiftMenuClick)
+    }
+    @objc func moveHereAndVerify(_ sender: Any?) { pasteFiles(.move, verify: true) }
 
-    private func pasteFiles(_ kind: TransferKind) {
+    private func pasteFiles(_ kind: TransferKind, verify: Bool = false) {
         guard canPaste, let browser = host?.browser, let localFiles = browser.localFiles,
               let target = browser.directory?.resource else { return }
         let source = localFiles.context.source
@@ -88,7 +96,7 @@ private final class ClipboardResponder: NSResponder, NSUserInterfaceValidations 
             Task {
                 defer { busy = false }
                 do {
-                    let action = try await files.action(kind, to: target, in: source, page: localFiles.page)
+                    let action = try await files.action(kind, to: target, in: source, verify: verify, page: localFiles.page)
                     guard host?.browser === browser, browser.directory?.resource?.id == target.id,
                           browser.currentLocation == target.transferLocation,
                           localFiles.context.source == source, board.changeCount == change else {
@@ -116,7 +124,9 @@ extension WindowAction {
         switch self {
         case .clipboardCopy: selector = #selector(ClipboardResponder.copy(_:))
         case .paste: selector = #selector(ClipboardResponder.paste(_:))
+        case .pasteAndVerify: selector = #selector(ClipboardResponder.pasteAndVerify(_:))
         case .moveHere: selector = #selector(ClipboardResponder.moveHere(_:))
+        case .moveHereAndVerify: selector = #selector(ClipboardResponder.moveHereAndVerify(_:))
         default: return false
         }
         guard let responder = NSApp.target(forAction: selector) as? ClipboardResponder else { return false }
@@ -125,18 +135,94 @@ extension WindowAction {
 }
 
 struct FileClipboardCommands: Commands {
+    static let pasteVerifyTitle = "粘贴并校验"
+    static let moveHereTitle = "将项目移到这里"
+    static let moveHereVerifyTitle = "将项目移到这里并校验"
+
     @FocusedValue(PaneLayout.self) private var layout
     @FocusedValue(\.browserCommandFocus) private var focus
 
+    private var pasteDisabled: Bool {
+        (focus ?? .browser) != .browser ||
+            layout?.activePane.browser.directory?.resource?.capabilities.write != true
+    }
+
     var body: some Commands {
         CommandGroup(after: .pasteboard) {
-            Button("将项目移到这里") {
+            Button(Self.pasteVerifyTitle) {
+                NSApp.sendAction(#selector(ClipboardResponder.pasteAndVerify(_:)), to: nil, from: nil)
+            }
+            .keyboardShortcut("v", modifiers: [.shift, .command])
+            .disabled(pasteDisabled)
+
+            Button(Self.moveHereTitle) {
                 NSApp.sendAction(#selector(ClipboardResponder.moveHere(_:)), to: nil, from: nil)
             }
             .keyboardShortcut("v", modifiers: [.option, .command])
-            .disabled((focus ?? .browser) != .browser ||
-                      layout?.activePane.browser.directory?.resource?.capabilities.write != true)
+            .disabled(pasteDisabled)
+
+            Button(Self.moveHereVerifyTitle) {
+                NSApp.sendAction(#selector(ClipboardResponder.moveHereAndVerify(_:)), to: nil, from: nil)
+            }
+            .keyboardShortcut("v", modifiers: [.option, .shift, .command])
+            .disabled(pasteDisabled)
         }
+    }
+
+    @MainActor
+    static func prepareClipboardItems(in menu: NSMenu, requireMainSubmenu: Bool = true) {
+        if menu === NSApp.mainMenu {
+            for item in menu.items {
+                if let submenu = item.submenu {
+                    prepareClipboardItems(in: submenu, requireMainSubmenu: requireMainSubmenu)
+                }
+            }
+            return
+        }
+        if requireMainSubmenu {
+            guard menu.supermenu === NSApp.mainMenu else { return }
+        }
+        pairShiftAlternate(
+            in: menu,
+            normal: {
+                !$0.isAlternate && $0.keyEquivalent.lowercased() == "v" &&
+                    $0.keyEquivalentModifierMask == .command
+            },
+            alternateTitle: pasteVerifyTitle,
+            alternateMask: [.command, .shift]
+        )
+        pairShiftAlternate(
+            in: menu,
+            normal: { !$0.isAlternate && $0.title == moveHereTitle },
+            alternateTitle: moveHereVerifyTitle,
+            alternateMask: [.option, .command, .shift]
+        )
+    }
+
+    @MainActor
+    private static func pairShiftAlternate(
+        in menu: NSMenu,
+        normal matchesNormal: (NSMenuItem) -> Bool,
+        alternateTitle: String,
+        alternateMask: NSEvent.ModifierFlags
+    ) {
+        guard let normalIndex = menu.items.firstIndex(where: matchesNormal),
+              let alternateIndex = menu.items.firstIndex(where: { $0.title == alternateTitle }),
+              normalIndex != alternateIndex else { return }
+        let alternate = menu.items[alternateIndex]
+        if alternateIndex != normalIndex + 1 {
+            menu.removeItem(at: alternateIndex)
+            guard let updatedNormalIndex = menu.items.firstIndex(where: matchesNormal) else {
+                menu.addItem(alternate)
+                return
+            }
+            menu.insertItem(alternate, at: updatedNormalIndex + 1)
+        }
+        if alternate.keyEquivalent != "v" { alternate.keyEquivalent = "v" }
+        if alternate.keyEquivalentModifierMask != alternateMask {
+            alternate.keyEquivalentModifierMask = alternateMask
+        }
+        if !alternate.isAlternate { alternate.isAlternate = true }
     }
 }
 #endif
