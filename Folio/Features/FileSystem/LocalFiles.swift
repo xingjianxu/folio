@@ -133,6 +133,39 @@ enum LocalFiles {
         }
     }
 
+    private struct VolumeCapabilitiesBuffer {
+        var length: UInt32 = 0
+        var capabilities = vol_capabilities_attr_t()
+    }
+
+    private static func persistentObjectIDs(query: (inout attrlist, inout VolumeCapabilitiesBuffer) -> Int32) -> Bool {
+        var attributes = attrlist()
+        attributes.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+        attributes.volattr = attrgroup_t(ATTR_VOL_INFO) | attrgroup_t(ATTR_VOL_CAPABILITIES)
+        var buffer = VolumeCapabilitiesBuffer()
+        guard query(&attributes, &buffer) == 0,
+              Int(buffer.length) >= MemoryLayout<VolumeCapabilitiesBuffer>.size else { return true }
+        let flag = UInt32(VOL_CAP_FMT_PERSISTENTOBJECTIDS)
+        guard buffer.capabilities.valid.0 & flag != 0 else { return true }
+        return buffer.capabilities.capabilities.0 & flag != 0
+    }
+
+    static func supportsPersistentObjectIDs(for fd: Int32) -> Bool {
+        persistentObjectIDs { attributes, buffer in
+            fgetattrlist(fd, &attributes, &buffer, MemoryLayout<VolumeCapabilitiesBuffer>.size, 0)
+        }
+    }
+
+    static func supportsPersistentObjectIDs(at url: URL) -> Bool {
+        persistentObjectIDs { attributes, buffer in
+            url.withUnsafeFileSystemRepresentation { name -> Int32 in
+                guard let name else { return -1 }
+                return getattrlist(name, &attributes, &buffer, MemoryLayout<VolumeCapabilitiesBuffer>.size,
+                                   UInt32(FSOPT_NOFOLLOW))
+            }
+        }
+    }
+
     static func objectIdentity(_ info: stat, path: Data) -> String {
         // rclone synthesizes birth time from mtime. Writing a file or adding a
         // child can change it without changing the inode on this mount.

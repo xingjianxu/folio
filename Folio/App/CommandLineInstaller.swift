@@ -73,12 +73,13 @@ enum CommandLineInstaller {
         guard fd >= 0 else { throw LocalFiles.error() }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
-        let staged = try FileTransfer.StagingEntry(temporary)
+        var staged = try FileTransfer.StagingEntry(temporary, handle: file)
         defer { staged.cleanUp() }
         try file.write(contentsOf: script)
         let encoded = try JSONEncoder().encode(receipt)
         let result = encoded.withUnsafeBytes { fsetxattr(fd, attribute, $0.baseAddress, $0.count, 0, 0) }
         guard result == 0, fchmod(fd, 0o755) == 0 else { throw LocalFiles.error() }
+        try staged.detach()
         try file.close()
         try FileTransfer.publish(temporary, to: target, replacing: expected)
     }

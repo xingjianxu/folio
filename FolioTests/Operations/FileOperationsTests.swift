@@ -830,4 +830,381 @@ extension FileOperationsTests {
             #expect(try Data(contentsOf: root.appending(path: "original")) == Data("new".utf8))
         }
     }
+
+    @Test func stagingDescriptorDetectsExternalReplacementMidWrite() async throws {
+        try await withFiles { _, _, root in
+            let files = FileManager.default
+            #expect(LocalFiles.supportsPersistentObjectIDs(at: root))
+
+            let tmp = FileTransfer.staging(at: root.appending(path: "target.txt"))
+            let fd = open(tmp.path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            try #require(fd >= 0)
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? handle.close() }
+            var staged = try FileTransfer.StagingEntry(tmp, handle: handle)
+            try handle.write(contentsOf: Data("payload".utf8))
+            try handle.synchronize()
+            _ = try staged.verifyAndRefresh()
+
+            try files.moveItem(at: tmp, to: root.appending(path: "displaced.tmp"))
+            try Data("external".utf8).write(to: tmp)
+            #expect(throws: ActionFailure.self) { try staged.verifyAndRefresh() }
+            #expect(throws: ActionFailure.self) { try staged.detach() }
+            staged.cleanUp()
+            #expect(try Data(contentsOf: tmp) == Data("external".utf8))
+
+            let second = FileTransfer.staging(at: root.appending(path: "clean.txt"))
+            let fd2 = open(second.path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            try #require(fd2 >= 0)
+            let handle2 = FileHandle(fileDescriptor: fd2, closeOnDealloc: true)
+            var staged2 = try FileTransfer.StagingEntry(second, handle: handle2)
+            try handle2.write(contentsOf: Data("cleanup".utf8))
+            try handle2.synchronize()
+            try staged2.detach()
+            try handle2.close()
+            staged2.cleanUp()
+            #expect(!files.fileExists(atPath: second.path))
+
+            // Replacing a hard link with another link to the same inode must either
+            // unlink the source link (APFS RENAME_SWAP) or fail rather than silently no-op.
+            let original = root.appending(path: "source.txt")
+            let hardLink = root.appending(path: "hardlink.txt")
+            try files.linkItem(at: original, to: hardLink)
+            let linkStat = try LocalFiles.metadata(hardLink)
+            let origStat = try LocalFiles.metadata(original)
+            try FileTransfer.exchange(hardLink, with: original, incoming: linkStat, previous: origStat)
+            #expect(!files.fileExists(atPath: hardLink.path))
+            #expect(try Data(contentsOf: original) == Data("new".utf8))
+        }
+    }
+}
+
+extension FileOperationsTests {
+    private func withExFATVolume(_ check: (URL) async throws -> Void) async throws {
+        let files = FileManager.default
+        let work = files.temporaryDirectory.appending(path: "folio-exfat-\(UUID().uuidString.prefix(8))")
+        let mount = work.appending(path: "mnt")
+        let image = work.appending(path: "volume.dmg")
+        try files.createDirectory(at: mount, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer {
+            let detach = Process()
+            detach.executableURL = URL(filePath: "/usr/bin/hdiutil")
+            detach.arguments = ["detach", mount.path, "-force", "-quiet"]
+            try? detach.run()
+            detach.waitUntilExit()
+            try? files.removeItem(at: work)
+        }
+        func runHDIUtil(_ arguments: [String]) throws {
+            let process = Process()
+            process.executableURL = URL(filePath: "/usr/bin/hdiutil")
+            process.arguments = arguments
+            let stderr = Pipe()
+            process.standardOutput = Pipe()
+            process.standardError = stderr
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                let message = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                throw ActionFailure.rejected("hdiutil 失败：\(message)")
+            }
+        }
+        try runHDIUtil(["create", "-size", "16m", "-fs", "ExFAT", "-volname", "FolioExFAT", "-ov", image.path])
+        try runHDIUtil(["attach", "-nobrowse", "-mountpoint", mount.path, image.path])
+        #expect(!LocalFiles.supportsPersistentObjectIDs(at: mount))
+        try await check(mount)
+    }
+
+    private func stagingFiles(in directory: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(".folio-") }
+    }
+
+    @Test func copiesFilesAndDirectoriesToExFATVolume() async throws {
+        try await withExFATVolume { volume in
+            try await withFiles { source, _, root in
+                let files = FileManager.default
+                let payload = Data(repeating: 0x5A, count: 128 * 1024)
+                let nonEmptyURL = root.appending(path: "payload.bin")
+                try payload.write(to: nonEmptyURL)
+                #expect(chmod(nonEmptyURL.path, 0o644) == 0)
+
+                let emptyURL = root.appending(path: "empty.txt")
+                try Data().write(to: emptyURL)
+
+                let folderURL = root.appending(path: "bundle")
+                try files.createDirectory(at: folderURL.appending(path: "nested"), withIntermediateDirectories: true)
+                let nestedFile = folderURL.appending(path: "nested/note.txt")
+                try Data("nested content".utf8).write(to: nestedFile)
+                #expect(chmod(nestedFile.path, 0o644) == 0)
+
+                let listing = try await source.list(.init(location: nil, ascending: true, text: "", locate: false))
+                let targetDir = try LocalFiles.resource(at: volume, source: source.context.source).transferLocation
+                let nonEmpty = try #require(listing.items.first { $0.name == "payload.bin" })
+                let empty = try #require(listing.items.first { $0.name == "empty.txt" })
+                let folder = try #require(listing.items.first { $0.name == "bundle" })
+
+                let job = try await source.actions.submit(.copy([nonEmpty, empty, folder], to: targetDir))
+                let done = try await source.actions.watch(job.summary)
+                #expect(done.summary.state == .succeeded)
+                #expect(done.items.count == 3)
+                #expect(done.items[0].permissionsNotPreserved)
+                #expect(done.items[2].permissionsNotPreserved)
+                #expect(try Data(contentsOf: volume.appending(path: "payload.bin")) == payload)
+                #expect(try Data(contentsOf: volume.appending(path: "empty.txt")).isEmpty)
+                #expect(try Data(contentsOf: volume.appending(path: "bundle/nested/note.txt")) == Data("nested content".utf8))
+                #expect(try stagingFiles(in: volume).isEmpty)
+
+                // Verify StagingEntry cleans up after exFAT inode transition on failure,
+                // while still refusing to delete an externally replaced file.
+                let leak = FileTransfer.staging(at: volume.appending(path: "leak.txt"))
+                let fd = open(leak.path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+                try #require(fd >= 0)
+                let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                let beforeIno = try LocalFiles.metadata(leak).st_ino
+                let staged = try FileTransfer.StagingEntry(leak, handle: handle)
+                try handle.write(contentsOf: Data("exfat cluster".utf8))
+                try handle.synchronize()
+                let afterIno = try LocalFiles.metadata(leak).st_ino
+                #expect(beforeIno != afterIno)
+                staged.cleanUp()
+                try handle.close()
+                #expect(!files.fileExists(atPath: leak.path))
+
+                let replaced = FileTransfer.staging(at: volume.appending(path: "replaced.txt"))
+                let fd2 = open(replaced.path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+                try #require(fd2 >= 0)
+                let handle2 = FileHandle(fileDescriptor: fd2, closeOnDealloc: true)
+                defer { try? handle2.close() }
+                var staged2 = try FileTransfer.StagingEntry(replaced, handle: handle2)
+                try handle2.write(contentsOf: Data("first".utf8))
+                try handle2.synchronize()
+                try files.moveItem(at: replaced, to: volume.appending(path: "moved.tmp"))
+                try Data("external-exfat".utf8).write(to: replaced)
+                #expect(throws: ActionFailure.self) { try staged2.verifyAndRefresh() }
+                staged2.cleanUp()
+                #expect(try Data(contentsOf: replaced) == Data("external-exfat".utf8))
+            }
+        }
+    }
+
+    @Test func movesRenamesAndGroupsOnExFATVolume() async throws {
+        try await withExFATVolume { volume in
+            try await withFiles { source, directory, root in
+                let files = FileManager.default
+                let actions = source.actions
+                let destFolder = volume.appending(path: "dest")
+                try files.createDirectory(at: destFolder, withIntermediateDirectories: false)
+                try Data("first".utf8).write(to: volume.appending(path: "alpha.txt"))
+                try Data("old".utf8).write(to: destFolder.appending(path: "alpha.txt"))
+                try Data().write(to: volume.appending(path: "zero.txt"))
+                try Data("keep".utf8).write(to: volume.appending(path: "beta.txt"))
+                try files.createDirectory(at: volume.appending(path: "sub"), withIntermediateDirectories: false)
+
+                let volumeLoc = try LocalFiles.resource(at: volume, source: source.context.source).transferLocation
+                let destLoc = try LocalFiles.resource(at: destFolder, source: source.context.source).transferLocation
+
+                // 1. Same-volume move with replace conflict (exercises RENAME_SWAP fallback).
+                let volList = try await source.list(.init(location: volumeLoc, ascending: true, text: "", locate: false))
+                let alpha = try #require(volList.items.first { $0.name == "alpha.txt" })
+                let moveReplace = try await actions.submit(.move([alpha], to: destLoc))
+                let waiting = try await actions.watch(moveReplace.summary) { $0.summary.state != .waiting }
+                let conflict = try #require(waiting.conflicts.first?.conflict)
+                var replaceDecision = FolioConflictDecision()
+                replaceDecision.query = waiting.summary.conflictQuery(conflict)
+                replaceDecision.choice = .replace
+                let replaced = try await actions.decide(replaceDecision, in: waiting.summary)
+                let replacedDone = try await actions.watch(replaced.summary)
+                #expect(replacedDone.summary.state == .succeeded)
+                #expect(!files.fileExists(atPath: volume.appending(path: "alpha.txt").path))
+                #expect(try Data(contentsOf: destFolder.appending(path: "alpha.txt")) == Data("first".utf8))
+
+                // 2. Same-volume move of 0-byte file and normal + case-only renames (RENAME_EXCL fallback).
+                let zero = try #require(volList.items.first { $0.name == "zero.txt" })
+                let movedZero = try await actions.watch(try await actions.submit(.move([zero], to: destLoc)).summary)
+                #expect(movedZero.summary.state == .succeeded)
+                #expect(try Data(contentsOf: destFolder.appending(path: "zero.txt")).isEmpty)
+
+                let beta = try #require(volList.items.first { $0.name == "beta.txt" })
+                let renamedCase = try await actions.watch(try await actions.submit(.rename(beta, to: "BETA.TXT")).summary)
+                #expect(renamedCase.summary.state == .succeeded)
+                #expect(try files.contentsOfDirectory(atPath: volume.path).contains("BETA.TXT"))
+
+                let sub = try #require(volList.items.first { $0.name == "sub" })
+                let renamedDir = try await actions.watch(try await actions.submit(.rename(sub, to: "SUB")).summary)
+                #expect(renamedDir.summary.state == .succeeded)
+                #expect(try files.contentsOfDirectory(atPath: volume.path).contains("SUB"))
+
+                // 3. Move multiple files into a newly created directory on exFAT.
+                try Data("one".utf8).write(to: volume.appending(path: "one.txt"))
+                try Data("two".utf8).write(to: volume.appending(path: "two.txt"))
+                let volList2 = try await source.list(.init(location: volumeLoc, ascending: true, text: "", locate: false))
+                let one = try #require(volList2.items.first { $0.name == "one.txt" })
+                let two = try #require(volList2.items.first { $0.name == "two.txt" })
+                let grouped = try await actions.watch(try await actions.submit(.moveToNewDirectory([one, two], name: "Batch", in: volumeLoc)).summary)
+                #expect(grouped.summary.state == .succeeded)
+                #expect(try Data(contentsOf: volume.appending(path: "Batch/one.txt")) == Data("one".utf8))
+                #expect(try Data(contentsOf: volume.appending(path: "Batch/two.txt")) == Data("two".utf8))
+
+                // 4. Cross-volume move APFS -> exFAT keeps source on permission mismatch per spec.
+                let apfsFileURL = root.appending(path: "source.txt")
+                #expect(chmod(apfsFileURL.path, 0o644) == 0)
+                let apfsList = try await source.list(.init(location: nil, ascending: true, text: "", locate: false))
+                let apfsFile = try #require(apfsList.items.first { $0.name == "source.txt" })
+                let apfsToExfat = try await actions.watch(try await actions.submit(.move([apfsFile], to: volumeLoc)).summary)
+                #expect(apfsToExfat.summary.state == .failed)
+                #expect(apfsToExfat.itemFailures.first?.failure.contains("副本权限不一致") == true)
+                #expect(try Data(contentsOf: volume.appending(path: "source.txt")) == Data("new".utf8))
+                #expect(try Data(contentsOf: apfsFileURL) == Data("new".utf8))
+
+                // 5. Cross-volume move exFAT -> APFS removes source cleanly after verification.
+                let outDir = try #require(directory.items.first { $0.name == "out" }?.destination)
+                let volList3 = try await source.list(.init(location: volumeLoc, ascending: true, text: "", locate: false))
+                let batch = try #require(volList3.items.first { $0.name == "Batch" })
+                let exfatToApfs = try await actions.watch(try await actions.submit(.move([batch], to: outDir)).summary)
+                #expect(exfatToApfs.summary.state == .succeeded)
+                #expect(!files.fileExists(atPath: volume.appending(path: "Batch").path))
+                #expect(try Data(contentsOf: root.appending(path: "out/Batch/one.txt")) == Data("one".utf8))
+                #expect(try stagingFiles(in: volume).isEmpty)
+            }
+        }
+    }
+
+    @Test func writesEditsRestoresAndResumesOnExFATVolume() async throws {
+        try await withExFATVolume { volume in
+            try await withFiles { source, _, root in
+                let actions = source.actions
+                let volumeResource = try LocalFiles.resource(at: volume, source: source.context.source)
+                let volumeLoc = volumeResource.transferLocation
+
+                // 1. Create empty & non-empty files on exFAT.
+                let createdEmpty = try await actions.watch(try await actions.submit(.createFile(name: "blank.txt", in: volumeLoc)).summary)
+                #expect(createdEmpty.summary.state == .succeeded)
+                #expect(try Data(contentsOf: volume.appending(path: "blank.txt")).isEmpty)
+
+                let created = try await actions.watch(try await actions.submit(.createFile(name: "doc.txt", in: volumeLoc, content: Data("v1".utf8))).summary)
+                #expect(created.summary.state == .succeeded)
+                #expect(try Data(contentsOf: volume.appending(path: "doc.txt")) == Data("v1".utf8))
+
+                // 2. Enable safety history, save edit, then restore previous content on exFAT.
+                _ = try await actions.historyPolicy(try #require(volumeLoc.fileLocation), days: 7)
+                let docURL = volume.appending(path: "doc.txt")
+                let docRes = try LocalFiles.resource(at: docURL, source: source.context.source)
+                var header = FolioEditHeader()
+                header.requestID = UUID().uuidString
+                header.source = docRes.archiveSource
+                header.expectedVersion = try FileTransfer.digest(docURL)
+                header.sizeBytes = UInt64("v2-updated".utf8.count)
+                let saved = try await actions.watch(try await actions.submitEdit(header, content: Data("v2-updated".utf8)).summary)
+                #expect(saved.summary.state == .succeeded)
+                #expect(try Data(contentsOf: docURL) == Data("v2-updated".utf8))
+
+                try await actions.restoreSafety(saved.summary, index: 0)
+                #expect(try Data(contentsOf: docURL) == Data("v1".utf8))
+                #expect(try stagingFiles(in: volume).isEmpty)
+
+                // 3. Interrupt and resume a copy to exFAT across a checkpoint.
+                let bigURL = root.appending(path: "resume.bin")
+                let bigData = Data((0..<(512 * 1024)).map { UInt8($0 & 0xFF) })
+                try bigData.write(to: bigURL)
+                let listing = try await source.list(.init(location: nil, ascending: true, text: "", locate: false))
+                let bigItem = try #require(listing.items.first { $0.name == "resume.bin" })
+                let queue = try await actions.queue()
+                _ = try await actions.queue(.with {
+                    $0.instanceID = queue.instanceID
+                    $0.version = queue.version
+                    $0.edit = .globalLimit(128 * 1024)
+                })
+                let started = try await actions.submit(.copy([bigItem], to: volumeLoc))
+                let progressed = try await actions.watch(started.summary) { snapshot in
+                    snapshot.summary.bytesDone == 0 && snapshot.isTracking
+                }
+                try #require(progressed.summary.bytesDone > 0)
+                try await actions.prepareToQuit()
+
+                let reopened = FolioContext(dataDirectory: source.context.dataDirectory, initialDirectory: root)
+                let q2 = try await reopened.operations.queue()
+                _ = try await reopened.operations.queue(.with {
+                    $0.instanceID = q2.instanceID
+                    $0.version = q2.version
+                    $0.edit = .globalLimit(0)
+                })
+                let interrupted = try await reopened.operations.job(started.summary)
+                #expect(interrupted.summary.state == .interrupted)
+                let review = try await reopened.operations.recovery(interrupted.summary)
+                let entry = try #require(review.entries.first)
+                #expect(entry.state == .canResume)
+                var decision = FolioRecoveryDecision()
+                decision.query = review.query
+                decision.entry = entry
+                decision.choice = .resume
+                let resumed = try await reopened.operations.decideRecovery(decision, in: interrupted.summary)
+                let finished = try await reopened.operations.watch(resumed.summary)
+                #expect(finished.summary.state == .succeeded)
+                #expect(try Data(contentsOf: volume.appending(path: "resume.bin")) == bigData)
+                #expect(try stagingFiles(in: volume).isEmpty)
+            }
+        }
+    }
+
+    @Test func archivesCreateExtractAndEditOnExFATVolume() async throws {
+        try await withExFATVolume { volume in
+            try await withFiles { source, directory, root in
+                let actions = source.actions
+                let volumeResource = try LocalFiles.resource(at: volume, source: source.context.source)
+                let file = try #require(directory.items.first { $0.name == "source.txt" })
+
+                // 1. Create a ZIP directly on exFAT.
+                var create = FileActionPlan()
+                create.instanceID = source.context.instanceID
+                create.requestID = UUID().uuidString
+                create.kind = .createArchive
+                create.sources = [try file.actionSource()]
+                create.destination = try #require(volumeResource.transferLocation.fileLocation)
+                create.name = "pack.zip"
+                create.archiveOptions.format = .zip
+                let created = try await actions.watch(try await actions.archive(create, password: "").summary)
+                #expect(created.summary.state == .succeeded)
+                let zipURL = volume.appending(path: "pack.zip")
+                #expect(FileManager.default.fileExists(atPath: zipURL.path))
+                #expect(try stagingFiles(in: volume).isEmpty)
+
+                // 2. Add another file into the exFAT ZIP (exercises ArchiveWriter StagingEntry + RENAME_SWAP fallback).
+                let extraURL = root.appending(path: "extra.txt")
+                try Data("extra".utf8).write(to: extraURL)
+                let extraRes = try LocalFiles.resource(at: extraURL, source: source.context.source)
+                let zipRes = try LocalFiles.resource(at: zipURL, source: source.context.source)
+                let inspected = try await actions.inspectArchive(zipRes)
+                var add = FileActionPlan()
+                add.instanceID = source.context.instanceID
+                add.requestID = UUID().uuidString
+                add.kind = .addToArchive
+                add.sources = [inspected.member.archiveSource, extraRes.archiveSource]
+                let added = try await actions.watch(try await actions.archive(add, password: "").summary)
+                #expect(added.summary.state == .succeeded)
+                #expect(try stagingFiles(in: volume).isEmpty)
+
+                // 3. Extract a single member from the exFAT ZIP to exFAT.
+                let updatedZip = try LocalFiles.resource(at: zipURL, source: source.context.source)
+                let inspected2 = try await actions.inspectArchive(updatedZip)
+                var query = DirectoryPageQuery()
+                query.location.source = source.context.source
+                query.location.address = inspected2.member.address
+                query.window.limit = 16
+                let page = try await actions.archivePage(query)
+                let member = try #require(page.entries.first { $0.resource.displayName == "extra.txt" })
+                let extractDir = volume.appending(path: "extracted")
+                try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: false)
+                let extractLoc = try LocalFiles.resource(at: extractDir, source: source.context.source).transferLocation
+                var extract = FileActionPlan()
+                extract.instanceID = source.context.instanceID
+                extract.requestID = UUID().uuidString
+                extract.kind = .copy
+                extract.sources = [member.resource.archiveSource]
+                extract.destination = try #require(extractLoc.fileLocation)
+                let extracted = try await actions.watch(try await actions.archive(extract, password: "").summary)
+                #expect(extracted.summary.state == .succeeded)
+                #expect(try Data(contentsOf: extractDir.appending(path: "extra.txt")) == Data("extra".utf8))
+                #expect(try stagingFiles(in: extractDir).isEmpty)
+            }
+        }
+    }
 }
