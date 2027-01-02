@@ -175,8 +175,21 @@ enum LocalFiles {
         return displayName.isEmpty ? name : displayName
     }
 
-    static func resource(at url: URL, source: FolioSourceKey, rememberLocation: Bool = true) throws -> FolioResource {
-        let info = try metadata(url)
+    static func canDeleteChildren(of directory: URL) -> Bool {
+        directory.withUnsafeFileSystemRepresentation {
+            guard let path = $0 else { return false }
+            return access(path, W_OK | X_OK) == 0
+        }
+    }
+
+    static func resource(at url: URL, source: FolioSourceKey, rememberLocation: Bool = true,
+                         canDelete: Bool? = nil) throws -> FolioResource {
+        try resource(at: url, source: source, info: metadata(url),
+                     rememberLocation: rememberLocation, canDelete: canDelete)
+    }
+
+    static func resource(at url: URL, source: FolioSourceKey, info: stat, rememberLocation: Bool,
+                         canDelete parentAllowsDeletion: Bool?, userAccess: UInt32? = nil) -> FolioResource {
         let path = path(of: url)
         let kind: FolioLocalAddress.Kind
         switch info.st_mode & S_IFMT {
@@ -204,9 +217,20 @@ enum LocalFiles {
         }
         let directory = kind == .directory
         let flags = directory ? X_OK : 0
-        let canRead = kind == .symlink || (kind != .other && access(url.path, R_OK | flags) == 0)
-        let canWrite = (directory || kind == .file) && access(url.path, W_OK | flags) == 0
-        let canDelete = path.count > 1 && access(url.deletingLastPathComponent().path, W_OK | X_OK) == 0
+        let canRead: Bool
+        let canWrite: Bool
+        if let userAccess {
+            canRead = userAccess & UInt32(R_OK | flags) == UInt32(R_OK | flags)
+            canWrite = userAccess & UInt32(W_OK | flags) == UInt32(W_OK | flags)
+        } else {
+            (canRead, canWrite) = url.withUnsafeFileSystemRepresentation { name in
+                guard let name else { return (false, false) }
+                return (kind == .symlink || (kind != .other && access(name, R_OK | flags) == 0),
+                        (directory || kind == .file) && access(name, W_OK | flags) == 0)
+            }
+        }
+        let canDelete = path.count > 1 &&
+            (parentAllowsDeletion ?? canDeleteChildren(of: url.deletingLastPathComponent()))
         item.capabilities = .init(list: directory && canRead, read: canRead, write: canWrite,
                                   addReference: true, delete: canDelete, restore: canDelete,
                                   createSymlink: directory && canWrite)

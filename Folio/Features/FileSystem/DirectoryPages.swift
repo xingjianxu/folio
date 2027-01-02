@@ -2,10 +2,26 @@
 extension DirectoryEventClient {
     /// Start without a version. A page can contain fewer rows than the requested
     /// block size, or clamp the offset to the end after deletions.
-    func firstWindow(_ query: DirectoryQuery, at location: FolioLocation) async throws -> BrowserDirectory {
+    func firstWindow(_ query: DirectoryQuery, at location: FolioLocation, observingChanges: Bool = false,
+                     reusing observed: DirectoryPageQuery? = nil) async throws -> BrowserDirectory {
         let offset = DirectoryWindow.start(query.startRow)
         let request = query.request(at: location, offset: Int64(offset), limit: Int32(DirectoryWindow.size))
-        let page = try await self.page(for: request)
+        let page: FolioDirectoryPage
+        if let observed {
+            var key = request
+            key.window = observed.window
+            if key == observed {
+                var exact = request
+                exact.window.expectedVersion = observed.window.expectedVersion
+                page = try await self.page(for: exact)
+            } else {
+                page = try await refreshPage(for: request)
+            }
+        } else if observingChanges {
+            page = try await refreshPage(for: request)
+        } else {
+            page = try await self.page(for: request)
+        }
         guard page.offset == min(request.window.offset, page.total),
               page.directory.id.source == location.source,
               page.directory.address.local.kind == .directory else { throw DirectoryFailure(.staleResult) }

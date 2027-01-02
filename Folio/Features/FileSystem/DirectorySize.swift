@@ -23,25 +23,28 @@ extension LocalDirectorySource: DirectorySizeClient {
             if request.policy == .default,
                (try? url.resourceValues(forKeys: [.volumeIsInternalKey]).volumeIsInternal) != true { return nil }
         }
+        try Task.checkCancellation()
+        guard try LocalFiles.metadata(url).st_mode & S_IFMT == S_IFDIR else { throw DirectoryFailure(.stale) }
         var sizes = FolioDirectorySize()
-        var folders = [url]
+        var folders = [try LocalFiles.children(of: url).makeIterator()]
         var links: Set<UInt64> = []
-        while let folder = folders.popLast() {
+        while !folders.isEmpty {
             try Task.checkCancellation()
-            guard try LocalFiles.metadata(folder).st_mode & S_IFMT == S_IFDIR else { throw DirectoryFailure(.stale) }
-            for file in try LocalFiles.children(of: folder) {
-                try Task.checkCancellation()
-                if !request.refresh && (NetworkVolumes.known(file) != nil) { continue }
-                let info = try LocalFiles.metadata(file)
-                if info.st_mode & S_IFMT == S_IFDIR {
-                    sizes.directoryCount += 1
-                    folders.append(file)
-                } else {
-                    sizes.fileCount += 1
-                    sizes.logicalBytes += UInt64(max(0, info.st_size))
-                    if info.st_nlink == 1 || links.insert(info.st_ino).inserted {
-                        sizes.allocatedBytes += UInt64(max(0, info.st_blocks)) * 512
-                    }
+            guard let file = folders[folders.count - 1].next() else {
+                folders.removeLast()
+                continue
+            }
+            if !request.refresh && NetworkVolumes.known(file) != nil { continue }
+            let info = try LocalFiles.metadata(file)
+            if info.st_mode & S_IFMT == S_IFDIR {
+                sizes.directoryCount += 1
+                // Descend as soon as lstat confirms the entry is a directory.
+                folders.append(try LocalFiles.children(of: file).makeIterator())
+            } else {
+                sizes.fileCount += 1
+                sizes.logicalBytes += UInt64(max(0, info.st_size))
+                if info.st_nlink == 1 || links.insert(info.st_ino).inserted {
+                    sizes.allocatedBytes += UInt64(max(0, info.st_blocks)) * 512
                 }
             }
         }

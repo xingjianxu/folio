@@ -78,6 +78,31 @@ struct BrowserOutlineTests {
         #expect(browser.outlineCount == 6)
     }
 
+    @Test func expandedDirectoryEventsUpdateHiddenFileAssociation() async throws {
+        try await LocalBrowserFixture.withBrowser(files: []) { browser, root in
+            let context = try #require(browser.localFiles?.context)
+            let folder = try #require(browser.visibleItems.first { $0.name == "subfolder" })
+            let child = root.appending(path: "subfolder")
+            let oldURL = child.appending(path: ".old")
+            let newURL = child.appending(path: ".new")
+            try Data("tracked".utf8).write(to: oldURL)
+            let resource = try LocalFiles.resource(at: oldURL, source: context.source)
+            let id = try await context.information.change { @Sendable state in state.identify(resource) }
+            browser.setExpanded(true, item: folder)
+            defer { browser.setExpanded(false, item: folder) }
+            await settle(browser)
+            try #require(browser.outline.branches[folder.id]?.observer != nil)
+
+            try FileManager.default.moveItem(at: oldURL, to: newURL)
+            let deadline = ContinuousClock.now + .seconds(5)
+            while ContinuousClock.now < deadline {
+                if await context.information.catalog.files[id]?.resource.displayName == ".new" { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(await context.information.catalog.files[id]?.resource.address.local.path == LocalFiles.path(of: newURL))
+        }
+    }
+
     private final class Client: DirectoryClient {
         var directories: [BrowserLocation: [BrowserItem]] = [:]
         var reads: [BrowserLocation] = []

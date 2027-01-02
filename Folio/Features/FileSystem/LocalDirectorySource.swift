@@ -68,6 +68,11 @@ final class LocalDirectorySource: DirectoryClient {
     }
 
     func list(_ query: DirectoryQuery) async throws -> BrowserDirectory {
+        try await list(query, observingChanges: false, reusing: nil)
+    }
+
+    func list(_ query: DirectoryQuery, observingChanges: Bool,
+              reusing observed: DirectoryPageQuery?) async throws -> BrowserDirectory {
         try Task.checkCancellation()
         let target = query.location == nil ? context.initialLocation : query.location?.fileLocation
         if query.location?.isRecentFiles == true {
@@ -80,7 +85,7 @@ final class LocalDirectorySource: DirectoryClient {
         guard let location = target, location.address.local.kind == .directory else {
             throw DirectoryFailure("目录位置无效。")
         }
-        return try await firstWindow(query, at: location)
+        return try await firstWindow(query, at: location, observingChanges: observingChanges, reusing: observed)
     }
 
     nonisolated static func item(_ entry: FolioDirectoryEntry) -> BrowserItem {

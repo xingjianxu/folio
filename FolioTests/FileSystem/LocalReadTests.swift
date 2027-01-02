@@ -69,6 +69,42 @@ struct LocalReadTests {
         }
     }
 
+    @Test func concurrentReadsAndClosePreserveDescriptorLifetime() async throws {
+        try await withFile { _, id, file in
+            let read = try LocalRead.open(url: file, id: id)
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for _ in 0..<16 {
+                    group.addTask {
+                        let bytes = try await read.read(offset: 0, count: 5)
+                        #expect(bytes == Data("first".utf8))
+                    }
+                }
+                try await group.waitForAll()
+            }
+            let offset = offset
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for _ in 0..<16 {
+                    group.addTask {
+                        do {
+                            let bytes = try await read.read(offset: offset, count: 131072)
+                            #expect(bytes.count == 131072)
+                            #expect(bytes.prefix(4) == Data([0, 1, 2, 3]))
+                        } catch let error as POSIXError {
+                            #expect(error.code == .EBADF)
+                        }
+                    }
+                }
+                group.addTask { read.close() }
+                try await group.waitForAll()
+            }
+            await #expect(throws: POSIXError(.EBADF)) { try await read.read(offset: 0, count: 1) }
+
+            let replaced = try LocalRead.open(url: file, id: id)
+            try Data("replacement".utf8).write(to: file, options: .atomic)
+            await #expect(throws: POSIXError(.ESTALE)) { try await replaced.read(offset: 0, count: 1) }
+        }
+    }
+
     @Test func cancellationInvalidatesActiveRead() async throws {
         try await withFile { context, id, _ in
             let (opened, signal) = AsyncStream<LocalRead>.makeStream()

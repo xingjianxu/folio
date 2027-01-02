@@ -21,13 +21,16 @@ extension LocalDirectorySource: FlatDirectoryClient {
 
 private actor DirectoryWalk {
     private let options: FlatDirectoryQuery
-    private let root: URL
+    private let relativePathOffset: Int
     private var folders: [(URL, UInt32)]
     private var entries: [URL] = []
     private var depth: UInt32 = 1
+    private var canDelete = false
 
     init(_ request: FlatDirectoryQuery) throws {
-        root = try LocalFiles.url(request.location.address)
+        let root = try LocalFiles.url(request.location.address)
+        let rootPath = LocalFiles.path(of: root)
+        relativePathOffset = rootPath.count == 1 ? 1 : rootPath.count + 1
         folders = [(root, 1)]
         options = request
     }
@@ -41,15 +44,16 @@ private actor DirectoryWalk {
                     guard let next = folders.popLast() else { break }
                     depth = next.1
                     guard !options.hasMaxDepth || depth <= options.maxDepth else { continue }
+                    canDelete = LocalFiles.canDeleteChildren(of: next.0)
                     entries = try LocalFiles.children(of: next.0)
                         .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedDescending }
                 }
                 guard let url = entries.popLast() else { continue }
-                let item = try LocalFiles.resource(at: url, source: options.location.source)
+                let item = try LocalFiles.resource(at: url, source: options.location.source, canDelete: canDelete)
                 if options.excludeHidden && item.isHidden { continue }
                 switch item.address.local.kind {
                 case .directory:
-                    let relative = Data(item.address.local.path.dropFirst(LocalFiles.path(of: root).count + (root.path == "/" ? 0 : 1)))
+                    let relative = Data(item.address.local.path.dropFirst(relativePathOffset))
                     if options.excludedDirectories.contains(relative) ||
                         options.excludedDirectories.contains(Data(url.lastPathComponent.utf8)) { continue }
                     folders.append((url, depth + 1))

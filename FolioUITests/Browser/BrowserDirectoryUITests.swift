@@ -34,6 +34,38 @@ final class BrowserDirectoryUITests: XCTestCase {
     }
 
     @MainActor
+    func testExternalWriteBurstRefreshesRowsAndKeepsSelection() throws {
+        let fixture = try LiveBrowserFixture()
+        defer { fixture.cleanUp() }
+        let nested = fixture.directory.appending(path: "Nested/Build/Output")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data().write(to: fixture.directory.appending(path: "A Selected.txt"))
+        try fixture.start()
+        let app = fixture.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let selected = window.outlineRows.containing(.staticText, identifier: "A Selected.txt").firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 8))
+        selected.click()
+        XCTAssertTrue(selected.wait(for: \.isSelected, toEqual: true, timeout: 5))
+
+        for index in 0..<100 {
+            try Data([1]).write(to: nested.appending(path: "Build-\(index).txt"))
+            try Data([1]).write(to: fixture.directory.appending(path: "B Updated.txt"), options: .atomic)
+        }
+
+        let updated = window.outlineRows.staticTexts["B Updated.txt"]
+        XCTAssertTrue(updated.waitForExistence(timeout: 8))
+        XCTAssertTrue(selected.isSelected)
+        XCTAssertFalse(window.outlineRows.staticTexts["Build-99.txt"].exists)
+        try FileManager.default.moveItem(at: fixture.directory.appending(path: "B Updated.txt"),
+                                         to: fixture.directory.appending(path: "B Renamed.txt"))
+        XCTAssertTrue(window.outlineRows.staticTexts["B Renamed.txt"].waitForExistence(timeout: 8))
+        XCTAssertFalse(updated.exists)
+        XCTAssertTrue(selected.isSelected)
+    }
+
+    @MainActor
     func testEmptyDirectoryAndReadFailureShowDifferentStates() {
         let app = XCUIApplication()
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "--test-sample-browser"]

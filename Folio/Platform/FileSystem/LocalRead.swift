@@ -30,7 +30,13 @@ final class LocalRead: Sendable {
     let size: UInt64
     let version: String
     private let modified: timespec
-    private let descriptor: OSAllocatedUnfairLock<Int32>
+    private struct Descriptor {
+        let fd: Int32
+        var readers = 0
+        var closed = false
+    }
+
+    private let descriptor: OSAllocatedUnfairLock<Descriptor>
 
     @concurrent
     static func open(id: FolioResourceID) async throws -> LocalRead {
@@ -54,20 +60,35 @@ final class LocalRead: Sendable {
         size = UInt64(info.st_size)
         version = LocalFiles.version(info)
         modified = info.st_mtimespec
-        descriptor = OSAllocatedUnfairLock(initialState: fd)
+        descriptor = OSAllocatedUnfairLock(initialState: Descriptor(fd: fd))
     }
 
     deinit { close() }
 
     func close() {
-        descriptor.withLock { fd in
-            guard fd >= 0 else { return }
-            Darwin.close(fd)
-            fd = -1
+        descriptor.withLock { state in
+            guard !state.closed else { return }
+            state.closed = true
+            if state.readers == 0 { Darwin.close(state.fd) }
         }
     }
 
-    private func verify(_ fd: Int32, requireSameVersion: Bool) throws -> stat {
+    private func acquireDescriptor() -> Int32? {
+        descriptor.withLock { state in
+            guard !state.closed else { return nil }
+            state.readers += 1
+            return state.fd
+        }
+    }
+
+    private func releaseDescriptor() {
+        descriptor.withLock { state in
+            state.readers -= 1
+            if state.closed, state.readers == 0 { Darwin.close(state.fd) }
+        }
+    }
+
+    private func verify(_ fd: Int32, requireSameVersion: Bool) throws {
         var info = stat()
         // An open media descriptor follows the inode through renames.
         // Static previews can additionally reject a change in ctime.
@@ -77,7 +98,6 @@ final class LocalRead: Sendable {
             close()
             throw POSIXError(.ESTALE)
         }
-        return info
     }
 
     func imageSource() -> CGImageSource? {
@@ -101,11 +121,8 @@ final class LocalRead: Sendable {
     /// ImageIO seeks within the authorized descriptor without copying the whole file.
     private func copyBytes(to buffer: UnsafeMutableRawPointer, position: off_t, count: Int) -> Int {
         guard position >= 0, position <= size, count > 0 else { return 0 }
-        let fd = descriptor.withLock { original in
-            original >= 0 ? fcntl(original, F_DUPFD_CLOEXEC, 0) : -1
-        }
-        guard fd >= 0 else { return 0 }
-        defer { Darwin.close(fd) }
+        guard let fd = acquireDescriptor() else { return 0 }
+        defer { releaseDescriptor() }
         var countRead = 0
         let length = Int(min(UInt64(count), size - UInt64(position)))
         while countRead < length {
@@ -123,49 +140,34 @@ final class LocalRead: Sendable {
     func read(offset: UInt64, count: Int, requireSameVersion: Bool = false) async throws -> Data {
         try Task.checkCancellation()
         guard count >= 0, offset <= size, UInt64(count) <= size - offset else { throw POSIXError(.EINVAL) }
-        let fd = try descriptor.withLock { original -> Int32 in
-            guard original >= 0 else { throw POSIXError(.EBADF) }
-            let copy = fcntl(original, F_DUPFD_CLOEXEC, 0)
-            guard copy >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            return copy
-        }
-        defer { Darwin.close(fd) }
-        let info = try verify(fd, requireSameVersion: requireSameVersion)
+        guard let fd = acquireDescriptor() else { throw POSIXError(.EBADF) }
+        defer { releaseDescriptor() }
+        try verify(fd, requireSameVersion: requireSameVersion)
         guard count > 0 else { return Data() }
-        let result: Data
-        // A concurrent truncate can fault a mapping. Only map immutable
-        // files, in page-aligned windows, and copy before releasing the map.
-        let delta = Int(offset % UInt64(getpagesize()))
-        if info.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE) != 0,
-           count >= 65536, count <= Int.max - delta,
-           let map = mmap(nil, count + delta, PROT_READ, MAP_PRIVATE, fd, off_t(offset) - off_t(delta)),
-           map != MAP_FAILED {
-            defer { munmap(map, count + delta) }
-            result = Data(bytes: map.advanced(by: delta), count: count)
-        } else {
-            var bytes = Data(count: count)
-            try bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
-                var done = 0
-                while done < count {
-                    try Task.checkCancellation()
-                    let n = pread(
-                        fd, buffer.baseAddress!.advanced(by: done),
-                        min(count - done, 1 << 20), off_t(offset) + off_t(done)
-                    )
-                    if n < 0, errno == EINTR { continue }
-                    if n == 0 {
-                        close()
-                        throw POSIXError(.ESTALE)
-                    }
-                    guard n > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-                    done += n
+
+        // Read directly into the returned Data and reuse that buffer for each syscall.
+        var result = Data(count: count)
+        try result.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            var done = 0
+            while done < count {
+                try Task.checkCancellation()
+                let n = pread(
+                    fd, buffer.baseAddress!.advanced(by: done),
+                    min(count - done, 1 << 20), off_t(offset) + off_t(done)
+                )
+                if n < 0, errno == EINTR { continue }
+                if n == 0 {
+                    close()
+                    throw POSIXError(.ESTALE)
                 }
+                guard n > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                done += n
             }
-            result = bytes
         }
         try Task.checkCancellation()
-        _ = try verify(fd, requireSameVersion: requireSameVersion)
-        guard descriptor.withLock({ $0 >= 0 }) else { throw POSIXError(.EBADF) }
+        // Check again to detect changes that occur during the read.
+        try verify(fd, requireSameVersion: requireSameVersion)
+        guard descriptor.withLock({ !$0.closed }) else { throw POSIXError(.EBADF) }
         return result
     }
 }
