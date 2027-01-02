@@ -33,8 +33,10 @@ struct ShelfGroupMenu: View {
                 .accessibilityIdentifier("shelfGroupName")
             Button("取消", role: .cancel) {}
             Button("创建分组") {
-                session.change {
-                    try session.store.edit(shelf.id, in: session.window.space) { try $0.addGroup(named: name) }
+                Task { [name, space = session.window.space] in
+                    await session.change {
+                        try await session.store.edit(shelf.id, in: space) { try $0.addGroup(named: name) }
+                    }
                 }
             }
             .disabled(!shelf.acceptsGroupName(name))
@@ -46,8 +48,10 @@ struct ShelfGroupMenu: View {
         ), presenting: removing) { group in
             Button("取消", role: .cancel) {}
             Button("删除分组", role: .destructive) {
-                session.change {
-                    try session.store.edit(shelf.id, in: session.window.space) { try $0.removeGroup(group.id) }
+                Task { [space = session.window.space] in
+                    await session.change {
+                        try await session.store.edit(shelf.id, in: space) { try $0.removeGroup(group.id) }
+                    }
                 }
             }
         } message: { _ in
@@ -84,9 +88,11 @@ struct ShelfEntryGroupMenu: View {
     }
 
     private func move(to group: UUID?) {
-        session.change {
-            try session.store.edit(shelf.id, in: session.window.space) { try $0.move(entry.id, into: group) }
-            session.reveal(entry.id)
+        Task { [space = session.window.space] in
+            await session.change {
+                try await session.store.edit(shelf.id, in: space) { try $0.move(entry.id, into: group) }
+                if session.current.id == shelf.id { session.reveal(entry.id) }
+            }
         }
     }
 }

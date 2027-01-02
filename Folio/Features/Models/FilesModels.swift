@@ -146,12 +146,6 @@ enum ThumbnailPriority: Int, CaseIterable, Codable, Sendable {
     case visible, nearby, offscreen
 }
 
-struct ThumbnailInfo: ModelValue {
-    var sizeBytes: UInt64 = 0
-    var pixels: UInt32 = 0
-    var version: String = ""
-}
-
 struct DirectorySizeQuery: ModelValue {
     private var _location: FolioLocation?
     var location: FolioLocation {

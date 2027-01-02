@@ -2,50 +2,85 @@ import CryptoKit
 import Foundation
 import SQLite3
 
-struct SQLitePreview: Hashable {
+struct SQLitePreview: Hashable, Sendable {
     var table: Int = 0
     var page: Int = 0
 
     @MainActor
-    func load(_ reference: SavedResource, version: Data, using localFiles: LocalDirectorySource) async throws
-        -> SQLitePreviewPage {
+    func load(_ reference: SavedResource, version: Data, using localFiles: LocalDirectorySource,
+              cache: Snapshot = Snapshot()) async throws -> SQLitePreviewPage {
         guard (0..<128).contains(table), (0..<256).contains(page), page == 0 || !version.isEmpty
         else { throw DirectoryFailure(.invalidRequest) }
-        let bytes = try await localFiles.context.withLocalRead(for: reference.reference.id) { read in
+        let id = reference.reference.id
+        return try await localFiles.context.withLocalRead(for: id) { read in
             guard read.size <= 64 * 1024 * 1024 else { throw POSIXError(.EFBIG) }
-            return try await read.read(offset: 0, count: Int(read.size))
+            let page = try await cache.page(self, using: read, id: id, version: version)
+            do {
+                _ = try await read.read(offset: 0, count: 0, requireSameVersion: true)
+            } catch POSIXError.ESTALE {
+                throw DirectoryFailure(.stale)
+            }
+            return page
         }
-        return try await snapshot(bytes, version: version)
     }
 
-    /// Use a read-only in-memory snapshot. Opening an arbitrary database must
-    /// never create a journal, follow attached databases or update the source.
-    @concurrent
-    private func snapshot(_ input: Data, version: Data) async throws -> SQLitePreviewPage {
-        var result = SQLitePreviewPage()
-        result.version = Data(SHA256.hash(data: input))
-        guard version.isEmpty || result.version == version else { throw DirectoryFailure(.stale) }
-        guard input.count >= 512, input.starts(with: "SQLite format 3\0".utf8) else { throw POSIXError(.EBADMSG) }
-        var data = input
-        if data[18] == 2 && data[19] == 2 {
-            result.checkpointOnly = true
-            data[18] = 1
-            data[19] = 1
+    /// One authorized, versioned snapshot per viewer. The actor serializes
+    /// queries, including the connection's per-query time budget.
+    actor Snapshot {
+        private var connection: Connection?
+        private var id: FolioResourceID?
+        private var revision: String?
+
+        func page(_ selection: SQLitePreview, using read: LocalRead, id: FolioResourceID,
+                  version: Data) async throws -> SQLitePreviewPage {
+            if let connection, self.id == id {
+                guard revision == read.version, version.isEmpty || connection.version == version else {
+                    throw DirectoryFailure(.stale)
+                }
+                return try connection.page(selection)
+            }
+            let bytes = try await read.read(offset: 0, count: Int(read.size), requireSameVersion: true)
+            try Task.checkCancellation()
+            let next = try Connection(bytes, expectedVersion: version)
+            let page = try next.page(selection)
+            self.id = id
+            revision = read.version
+            connection = next
+            return page
         }
-        try Task.checkCancellation()
-        return try data.withUnsafeMutableBytes { bytes in
-            var db: OpaquePointer?
-            defer { sqlite3_close(db) }
-            guard sqlite3_open(":memory:", &db) == SQLITE_OK,
-                  sqlite3_deserialize(db, "main", bytes.bindMemory(to: UInt8.self).baseAddress,
-                                      Int64(bytes.count), Int64(bytes.count), UInt32(SQLITE_DESERIALIZE_READONLY)) == SQLITE_OK,
-                  sqlite3_exec(db, "PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;", nil, nil, nil) == SQLITE_OK
-            else { throw POSIXError(.EBADMSG) }
-            sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, 0)
-            sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 8 * 1024 * 1024)
-            sqlite3_limit(db, SQLITE_LIMIT_SQL_LENGTH, 128 * 1024)
-            sqlite3_limit(db, SQLITE_LIMIT_EXPR_DEPTH, 50)
-            guard sqlite3_set_authorizer(db, { _, action, parameter, _, database, _ in
+    }
+
+    private final class Connection {
+        let version: Data
+        private let checkpointOnly: Bool
+        private let db: OpaquePointer
+
+        init(_ input: Data, expectedVersion: Data) throws {
+            version = Data(SHA256.hash(data: input))
+            guard expectedVersion.isEmpty || version == expectedVersion else { throw DirectoryFailure(.stale) }
+            guard input.count >= 512, input.starts(with: "SQLite format 3\0".utf8) else { throw POSIXError(.EBADMSG) }
+            checkpointOnly = input[18] == 2 && input[19] == 2
+            var handle: OpaquePointer?
+            let status = sqlite3_open(":memory:", &handle)
+            var initialized = false
+            defer { if !initialized { sqlite3_close(handle) } }
+            guard status == SQLITE_OK, let handle,
+                  let storage = sqlite3_malloc64(UInt64(input.count))?.assumingMemoryBound(to: UInt8.self)
+            else { throw POSIXError(.ENOMEM) }
+            input.copyBytes(to: storage, count: input.count)
+            if checkpointOnly {
+                storage[18] = 1
+                storage[19] = 1
+            }
+            let options = UInt32(SQLITE_DESERIALIZE_READONLY | SQLITE_DESERIALIZE_FREEONCLOSE)
+            guard sqlite3_deserialize(handle, "main", storage, Int64(input.count), Int64(input.count), options) == SQLITE_OK,
+                  sqlite3_exec(handle, "PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;",
+                               nil, nil, nil) == SQLITE_OK else { throw POSIXError(.EBADMSG) }
+            sqlite3_limit(handle, SQLITE_LIMIT_ATTACHED, 0)
+            sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, 8 * 1024 * 1024)
+            sqlite3_limit(handle, SQLITE_LIMIT_SQL_LENGTH, 128 * 1024)
+            sqlite3_limit(handle, SQLITE_LIMIT_EXPR_DEPTH, 50)
+            guard sqlite3_set_authorizer(handle, { _, action, parameter, _, database, _ in
                 if action == SQLITE_SELECT { return SQLITE_OK }
                 guard let database, String(cString: database) == "main" else { return SQLITE_DENY }
                 if action == SQLITE_READ { return SQLITE_OK }
@@ -53,7 +88,17 @@ struct SQLitePreview: Hashable {
                       ["table_list", "table_info"].contains(String(cString: parameter)) else { return SQLITE_DENY }
                 return SQLITE_OK
             }, nil) == SQLITE_OK else { throw POSIXError(.EPERM) }
+            db = handle
+            initialized = true
+        }
 
+        deinit { sqlite3_close(db) }
+
+        func page(_ selection: SQLitePreview) throws -> SQLitePreviewPage {
+            let (table, page) = (selection.table, selection.page)
+            var result = SQLitePreviewPage()
+            result.version = version
+            result.checkpointOnly = checkpointOnly
             let budget = QueryBudget()
             sqlite3_progress_handler(db, 500, { pointer in
                 guard let pointer else { return 1 }

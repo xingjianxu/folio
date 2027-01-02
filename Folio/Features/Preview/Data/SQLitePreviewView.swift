@@ -4,6 +4,7 @@ import SwiftUI
 struct SQLitePreviewView: View {
     let reference: SavedResource
     let localFiles: LocalDirectorySource
+    @State private var snapshot = SQLitePreview.Snapshot()
     @State private var selection = SQLitePreview()
     @State private var version = Data()
     @State private var tables: [String] = []
@@ -81,7 +82,7 @@ struct SQLitePreviewView: View {
             result = nil
             error = nil
             do {
-                let response = try await request.load(reference, version: version, using: localFiles)
+                let response = try await request.load(reference, version: version, using: localFiles, cache: snapshot)
                 guard request == selection, !Task.isCancelled else { return }
                 version = response.version
                 tables = response.tables

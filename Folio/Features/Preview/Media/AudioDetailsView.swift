@@ -57,15 +57,19 @@ struct AudioDetailsView: View {
             let fraction = playback.elapsed / playback.duration
             Canvas { context, size in
                 let width = size.width / CGFloat(analysis.peaks.count)
+                var played = Path()
+                var remaining = Path()
+                let boundary = size.width * fraction
                 for (index, peak) in analysis.peaks.enumerated() {
                     let x = width * CGFloat(index)
                     let height = max(1, CGFloat(peak) * size.height)
                     let rect = CGRect(x: x, y: (size.height - height) / 2, width: width, height: height)
-                    let color = x < size.width * fraction ? Color.accentColor : .secondary
-                    context.fill(Path(rect), with: .color(color))
+                    if x < boundary { played.addRect(rect) }
+                    else { remaining.addRect(rect) }
                 }
-                let head = CGRect(x: max(0, size.width - 2) * fraction, y: 0, width: 2, height: size.height)
-                context.fill(Path(head), with: .color(.accentColor))
+                played.addRect(CGRect(x: max(0, size.width - 2) * fraction, y: 0, width: 2, height: size.height))
+                context.fill(remaining, with: .color(.secondary))
+                context.fill(played, with: .color(.accentColor))
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { event in
@@ -100,6 +104,7 @@ struct AudioDetailsView: View {
                 guard maximum > 0 else { return }
                 let count = min(128, max(1, Int(size.width / 4)))
                 let width = size.width / CGFloat(count)
+                var bars = Path()
                 for index in 0..<count {
                     let start = max(1, index * analysis.power.count / count)
                     let end = (index + 1) * analysis.power.count / count
@@ -109,8 +114,9 @@ struct AudioDetailsView: View {
                     let height = size.height * max(0, 1 + CGFloat(10 * log10(power / maximum)) / 72)
                     let rect = CGRect(x: CGFloat(index) * width, y: size.height - height,
                                       width: max(1, width - 1), height: height)
-                    context.fill(Path(rect), with: .color(.accentColor))
+                    bars.addRect(rect)
                 }
+                context.fill(bars, with: .color(.accentColor))
             }
             .frame(minHeight: 12, maxHeight: 72)
             .overlay(alignment: .bottom) { Divider() }

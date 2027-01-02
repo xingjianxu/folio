@@ -100,6 +100,10 @@ struct StructuredPreviewTests {
             #expect(try parse(nested(StructuredPreview.depthLimit), ext: ext).nodes.count >= StructuredPreview.depthLimit)
             #expect(throws: StructuredPreview.Failure.depth) { try parse(nested(5000), ext: ext) }
         }
+        let declaration = #"<?xml version="1.0" encoding="ISO-8859-1"?>"#
+        #expect(try parse(declaration + "<r>text</r>", ext: "xml").nodes.first?.value == "text")
+        let deep = String(repeating: "<r>", count: 5000) + String(repeating: "</r>", count: 5000)
+        #expect(throws: StructuredPreview.Failure.depth) { try parse(declaration + deep, ext: "xml") }
         let many = StructuredPreview.nodeLimit
         #expect(throws: StructuredPreview.Failure.nodes) { try parse("[" + String(repeating: "0,", count: many) + "1]") }
         #expect(throws: StructuredPreview.Failure.nodes) { try parse("<r>" + String(repeating: "<a/>", count: many) + "</r>", ext: "xml") }

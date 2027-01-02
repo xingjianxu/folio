@@ -39,18 +39,62 @@ enum PDFPreviewFailure: String, Error {
 
 @MainActor @Observable
 final class PDFReader: NSObject, @preconcurrency PDFDocumentDelegate {
+    struct Outline: Identifiable {
+        struct Row {
+            let label: String?
+            let depth: Int
+            let destination: PDFDestination?
+        }
+
+        let id = UUID()
+        let rows: [Row]
+
+        init(root: PDFOutline?) throws {
+            var rows: [Row] = []
+            func appendChildren(_ node: PDFOutline, depth: Int) throws {
+                for index in 0..<node.numberOfChildren {
+                    try Task.checkCancellation()
+                    guard let child = node.child(at: index) else { continue }
+                    rows.append(Row(label: child.label, depth: depth,
+                                    destination: child.destination ?? (child.action as? PDFActionGoTo)?.destination))
+                    if depth < 64 { try appendChildren(child, depth: depth + 1) }
+                }
+            }
+            if let root { try appendChildren(root, depth: 0) }
+            self.rows = rows
+        }
+    }
+
     let document: PDFDocument
     let view: PDFView
+    let outline: Outline
     private(set) var matches: [PDFSelection] = []
     private(set) var matchIndex = 0
     private(set) var searching = false
     private(set) var searched = false
 
-    init(data: Data) throws {
+    private struct Prepared {
+        let document: ReadOnlyPDFDocument
+        let outline: Outline
+    }
+
+    static func open(_ data: Data) async throws -> PDFReader {
+        PDFReader(try await prepare(data))
+    }
+
+    @concurrent
+    private static func prepare(_ data: Data) async throws -> sending Prepared {
         guard let document = ReadOnlyPDFDocument(data: data) else { throw PDFPreviewFailure.damaged }
         guard !document.isLocked else { throw PDFPreviewFailure.locked }
         guard document.pageCount > 0, document.page(at: 0) != nil else { throw PDFPreviewFailure.damaged }
+        try Task.checkCancellation()
+        return Prepared(document: document, outline: try Outline(root: document.outlineRoot))
+    }
+
+    private init(_ prepared: Prepared) {
+        let document = prepared.document
         self.document = document
+        outline = prepared.outline
         view = ReadOnlyPDFView()
         super.init()
         view.acceptsDraggedFiles = false

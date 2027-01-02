@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct ImageEditSource: Sendable {
     let preview: PreviewImage
     private let original: Data
+    private static let context = CIContext(options: [.workingColorSpace: NSNull()])
 
     var fullFrame: ImageCrop { ImageCrop(width: preview.width, height: preview.height) }
 
@@ -47,11 +48,10 @@ struct ImageEditSource: Sendable {
         // Core Image measures y from the bottom, unlike the crop gesture.
         let region = CGRect(x: crop.rect.minX, y: crop.size.height - crop.rect.maxY,
                             width: crop.rect.width, height: crop.rect.height)
-        let context = CIContext(options: [.workingColorSpace: NSNull()])
         let data = NSMutableData()
         let space = bitmap.colorSpace?.model == .rgb ? bitmap.colorSpace : CGColorSpace(name: CGColorSpace.sRGB)
         guard image.extent.size == crop.size, image.extent.contains(region),
-              let output = context.createCGImage(image, from: region, format: .RGBA8, colorSpace: space),
+              let output = Self.context.createCGImage(image, from: region, format: .RGBA8, colorSpace: space),
               let destination = CGImageDestinationCreateWithData(data, type, 1, nil) else {
             throw ActionFailure.rejected("无法裁剪图片。")
         }

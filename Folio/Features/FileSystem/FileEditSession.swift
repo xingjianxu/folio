@@ -7,7 +7,7 @@ import Observation
 /// never a truncated preview, thumbnail or a stale file path.
 @MainActor @Observable
 final class FileEditSession {
-    private static let limit = 64 * 1024 * 1024
+    private nonisolated static let limit = 64 * 1024 * 1024
     private let localFiles: LocalDirectorySource
     private var version: Data
     private var original: Data
@@ -44,6 +44,7 @@ final class FileEditSession {
         return FileEditSession(localFiles: localFiles, item: current, bytes: bytes, version: version)
     }
 
+    @concurrent
     private static func read(_ file: FolioResource, using localFiles: LocalDirectorySource) async throws -> (Data, Data) {
         let bytes = try await localFiles.context.withLocalRead(for: file.id) { read in
             guard read.size == file.sizeBytes, read.size <= limit else {

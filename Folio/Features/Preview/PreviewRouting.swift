@@ -114,7 +114,7 @@ struct PreviewRequest: Equatable {
                     guard read.size <= 256 * 1024 * 1024 else { throw PDFPreviewFailure.tooLarge }
                     return try await read.read(offset: 0, count: Int(read.size))
                 }
-                return .pdf(.success(try PDFReader(data: data)))
+                return .pdf(.success(try await PDFReader.open(data)))
             } catch let failure as PDFPreviewFailure {
                 return .pdf(.failure(failure))
             }

@@ -32,8 +32,8 @@ struct VideoFrameTests {
             #expect(video.last.seconds == 7.5)
             for index in 0..<16 {
                 let time = CMTime(value: Int64(index), timescale: 2)
-                #expect(video.adjacent(to: time, forward: true)?.seconds == min(7.5, time.seconds + 0.5))
-                #expect(video.adjacent(to: time, forward: false)?.seconds == max(0, time.seconds - 0.5))
+                #expect(await video.adjacent(to: time, forward: true)?.seconds == min(7.5, time.seconds + 0.5))
+                #expect(await video.adjacent(to: time, forward: false)?.seconds == max(0, time.seconds - 0.5))
             }
             var thumbnails: [Int: Data] = [:]
             await video.thumbnails(count: 8) { index, image in

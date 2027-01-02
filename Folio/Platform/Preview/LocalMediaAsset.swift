@@ -1,15 +1,21 @@
 #if os(macOS)
 import AVFoundation
 import UniformTypeIdentifiers
+import os
 
 /// AVFoundation can request overlapping ranges, including a short probe
 /// followed by an open-ended read. Keep all requests inside one read lease.
-@MainActor
-final class LocalMediaAsset: NSObject, @preconcurrency AVAssetResourceLoaderDelegate {
+final class LocalMediaAsset: NSObject, AVAssetResourceLoaderDelegate, Sendable {
     let asset: AVURLAsset
     private let read: LocalRead
     private let type: UTType?
-    private var requests: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private struct Requests: Sendable {
+        var loading: [ObjectIdentifier: Task<Void, Never>] = [:]
+        var stopped = false
+    }
+
+    private let requests = OSAllocatedUnfairLock(initialState: Requests())
+    private static let queue = DispatchQueue(label: "Folio media resource loading", qos: .userInitiated)
 
     init(read: LocalRead, name: String) {
         self.read = read
@@ -21,39 +27,49 @@ final class LocalMediaAsset: NSObject, @preconcurrency AVAssetResourceLoaderDele
             AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
         ])
         super.init()
-        asset.resourceLoader.setDelegate(self, queue: .main)
+        asset.resourceLoader.setDelegate(self, queue: Self.queue)
     }
 
     func cancel() {
+        let pending = requests.withLock { state in
+            state.stopped = true
+            let pending = state.loading
+            state.loading.removeAll()
+            return pending
+        }
         asset.cancelLoading()
-        for request in requests.values { request.cancel() }
-        requests.removeAll()
+        for task in pending.values { task.cancel() }
     }
 
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
                         shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
         guard request.request.url == asset.url else { return false }
         let id = ObjectIdentifier(request)
-        requests[id] = Task {
-            defer { requests[id] = nil }
-            do {
-                try Task.checkCancellation()
-                if let info = request.contentInformationRequest {
-                    info.contentType = type?.identifier
-                    info.contentLength = Int64(read.size)
-                    info.isByteRangeAccessSupported = true
+        return requests.withLock { state in
+            guard !state.stopped else { return false }
+            state.loading[id] = Task {
+                defer { requests.withLock { _ = $0.loading.removeValue(forKey: id) } }
+                do {
+                    try Task.checkCancellation()
+                    if let info = request.contentInformationRequest {
+                        info.contentType = type?.identifier
+                        info.contentLength = Int64(read.size)
+                        info.isByteRangeAccessSupported = true
+                    }
+                    if let range = request.dataRequest { try await respond(to: range) }
+                    try Task.checkCancellation()
+                    if !request.isCancelled { request.finishLoading() }
+                } catch {
+                    if !request.isCancelled { request.finishLoading(with: error) }
                 }
-                if let range = request.dataRequest { try await respond(to: range) }
-                request.finishLoading()
-            } catch {
-                if !request.isCancelled { request.finishLoading(with: error) }
             }
+            return true
         }
-        return true
     }
 
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel request: AVAssetResourceLoadingRequest) {
-        requests.removeValue(forKey: ObjectIdentifier(request))?.cancel()
+        let task = requests.withLock { $0.loading.removeValue(forKey: ObjectIdentifier(request)) }
+        task?.cancel()
     }
 
     private func respond(to range: AVAssetResourceLoadingDataRequest) async throws {

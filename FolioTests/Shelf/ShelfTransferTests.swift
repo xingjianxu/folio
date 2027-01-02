@@ -28,7 +28,7 @@ struct ShelfTransferTests {
             let top = try #require(browser.visibleItems.first { $0.name == "top.txt" })
             let child = try #require(browser.visibleItems.first { $0.name == "nested.txt" })
             let unrelated = try #require(browser.visibleItems.first { $0.name == "unrelated.txt" })
-            session.collect([child, top], into: session.current.id)
+            await session.collect([child, top], into: session.current.id, in: session.window.space)
             let output = root.appending(path: "subfolder")
             try Data("existing".utf8).write(to: output.appending(path: "nested.txt"))
             let transfer = try #require(ShelfTransfer(kind, in: session))
@@ -40,8 +40,8 @@ struct ShelfTransferTests {
             let waiting = try await localFiles.actions.watch(jobs[0]) { $0.summary.state != .waiting }
             try #require(waiting.summary.state == .waiting)
             let conflict = try #require(waiting.conflicts.first?.conflict)
-            try session.store.edit(session.current.id) { $0.clear() }
-            session.collect([unrelated], into: session.current.id)
+            try await session.store.edit(session.current.id) { $0.clear() }
+            await session.collect([unrelated], into: session.current.id, in: session.window.space)
             browser.closeFlat()
             await browser.loadPending()
             _ = try await localFiles.actions.resolve(conflict, in: waiting.summary, decision: .keepBoth)
@@ -66,7 +66,7 @@ struct ShelfTransferTests {
             let actions = try #require(browser.localFiles?.actions)
             let destination = try #require(browser.visibleItems.first { $0.name == "subfolder" }?.resource)
             let member = try #require(browser.visibleItems.first { $0.kind == .file })
-            session.collect([member], into: session.current.id)
+            await session.collect([member], into: session.current.id, in: session.window.space)
             browser.useSelectionTool(.all)
             try #require(browser.resultSelection != nil)
             let plan = try #require(ShelfTransfer(.copy, in: session))
@@ -88,7 +88,7 @@ struct ShelfTransferTests {
             let a = try #require(browser.visibleItems.first { $0.name == "a" })
             var b = try #require(browser.visibleItems.first { $0.name == "b" }?.resource)
             var destination = try #require(browser.visibleItems.first { $0.name == "subfolder" }?.resource)
-            session.collect([a], into: session.current.id)
+            await session.collect([a], into: session.current.id, in: session.window.space)
             destination.id.source.instanceID = "other"
             b.id.source.instanceID = "other"
             for kind in [TransferKind.copy, .move] {
@@ -96,7 +96,7 @@ struct ShelfTransferTests {
                 #expect(plan.problem(destination: destination)?.contains("实例") == true)
                 await #expect(throws: ActionFailure.self) { try await plan.submit(to: destination) }
             }
-            try session.store.edit(session.current.id) { _ = try $0.collect([b]) }
+            try await session.store.edit(session.current.id) { _ = try $0.collect([b]) }
             #expect(ShelfTransfer.unavailableReason(in: session)?.contains("实例") == true)
             #expect(ShelfTransfer(.copy, in: session) == nil)
             #expect(ShelfTransfer(.move, in: session) == nil)
@@ -109,7 +109,7 @@ struct ShelfTransferTests {
             let session = try session(for: browser, in: root)
             let actions = try #require(browser.localFiles?.actions)
             let destination = try #require(browser.visibleItems.first { $0.name == "subfolder" }?.resource)
-            session.collect(browser.visibleItems.filter { $0.kind == .file }, into: session.current.id)
+            await session.collect(browser.visibleItems.filter { $0.kind == .file }, into: session.current.id, in: session.window.space)
             let plan = try #require(ShelfTransfer(.move, in: session))
             let file = root.appending(path: "stale")
             try FileManager.default.moveItem(at: file, to: root.appending(path: "old"))
@@ -123,7 +123,7 @@ struct ShelfTransferTests {
                 }
                 try Data("replacement".utf8).write(to: file)
             }
-            try session.store.edit(session.current.id) { $0.clear() }
+            try await session.store.edit(session.current.id) { $0.clear() }
             #expect(plan.problem(destination: destination)?.contains("暂存区内容已更改") == true)
             await #expect(throws: ActionFailure.self) { try await plan.submit(to: destination) }
             #expect(try await actions.listJobs(activeOnly: false).isEmpty)
@@ -145,7 +145,7 @@ struct ShelfTransferTests {
             await b.browser.loadPending()
             layout.restore(.split(PaneDivider(axis: .horizontal), first: .leaf(.browser(a)), second: .leaf(.browser(b))),
                            active: a.id, target: b.id, lockedTargetID: b.id)
-            session.collect([item], into: session.current.id)
+            await session.collect([item], into: session.current.id, in: session.window.space)
             let plan = try #require(ShelfTransfer(.copy, in: session))
             #expect(plan.fixedDestination?.id == destination.id)
             #expect(plan.pickerOrigin == nil)

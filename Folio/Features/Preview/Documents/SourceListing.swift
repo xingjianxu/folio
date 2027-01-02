@@ -9,6 +9,7 @@ struct SourceListing: Sendable {
     }
 
     static let lineLimit = 4096
+    let id = UUID()
     let text: String
     let clipped: Bool
     let lines: [Int]
@@ -44,13 +45,19 @@ struct SourceListing: Sendable {
     use var void while yield False None True
     """.split(whereSeparator: \.isWhitespace).map(String.init))
 
+    private static let markup = try? NSRegularExpression(pattern: #"(?s)(<!--.*?(?:-->|\z))|(<\/?[\w:-]++[^<>]*+>)"#)
+    private static let code = codePattern(comment: #"//[^\r\n]*|/\*[\s\S]*?(?:\*/|\z)"#)
+    private static let script = codePattern(comment: #"#[^\r\n]*"#)
+
+    private static func codePattern(comment: String) -> NSRegularExpression? {
+        try? NSRegularExpression(pattern: "(\(comment))|" +
+            #"("(?:\\.|[^"\\\r\n])*+"?|'(?:\\.|[^'\\\r\n])*+'?)|(\b\d+(?:\.\d+)?)|(\b\w+)|([{}\[\]()])"#)
+    }
+
     private mutating func scan(_ suffix: String) {
         let markup = ["html", "htm", "xhtml", "xml"].contains(suffix)
         let script = ["py", "sh", "rb", "toml", "yml", "yaml"].contains(suffix)
-        let comment = script ? #"#[^\r\n]*"# : #"//[^\r\n]*|/\*[\s\S]*?(?:\*/|\z)"#
-        let pattern = markup ? #"(?s)(<!--.*?(?:-->|\z))|(<\/?[\w:-]++[^<>]*+>)"# :
-            "(\(comment))|" + #"("(?:\\.|[^"\\\r\n])*+"?|'(?:\\.|[^'\\\r\n])*+'?)|(\b\d+(?:\.\d+)?)|(\b\w+)|([{}\[\]()])"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+        guard let regex = markup ? Self.markup : script ? Self.script : Self.code else { return }
         let source = text as NSString
         var stack: [(String, Int)] = []
         var row = 0

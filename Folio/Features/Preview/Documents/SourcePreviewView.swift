@@ -108,7 +108,8 @@ private struct SourceBody: View {
         }
     }
 
-    nonisolated private static func prepare(_ text: PreviewText, _ encoding: SourceEncoding) async -> SourceListing? {
+    @concurrent
+    private static func prepare(_ text: PreviewText, _ encoding: SourceEncoding) async -> SourceListing? {
         guard let value = encoding.decode(text.bytes, truncated: text.truncated) else { return nil }
         return SourceListing(value, name: text.name)
     }

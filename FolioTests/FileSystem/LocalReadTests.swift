@@ -56,6 +56,19 @@ struct LocalReadTests {
         }
     }
 
+    @Test func openReadFollowsRenameWhileStaticVersionIsInvalidated() async throws {
+        try await withFile { context, id, file in
+            try await context.withLocalRead(for: id) { read in
+                let renamed = file.appendingPathExtension("moved")
+                try FileManager.default.moveItem(at: file, to: renamed)
+                #expect(try await read.read(offset: 0, count: 5) == Data("first".utf8))
+                await #expect(throws: POSIXError(.ESTALE)) {
+                    try await read.read(offset: 0, count: 0, requireSameVersion: true)
+                }
+            }
+        }
+    }
+
     @Test func cancellationInvalidatesActiveRead() async throws {
         try await withFile { context, id, _ in
             let (opened, signal) = AsyncStream<LocalRead>.makeStream()
