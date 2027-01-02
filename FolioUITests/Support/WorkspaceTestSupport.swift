@@ -6,7 +6,7 @@ extension XCUIElement {
     }
 
     @MainActor func showJobHistory() {
-        let filter = jobDock.checkBoxes["jobsActiveOnly"]
+        let filter = jobDock.checkBoxes["jobsHideCompleted"]
         XCTAssertTrue(filter.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertEqual(filter.value as? Int, 1)
         filter.click()

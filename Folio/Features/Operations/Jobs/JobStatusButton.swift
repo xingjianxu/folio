@@ -112,11 +112,11 @@ struct JobPanel: View {
     private func historyControls(compact: Bool, narrow: Bool = false) -> some View {
         @Bindable var monitor = monitor
         return HStack(spacing: 8) {
-            Toggle(narrow ? "进行中" : "只显示进行中的任务", isOn: $monitor.activeOnly)
+            Toggle(narrow ? "隐藏完成" : "隐藏完成任务", isOn: $monitor.hidesCompleted)
                 .toggleStyle(.checkbox)
-                .accessibilityLabel("只显示进行中的任务")
-                .accessibilityIdentifier("jobsActiveOnly")
-                .help("只显示进行中的任务，包括排队、暂停、等待决定和待恢复的任务")
+                .accessibilityLabel("隐藏完成任务")
+                .accessibilityIdentifier("jobsHideCompleted")
+                .help("勾选时显示进行中、待恢复和出错的任务。取消勾选可查看最近的任务记录。")
             Button {
                 Task { await monitor.clearHistory() }
             } label: {
@@ -201,8 +201,8 @@ struct JobPanel: View {
             if jobs.isEmpty {
                 Spacer()
                 if monitor.source != nil && monitor.errorMessage == nil {
-                    Text(showsHeader && monitor.activeOnly && !monitor.panelJobs.isEmpty
-                         ? "暂无进行中的任务" : "暂无后台任务").foregroundStyle(.secondary)
+                    Text(showsHeader && monitor.hidesCompleted && !monitor.panelJobs.isEmpty
+                         ? "暂无进行中或出错的任务" : "暂无后台任务").foregroundStyle(.secondary)
                 }
                 Spacer()
             } else {

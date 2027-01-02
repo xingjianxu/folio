@@ -120,6 +120,7 @@ struct JobMonitorTests {
             #expect(monitor.jobs.isEmpty)
             await monitor.refresh()
             #expect(monitor.jobs == [failed])
+            #expect(monitor.hidesCompleted && monitor.visibleJobs == [failed])
             #expect(failed.needsAttention)
             #expect(failed.itemCounts == "失败 1")
             #expect(failed.itemFailures.first?.failure.isEmpty == false)
@@ -145,15 +146,15 @@ struct JobMonitorTests {
             }
             let records = try await source.actions.history()
             #expect(records.count == 11)
-            #expect(monitor.activeOnly && monitor.visibleJobs == [waiting])
+            #expect(monitor.hidesCompleted && monitor.visibleJobs == [waiting])
             await other.connect(source)
             await other.refresh()
-            other.activeOnly = false
+            other.hidesCompleted = false
             _ = try await snapshot(other, in: .waiting)
             try #require(other.visibleJobs.count == 11)
             await monitor.clearHistory()
             #expect(monitor.errorMessage == nil)
-            monitor.activeOnly = false
+            monitor.hidesCompleted = false
             await monitor.refresh()
             #expect(monitor.visibleJobs == [waiting])
             #expect(other.visibleJobs == [waiting])
@@ -178,7 +179,7 @@ struct JobMonitorTests {
             await restored.connect(reopened)
             await restored.refresh()
             #expect(restored.visibleJobs.isEmpty)
-            restored.activeOnly = false
+            restored.hidesCompleted = false
             #expect(restored.visibleJobs == [done, cancelled])
             let inbox = JobInbox(source: reopened, badge: { _ in }, notify: { _ in })
             await inbox.refresh()
@@ -206,6 +207,7 @@ struct JobMonitorTests {
             #expect(skipped.summary.jobID == accepted.summary.jobID)
             #expect(monitor.jobs.count == 10)
             #expect(monitor.jobs.first == skipped)
+            #expect(monitor.visibleJobs.isEmpty)
         }
     }
 
@@ -303,6 +305,7 @@ struct JobMonitorTests {
             let partial = try await snapshot(monitor, in: .partial)
             #expect(partial.items.map(\.state) == [.completed, .failed])
             #expect(partial.controls == [.retryFailed])
+            #expect(monitor.visibleJobs == [partial])
             let files = FileManager.default
             let done = root.appending(path: "Done.txt")
             try files.removeItem(at: done)
@@ -319,6 +322,7 @@ struct JobMonitorTests {
             #expect(!files.fileExists(atPath: done.path))
             #expect(try await source.actions.listJobs(activeOnly: false).count == 2)
             #expect(monitor.jobs.allSatisfy { $0.controls.isEmpty })
+            #expect(monitor.visibleJobs.map(\.summary) == [partial.summary])
             #expect(monitor.errorMessage == nil)
             let history = try await source.actions.history()
             #expect(history.count == 2)
