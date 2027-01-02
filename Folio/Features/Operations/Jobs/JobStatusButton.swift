@@ -347,7 +347,7 @@ private struct JobRow: View {
                         if showsWaitingReason, let scheduling {
                             scheduling.phase.font(.footnote).fixedSize()
                         } else if transferring {
-                            byteBar.frame(maxWidth: 135)
+                            byteBar.frame(width: stacksTitle ? 72 : 108)
                         }
                     }
                 }
@@ -448,7 +448,7 @@ private struct JobRow: View {
                     Text("·").foregroundStyle(.secondary).accessibilityHidden(true)
                 }
             }
-            if conflicts.isEmpty { scheduling }
+            if conflicts.isEmpty { scheduling.layoutPriority(1) }
         }
     }
 

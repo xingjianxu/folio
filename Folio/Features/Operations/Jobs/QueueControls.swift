@@ -222,7 +222,7 @@ struct JobScheduling: View {
                     .monospacedDigit()
                     .accessibilityIdentifier("queueRate.\(row.jobID)")
                 if compact && showCurve && values.count > 1 {
-                    curve(values, height: 14).frame(width: 46)
+                    curve(values, height: 14).frame(width: 36)
                         .accessibilityIdentifier("queueCurve.\(row.jobID)")
                 }
                 remainingTime
