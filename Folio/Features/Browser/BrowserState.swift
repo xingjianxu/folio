@@ -49,6 +49,8 @@ final class BrowserState {
         var expectedDirectory: SavedResource?
         var startsTab = false
         var reopenedTab: TabSnapshot?
+        var observingChanges = false
+        var observedSnapshot: DirectoryPageQuery?
     }
     // Member selection belongs to this listing. Only the owner submits operations.
     @ObservationIgnored weak var archiveOwner: BrowserState?
@@ -979,13 +981,18 @@ final class BrowserState {
         )
         if self.client == nil { sharedSource.client = client }
         let output = request.origin ?? pendingOutput
-        func readDirectory() async throws -> BrowserDirectory {
+        func readDirectory(reusing observed: DirectoryPageQuery? = nil) async throws -> BrowserDirectory {
             if let output, let events = client as? any DirectoryEventClient,
                let row = try await query.row(of: output, using: events) {
                 query.startRow = row
             }
             try Task.checkCancellation()
-            var snapshot = try await client.list(query)
+            var snapshot: BrowserDirectory
+            if request.observingChanges, let local = client as? LocalDirectorySource {
+                snapshot = try await local.list(query, observingChanges: true, reusing: observed)
+            } else {
+                snapshot = try await client.list(query)
+            }
             // A filter or event can move a selection outside its old page hints.
             if outlineActive, currentLocation == snapshot.location {
                 pins = try await revalidatedOutlinePins(in: snapshot, parent: nil)
@@ -1000,7 +1007,7 @@ final class BrowserState {
             try await request.favorite?.checkCollection(in: localFiles)
             let loaded: BrowserDirectory
             do {
-                loaded = try await readDirectory()
+                loaded = try await readDirectory(reusing: request.observedSnapshot)
             } catch let failure as DirectoryFailure where failure.code == .staleResult {
                 guard requestID == id, !Task.isCancelled else { return }
                 loaded = try await readDirectory()
@@ -1119,8 +1126,11 @@ final class BrowserState {
                 guard self.subscriptionID == id, !Task.isCancelled, let snapshot = self.directory else {
                     return false
                 }
+                var refresh = Request(location: location, move: .visit, observingChanges: true)
                 if case .contents = event, snapshot.window == nil {
-                    let merged = try await snapshot.mergingChanges(at: target, query: query, client: client)
+                    var request = query.request(at: target, offset: 0, limit: Int32(DirectoryWindow.size))
+                    let page = try await client.refreshPage(for: request)
+                    let merged = try await snapshot.mergingChanges(page, at: target)
                     guard self.subscriptionID == id, !Task.isCancelled else { return false }
                     if let merged {
                         directorySizes.invalidate()
@@ -1129,15 +1139,21 @@ final class BrowserState {
                         self.revealIfPresent()
                         return true
                     }
+                    if page.hasVersion, page.hasEventCursor, let previous = snapshot.cursor,
+                       page.eventCursor.sequence >= previous.sequence, page.directory.id == snapshot.resource?.id,
+                       page.directory.address == target.address {
+                        request.window.expectedVersion = page.version
+                        refresh.observedSnapshot = request
+                    }
                 }
-                self.enqueue(Request(location: location, move: .visit))
+                self.enqueue(refresh)
                 return false
             }
         } catch {
             guard subscriptionID == id, !Task.isCancelled else { return }
             let code = (error as? DirectoryFailure)?.code
             if code == .staleResult {
-                enqueue(Request(location: location, move: .visit))
+                enqueue(Request(location: location, move: .visit, observingChanges: true))
                 return
             }
             if code == .accessDenied { clearRevokedDirectory() }

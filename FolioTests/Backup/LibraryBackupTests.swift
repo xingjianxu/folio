@@ -53,7 +53,7 @@ struct LibraryBackupTests {
         let after = folder.appending(path: "after.md")
         try Data("hello".utf8).write(to: before)
         let directory = folder.appending(path: "A")
-        let context = FolioContext(dataDirectory: directory)
+        let context = FolioContext(dataDirectory: directory, initialDirectory: folder)
         let file = try LocalFiles.resource(at: before, source: context.source)
         let id = try await context.information.change { @Sendable state in
             let id = state.identify(file)
@@ -62,7 +62,11 @@ struct LibraryBackupTests {
             return id
         }
         try FileManager.default.moveItem(at: before, to: after)
-        await context.information.observeDirectory(folder)
+        // A filtered-out rename must still update the catalog from the refreshing scan.
+        let query = DirectoryQuery(location: nil, ascending: true, text: "before", locate: false)
+        let page = try await context.page(query.request(at: context.initialLocation, offset: 0, limit: 128),
+                                          observingChanges: true)
+        #expect(page.entries.isEmpty)
         let saved = await context.information.catalog.files[id]
         #expect(saved?.resource.displayName == "after.md")
         #expect(saved?.tags == ["first"])

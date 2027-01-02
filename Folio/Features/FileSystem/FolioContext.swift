@@ -58,7 +58,7 @@ final class FolioContext {
     }
     #endif
 
-    func page(_ query: DirectoryPageQuery) async throws -> FolioDirectoryPage {
+    func page(_ query: DirectoryPageQuery, observingChanges: Bool = false) async throws -> FolioDirectoryPage {
         #if DEBUG
         try await waitForDirectoryReads()
         #endif
@@ -67,7 +67,7 @@ final class FolioContext {
         if case .archiveMember = query.location.address.value {
             return try await operations.archivePage(query)
         }
-        return try await directories.page(query)
+        return try await directories.page(query, observing: observingChanges ? information : nil)
     }
 
     func resolve(_ selection: FolioResultSelection) async throws -> [FolioActionSource] {

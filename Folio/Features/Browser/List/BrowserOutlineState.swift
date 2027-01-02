@@ -41,6 +41,7 @@ final class BrowserOutlineState {
         var reader: Task<Void, Never>?
         var observer: Task<Void, Never>?
         var recursive = false
+        var observingChanges = false
         var reveal: FolioResource?
         var pinnedFolders: [Int: BrowserItem] = [:]
 
@@ -331,9 +332,10 @@ extension BrowserState {
     }
 
     @MainActor
-    func refreshOutlineDirectory(_ location: BrowserLocation, reveal: FolioResource? = nil) {
+    func refreshOutlineDirectory(_ location: BrowserLocation, reveal: FolioResource? = nil, observingChanges: Bool = false) {
         guard let branch = outline.branches.values.first(where: { $0.location == location }) else { return }
         if let reveal { branch.reveal = reveal }
+        branch.observingChanges = branch.observingChanges || observingChanges
         enqueueOutline(branch, recursive: false)
         pumpOutline()
     }

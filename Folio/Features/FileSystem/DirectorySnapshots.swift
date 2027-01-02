@@ -35,7 +35,7 @@ actor DirectorySnapshots {
         }
     }
 
-    func page(_ request: DirectoryPageQuery) async throws -> FolioDirectoryPage {
+    func page(_ request: DirectoryPageQuery, observing information: FileInformation?) async throws -> FolioDirectoryPage {
         var key = request
         key.window = FolioResultWindow()
         var result: FolioDirectoryPage
@@ -44,7 +44,11 @@ actor DirectorySnapshots {
             guard snapshot.query == key else { throw DirectoryFailure(.staleResult) }
             result = snapshot.page
         } else {
-            let (revision, full) = try await Self.list(key)
+            let tracked = await information?.trackedDirectoryIdentities() ?? [:]
+            let (revision, full, observed) = try await Self.list(key, tracked: tracked)
+            try Task.checkCancellation()
+            if !observed.isEmpty { await information?.observeDirectoryResources(observed) }
+            try Task.checkCancellation()
             serial &+= 1
             result = full
             result.version = serial
@@ -66,26 +70,31 @@ actor DirectorySnapshots {
     }
 
     @concurrent
-    private static func list(_ query: DirectoryPageQuery) async throws -> (String, FolioDirectoryPage) {
+    private static func list(_ query: DirectoryPageQuery, tracked: [FolioResourceID: String]) async throws
+        -> (String, FolioDirectoryPage, [String: FolioResource]) {
         let url = try LocalFiles.url(query.location.address)
         let source = query.location.source
-        let version = try LocalFiles.version(at: url)
+        let info = try LocalFiles.metadata(url)
+        let version = LocalFiles.version(info)
         var page = FolioDirectoryPage()
-        page.directory = try LocalFiles.resource(at: url, source: source)
+        page.directory = LocalFiles.resource(at: url, source: source, info: info, rememberLocation: true, canDelete: nil)
         guard page.directory.address.local.kind == .directory else { throw DirectoryFailure(.stale) }
         guard page.directory.capabilities.list else { throw DirectoryFailure(.accessDenied) }
         let filter = try DirectoryFilter(query, at: url)
         var uid = UUID().uuid
         page.eventCursor.streamID = withUnsafeBytes(of: &uid) { Data($0) }
         page.eventCursor.sequence = FSEventsGetCurrentEventId()
-        let urls: [URL]
+        let children: [DirectoryChild]
         do {
-            urls = try LocalFiles.children(of: url)
+            children = try DirectoryChild.list(in: url)
         } catch CocoaError.fileReadNoPermission { throw DirectoryFailure(.accessDenied) }
-        for child in urls {
+        let canDelete = LocalFiles.canDeleteChildren(of: url)
+        var observed = [String: FolioResource]()
+        for child in children {
             try Task.checkCancellation()
             do {
-                var item = try LocalFiles.resource(at: child, source: source, rememberLocation: false)
+                var item = try child.resource(source: source, canDelete: canDelete)
+                if let id = tracked[item.id] { observed[id] = item }
                 if item.isHidden || filter.hidden(item) {
                     item.isHidden = true
                     page.hiddenCount += 1
@@ -110,7 +119,7 @@ actor DirectorySnapshots {
         if query.query.mode == .locate, let index = page.entries.firstIndex(where: \.matched) {
             page.locatedIndex = Int64(index)
         }
-        return (version, page)
+        return (version, page, observed)
     }
 }
 

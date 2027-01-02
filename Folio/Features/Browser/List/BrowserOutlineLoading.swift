@@ -24,10 +24,12 @@ extension BrowserState {
             branch.observer?.cancel()
             branch.observer = nil
             outline.watched.removeAll { $0 == id }
+            let observingChanges = branch.observingChanges
+            branch.observingChanges = false
             branch.reader = Task { @MainActor [weak self, weak branch] in
                 guard let self, let branch, !Task.isCancelled else { return }
                 do {
-                    let loaded = try await readOutline(branch)
+                    let loaded = try await readOutline(branch, observingChanges: observingChanges)
                     let pins = try await revalidatedOutlinePins(in: loaded, parent: id)
                     try Task.checkCancellation()
                     guard outline.branches[id] === branch else { return }
@@ -85,7 +87,7 @@ extension BrowserState {
     }
 
     @MainActor
-    private func readOutline(_ branch: OutlineBranch) async throws -> BrowserDirectory {
+    private func readOutline(_ branch: OutlineBranch, observingChanges: Bool) async throws -> BrowserDirectory {
         let location = branch.location
         if let source = outlineSource {
             return try source.directory(at: location)
@@ -97,7 +99,16 @@ extension BrowserState {
         if let output = branch.reveal, let events = client as? any DirectoryEventClient {
             query.startRow = try await query.row(of: output, using: events) ?? 0
         }
-        let loaded = try await client.list(query)
+        let loaded: BrowserDirectory
+        if observingChanges, let local = client as? LocalDirectorySource {
+            do {
+                loaded = try await local.list(query, observingChanges: true, reusing: nil)
+            } catch let failure as DirectoryFailure where failure.code == .staleResult {
+                loaded = try await local.list(query, observingChanges: true, reusing: nil)
+            }
+        } else {
+            loaded = try await client.list(query)
+        }
         guard loaded.location == location, loaded.resource?.id == branch.item.resource?.id,
               loaded.resource?.address == branch.item.resource?.address else { throw DirectoryFailure(.stale) }
         return loaded
@@ -205,7 +216,7 @@ extension BrowserState {
                 try await client.observe(target, after: cursor) { _ in
                     guard let self, let branch, !Task.isCancelled,
                           self.outline.branches[branch.item.id] === branch else { return false }
-                    self.refreshOutlineDirectory(branch.location)
+                    self.refreshOutlineDirectory(branch.location, observingChanges: true)
                     return false
                 }
             } catch {
@@ -213,7 +224,7 @@ extension BrowserState {
                 branch.observer = nil
                 outline.watched.removeAll { $0 == branch.item.id }
                 if (error as? DirectoryFailure)?.code == .staleResult {
-                    refreshOutlineDirectory(branch.location)
+                    refreshOutlineDirectory(branch.location, observingChanges: true)
                 } else {
                     outline.failures[branch.item.id] = error.localizedDescription
                 }

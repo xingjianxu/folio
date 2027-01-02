@@ -348,20 +348,29 @@ actor FileInformation {
         }
     }
 
-    func observeDirectory(_ directory: URL) {
+    func trackedDirectoryIdentities() -> [FolioResourceID: String] {
         do {
             try open()
-            guard !catalog.files.isEmpty else { return }
-            let ids = Dictionary(catalog.files.compactMap { key, file in
+            return Dictionary(catalog.files.compactMap { key, file in
                 file.pending ? nil : (file.resource.id, key)
             }, uniquingKeysWith: { first, _ in first })
-            guard !ids.isEmpty else { return }
-            let contents = try LocalFiles.children(of: directory)
+        } catch {
+            NSLog("无法读取目录关联：%@", error.localizedDescription)
+            return [:]
+        }
+    }
+
+    func observeDirectoryResources(_ observed: [String: FolioResource]) {
+        guard !Task.isCancelled else { return }
+        do {
             var changes: [String: FolioResource] = [:]
-            for child in contents {
-                guard let entry = try? LocalFiles.resource(at: child, source: source),
-                      let key = ids[entry.id], catalog.files[key]?.resource != entry else { continue }
-                changes[key] = entry
+            for (key, entry) in observed {
+                guard let file = catalog.files[key], !file.pending, file.resource.id == entry.id,
+                      file.resource != entry, let url = try? LocalFiles.url(entry.address),
+                      let current = try? LocalFiles.resource(at: url, source: source),
+                      current.id == entry.id, current != file.resource else { continue }
+                // The snapshot may have arrived after another refresh or move.
+                changes[key] = current
             }
             if !changes.isEmpty {
                 try change { state in for (key, value) in changes { state.update(key, to: value) } }
